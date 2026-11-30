@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { columnTypes, newTableEntityId, numberFormats, tagColors } from '../../contracts/tables';
 import type {
   ColumnType,
@@ -26,10 +27,14 @@ import { exportTableAsCsv, exportTableAsMarkdown } from '../../core/tables-proje
 import type { TableProjection } from '../../core/tables-projection';
 import { Icon } from '../components/icon';
 import { Dialog, useToast } from '../components/ui';
-import { api, errorText } from '../lib/bridge';
 import { TagPill } from './tables-cell';
 
 type ActivePanel = 'filter' | 'sort' | 'group' | 'columns' | null;
+
+export interface ColumnDialogOpenRequest {
+  focusColumnId: string | null;
+  seq: number;
+}
 
 export function TablesToolbar({
   doc,
@@ -37,36 +42,80 @@ export function TablesToolbar({
   projection,
   searchQuery,
   historyState,
+  exportMenuOpenPreview,
+  columnDialogRequest,
   onSearchChange,
   onCommand,
   onUndo,
   onRedo,
+  onCopyText,
 }: {
   doc: TableDocument;
   view: TableView;
   projection: TableProjection;
   searchQuery: string;
   historyState?: TableHistoryState;
+  exportMenuOpenPreview?: boolean;
+  columnDialogRequest?: ColumnDialogOpenRequest | null;
   onSearchChange: (q: string) => void;
   onCommand: (cmd: TableCommand) => void;
   onUndo?: () => void;
   onRedo?: () => void;
+  onCopyText?: (text: string, successMessage: string) => void;
 }) {
   const [openPanel, setOpenPanel] = useState<ActivePanel>(null);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [focusedOptionsColId, setFocusedOptionsColId] = useState<string | null>(null);
+  const exportWrapRef = useRef<HTMLDivElement>(null);
   const toast = useToast();
 
+  const isExportOpen = exportMenuOpen || Boolean(exportMenuOpenPreview);
+
+  useEffect(() => {
+    if (!columnDialogRequest || columnDialogRequest.seq <= 0) return;
+    setFocusedOptionsColId(columnDialogRequest.focusColumnId);
+    setOpenPanel('columns');
+  }, [columnDialogRequest]);
+
+  useEffect(() => {
+    if (!exportMenuOpen || typeof window === 'undefined') return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (exportWrapRef.current && e.target instanceof Node && exportWrapRef.current.contains(e.target)) {
+        return;
+      }
+      setExportMenuOpen(false);
+    };
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') setExportMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [exportMenuOpen]);
+
   const togglePanel = (panel: Exclude<ActivePanel, null>) => {
-    setOpenPanel((cur) => (cur === panel ? null : panel));
+    if (panel !== 'columns') setFocusedOptionsColId(null);
+    setOpenPanel((cur) => {
+      const next = cur === panel ? null : panel;
+      if (next === null) setFocusedOptionsColId(null);
+      return next;
+    });
   };
 
   const hasParentRows = doc.rows.some((r) => doc.rows.some((child) => child.parentId === r.id));
   const selectColumns = doc.columns.filter((c) => c.type === 'select');
 
-  const copyMarkdown = async () => {
+  const copyMarkdown = () => {
     const md = exportTableAsMarkdown(doc, projection);
-    const res = await api.tables!.copyText(md);
-    if (res.ok) toast('success', '已复制 Markdown 表格到剪贴板');
-    else toast('error', errorText(res.error));
+    onCopyText?.(md, '已复制 Markdown 表格到剪贴板');
+  };
+
+  const copyCsvText = () => {
+    const csv = exportTableAsCsv(doc, projection);
+    onCopyText?.(csv, '已复制 CSV 文本到剪贴板');
   };
 
   const downloadCsv = () => {
@@ -79,6 +128,24 @@ export function TablesToolbar({
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     toast('success', '已导出 CSV 文件');
+  };
+
+  const handleExportMenuKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      setExportMenuOpen(false);
+      return;
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]'));
+      if (items.length === 0) return;
+      const curIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      const nextIdx = curIdx < 0 ? 0 : (curIdx + items.length + step) % items.length;
+      items[nextIdx]?.focus();
+    }
   };
 
   return (
@@ -201,12 +268,68 @@ export function TablesToolbar({
           </div>
         )}
 
-        <button type="button" className="btn btn-ghost btn-xs subtle" onClick={() => void copyMarkdown()}>
-          <Icon name="copy" size={14} />复制 MD
-        </button>
-        <button type="button" className="btn btn-ghost btn-xs subtle" onClick={downloadCsv}>
-          <Icon name="download" size={14} />CSV
-        </button>
+        <div ref={exportWrapRef} className="tbl-export-wrap">
+          <button
+            type="button"
+            className={`btn btn-ghost btn-xs subtle tbl-export-trigger${isExportOpen ? ' is-active' : ''}`}
+            aria-haspopup="menu"
+            aria-expanded={isExportOpen}
+            onClick={() => setExportMenuOpen((open) => !open)}
+          >
+            <Icon name="download" size={14} />
+            <span>导出</span>
+            <Icon name={isExportOpen ? 'chevronUp' : 'chevronDown'} size={12} />
+          </button>
+
+          {isExportOpen && (
+            <div
+              role="menu"
+              aria-label="导出当前视图"
+              className="tbl-export-menu"
+              onKeyDown={handleExportMenuKeyDown}
+            >
+              <div className="tbl-ctx-heading">导出当前视图</div>
+              <button
+                type="button"
+                role="menuitem"
+                className="tbl-ctx-item"
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  copyMarkdown();
+                }}
+              >
+                <Icon name="copy" size={14} />
+                <span className="grow">复制 Markdown 表格</span>
+                <span className="tbl-ctx-kbd">.md</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="tbl-ctx-item"
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  downloadCsv();
+                }}
+              >
+                <Icon name="download" size={14} />
+                <span className="grow">导出 CSV 文件</span>
+                <span className="tbl-ctx-kbd">.csv</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="tbl-ctx-item"
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  copyCsvText();
+                }}
+              >
+                <Icon name="file" size={14} />
+                <span className="grow">复制 CSV 文本</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {openPanel === 'filter' && (
@@ -240,8 +363,12 @@ export function TablesToolbar({
         <ColumnsManagerDialog
           doc={doc}
           view={view}
+          focusedOptionsColumnId={focusedOptionsColId}
           onCommand={onCommand}
-          onClose={() => setOpenPanel(null)}
+          onClose={() => {
+            setFocusedOptionsColId(null);
+            setOpenPanel(null);
+          }}
         />
       )}
     </div>
@@ -549,11 +676,13 @@ function GroupBarPanel({
 function ColumnsManagerDialog({
   doc,
   view,
+  focusedOptionsColumnId,
   onCommand,
   onClose,
 }: {
   doc: TableDocument;
   view: TableView;
+  focusedOptionsColumnId?: string | null;
   onCommand: (cmd: TableCommand) => void;
   onClose: () => void;
 }) {
@@ -642,6 +771,7 @@ function ColumnsManagerDialog({
               isFirst={idx === 0}
               isLast={idx === doc.columns.length - 1}
               visible={!hiddenSet.has(col.id)}
+              autoExpandOptions={col.id === focusedOptionsColumnId}
               onToggleVisible={() => toggleHidden(col.id)}
               onCommand={onCommand}
             />
@@ -668,6 +798,7 @@ function ColumnConfigItem({
   isFirst,
   isLast,
   visible,
+  autoExpandOptions,
   onToggleVisible,
   onCommand,
 }: {
@@ -675,15 +806,27 @@ function ColumnConfigItem({
   isFirst: boolean;
   isLast: boolean;
   visible: boolean;
+  autoExpandOptions?: boolean;
   onToggleVisible: () => void;
   onCommand: (cmd: TableCommand) => void;
 }) {
+  const cardRef = useRef<HTMLDivElement>(null);
   const [nameDraft, setNameDraft] = useState(column.name);
-  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(Boolean(autoExpandOptions));
   const [newOptLabel, setNewOptLabel] = useState('');
   const spec = COLUMN_SPECS[column.type];
   const hasOptions = column.type === 'select' || column.type === 'multiSelect';
   const options = column.options ?? [];
+
+  useEffect(() => {
+    setNameDraft(column.name);
+  }, [column.name]);
+
+  useEffect(() => {
+    if (!autoExpandOptions) return;
+    setOptionsOpen(true);
+    cardRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [autoExpandOptions]);
 
   const updateOptions = (nextOptions: SelectOption[]) => {
     onCommand({ kind: 'column.update', columnId: column.id, options: nextOptions });
@@ -697,7 +840,7 @@ function ColumnConfigItem({
   };
 
   return (
-    <div className="tbl-col-item-card">
+    <div ref={cardRef} className="tbl-col-item-card">
       <div className="tbl-col-item">
         <button
           type="button"

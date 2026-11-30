@@ -1484,6 +1484,40 @@
   gap: 2px;
 }
 
+/* Unified Export Dropdown Menu (TABLE-R12) */
+.tbl-export-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.tbl-export-trigger {
+  gap: 5px;
+}
+
+.tbl-export-trigger.is-active {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.tbl-export-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 55;
+  min-width: 242px;
+  padding: 5px;
+  border-radius: var(--radius-lg);
+  background: var(--popover);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-soft), 0 10px 28px oklch(0 0 0 / 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  white-space: nowrap;
+}
+
 /* M1 Drag-and-Drop Handles & 4-Sided Rounded Drop Targets (Strictly Zero Single-Side Color Bars) */
 .tbl-row-drag-handle {
   width: 16px;
@@ -1772,7 +1806,7 @@
 /* TABLE-R18: Cell & Row Right-Click Context Menu */
 .tbl-context-menu {
   position: fixed;
-  z-index: 60;
+  z-index: 75;
   min-width: 216px;
   max-width: 280px;
   max-height: calc(100dvh - 16px);
@@ -1865,4 +1899,82 @@
   font-family: var(--font-sans);
   font-size: 11px;
   line-height: 15px;
+}
+
+/* TABLE-R19: Column Header Context Menu Inline Rename & Expandable Sublists */
+.tbl-header-context-menu {
+  min-width: 236px;
+  max-width: 296px;
+}
+
+.tbl-ctx-rename-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 4px 5px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--background);
+}
+
+.tbl-ctx-rename-row:focus-within {
+  border-color: var(--field-focus-border);
+}
+
+.tbl-ctx-rename-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.tbl-ctx-value {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in oklch, var(--foreground) 7%, transparent);
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  line-height: 16px;
+}
+
+.tbl-ctx-item:hover:not(:disabled) .tbl-ctx-value,
+.tbl-ctx-item:focus-visible .tbl-ctx-value {
+  background: color-mix(in oklch, currentColor 14%, transparent);
+  color: currentColor;
+}
+
+.tbl-ctx-sublist {
+  margin: 2px 4px 4px;
+  padding: 3px;
+  border-radius: 7px;
+  background: color-mix(in oklch, var(--muted) 78%, var(--popover));
+  border: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.tbl-ctx-item.is-sub {
+  min-height: 27px;
+  padding: 3px 8px;
+  font-size: 12px;
+}
+
+.tbl-ctx-item.is-current {
+  background: color-mix(in oklch, var(--accent) 70%, transparent);
+  color: var(--accent-foreground);
+  font-weight: 600;
+}
+
+.tbl-ctx-item.is-current > svg {
+  color: currentColor;
 }

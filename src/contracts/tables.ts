@@ -148,6 +148,7 @@ export const tableCommandSchema = z.discriminatedUnion('kind', [
     name: z.string().trim().min(1).max(60),
     type: z.enum(columnTypes),
     numberFormat: z.enum(numberFormats).optional(),
+    beforeColumnId: taskIdSchema.nullable().optional(),
   }),
   z.strictObject({
     kind: z.literal('column.update'),

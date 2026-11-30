@@ -9,6 +9,7 @@ import { projectTableView } from '../src/core/tables-projection';
 import { TablesGrid } from '../src/renderer/pages/tables-grid';
 import { TablesBoard } from '../src/renderer/pages/tables-board';
 import { TablesDrawer } from '../src/renderer/pages/tables-drawer';
+import { TablesToolbar } from '../src/renderer/pages/tables-toolbar';
 
 type ElementNode = DefaultTreeAdapterMap['element'];
 type ChildNode = DefaultTreeAdapterMap['childNode'];
@@ -237,6 +238,93 @@ describe('Tables UI components: multi-level hierarchy, board, drawer, CSP, and n
       walkElements(frag.childNodes, (el) => {
         const inlineStyle = el.attrs.find((a) => a.name === 'style');
         assert.equal(inlineStyle, undefined, `<${el.tagName}> in drag preview must not emit inline style`);
+      });
+    }
+
+    // TABLE-R12: Unified 导出 dropdown menu replaces standalone 复制 MD / CSV toolbar buttons
+    const toolbarClosedHtml = renderToStaticMarkup(
+      <TablesToolbar
+        doc={doc}
+        view={mainView}
+        projection={projection}
+        searchQuery=""
+        onSearchChange={() => {}}
+        onCommand={() => {}}
+      />,
+    );
+    assert.ok(toolbarClosedHtml.includes('导出'), 'TABLE-R12: renders unified 导出 dropdown button');
+    assert.ok(!toolbarClosedHtml.includes('复制 MD'), 'TABLE-R12: removes standalone 复制 MD button from top toolbar');
+
+    const toolbarOpenHtml = renderToStaticMarkup(
+      <TablesToolbar
+        doc={doc}
+        view={mainView}
+        projection={projection}
+        searchQuery=""
+        exportMenuOpenPreview={true}
+        onSearchChange={() => {}}
+        onCommand={() => {}}
+      />,
+    );
+    assert.ok(toolbarOpenHtml.includes('复制 Markdown 表格'), 'TABLE-R12: export menu includes Markdown copy option');
+    assert.ok(toolbarOpenHtml.includes('导出 CSV 文件'), 'TABLE-R12: export menu includes CSV file download option');
+    assert.ok(toolbarOpenHtml.includes('复制 CSV 文本'), 'TABLE-R12: export menu includes CSV text copy option');
+
+    // TABLE-R19: Column header right-click context menu exposes column & rollup settings
+    const costCol = doc.columns.find((c) => c.name === '年度开销')!;
+    const statusCol = doc.columns.find((c) => c.name === '状态')!;
+    const headerMenuHtml = renderToStaticMarkup(
+      <TablesGrid
+        doc={doc}
+        view={{ ...mainView, hiddenColumnIds: [doc.columns[doc.columns.length - 1]!.id] }}
+        projection={projection}
+        selectedRowId={null}
+        activeCell={null}
+        editingCell={null}
+        headerContextMenuPreview={{ target: costCol.id, x: 420, y: 110, initialPicker: 'rollup' }}
+        onFocusCell={() => {}}
+        onStartEdit={() => {}}
+        onStopEdit={() => {}}
+        onCommand={() => {}}
+        onOpenRow={() => {}}
+        onOpenLink={() => {}}
+      />,
+    );
+    assert.ok(headerMenuHtml.includes('aria-label="重命名列"'), 'TABLE-R19: header menu includes inline rename input');
+    assert.ok(headerMenuHtml.includes('字段类型'), 'TABLE-R19: header menu includes field type switcher');
+    assert.ok(headerMenuHtml.includes('数字格式'), 'TABLE-R19: number column header menu includes number format switcher');
+    assert.ok(headerMenuHtml.includes('汇总方式'), 'TABLE-R19: header menu includes rollup mode switcher');
+    assert.ok(headerMenuHtml.includes('均值'), 'TABLE-R19: expanded rollup picker lists supported rollup modes');
+    assert.ok(headerMenuHtml.includes('在左侧插入新列'), 'TABLE-R19: header menu includes insert column left');
+    assert.ok(headerMenuHtml.includes('在右侧插入新列'), 'TABLE-R19: header menu includes insert column right');
+    assert.ok(headerMenuHtml.includes('在当前视图隐藏此列'), 'TABLE-R19: header menu includes hide column');
+    assert.ok(headerMenuHtml.includes('恢复已隐藏列'), 'TABLE-R19: header menu allows unhiding hidden columns');
+    assert.ok(headerMenuHtml.includes('删除此列'), 'TABLE-R19: header menu includes delete column');
+
+    const selectHeaderMenuHtml = renderToStaticMarkup(
+      <TablesGrid
+        doc={doc}
+        view={mainView}
+        projection={projection}
+        selectedRowId={null}
+        activeCell={null}
+        editingCell={null}
+        headerContextMenuPreview={{ target: statusCol.id, x: 300, y: 110 }}
+        onFocusCell={() => {}}
+        onStartEdit={() => {}}
+        onStopEdit={() => {}}
+        onCommand={() => {}}
+        onOpenRow={() => {}}
+        onOpenLink={() => {}}
+      />,
+    );
+    assert.ok(selectHeaderMenuHtml.includes('管理选项与配色'), 'TABLE-R19: select column header menu includes option manager shortcut');
+
+    for (const html of [toolbarClosedHtml, toolbarOpenHtml, headerMenuHtml, selectHeaderMenuHtml]) {
+      const frag = parseFragment(html);
+      walkElements(frag.childNodes, (el) => {
+        const inlineStyle = el.attrs.find((a) => a.name === 'style');
+        assert.equal(inlineStyle, undefined, `<${el.tagName}> in toolbar/header menu must not emit inline style`);
       });
     }
   });

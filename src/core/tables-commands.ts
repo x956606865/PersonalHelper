@@ -305,7 +305,15 @@ function applyColumnCommand(doc: TableDocument, command: TableCommand): Result<T
       ...(command.type === 'number' ? { numberFormat: command.numberFormat ?? 'plain' } : {}),
       ...(command.type === 'select' || command.type === 'multiSelect' ? { options: [] } : {}),
     };
-    return success({ ...doc, columns: [...doc.columns, col] });
+    const columns = [...doc.columns];
+    if (command.beforeColumnId) {
+      const targetIdx = columns.findIndex((c) => c.id === command.beforeColumnId);
+      if (targetIdx >= 0) columns.splice(targetIdx, 0, col);
+      else columns.push(col);
+    } else {
+      columns.push(col);
+    }
+    return success({ ...doc, columns });
   }
 
   if (command.kind === 'column.update') {

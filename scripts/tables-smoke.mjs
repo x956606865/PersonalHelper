@@ -176,10 +176,17 @@ try {
   await page.screenshot({ path: path.join(shots, '03-multi-level-grouping-light.png') });
   await rootSubsRow.getByRole('button', { name: '展开子行' }).click();
 
-  // 4. Kanban Board View + Review #9 (board export only includes the 3 visible cards)
+  // 4. Kanban Board View + Review #9 (board export only includes the 3 visible cards) + TABLE-R12 unified 导出 dropdown
   await page.getByRole('tab', { name: '状态看板' }).click();
   await page.getByRole('region', { name: '日常整理示例 看板视图' }).waitFor();
-  await page.getByRole('button', { name: '复制 MD' }).click();
+  assert.equal(await page.getByRole('button', { name: '复制 MD' }).count(), 0, 'TABLE-R12: standalone 复制 MD button removed');
+  await page.getByRole('button', { name: '导出' }).click();
+  const exportMenu = page.getByRole('menu', { name: '导出当前视图' });
+  await exportMenu.waitFor();
+  await exportMenu.getByRole('menuitem', { name: /导出 CSV 文件/ }).waitFor();
+  await exportMenu.getByRole('menuitem', { name: /复制 CSV 文本/ }).waitFor();
+  await page.screenshot({ path: path.join(shots, '18-m1-export-dropdown-menu.png') });
+  await exportMenu.getByRole('menuitem', { name: /复制 Markdown 表格/ }).click();
   await page.getByText('已复制 Markdown 表格到剪贴板').waitFor();
   const copiedBoardMd = await app.evaluate(({ clipboard }) => clipboard.readText());
   assert.ok(copiedBoardMd.includes('数字订阅与云服务总览'), '#9: board markdown contains root card');
@@ -427,6 +434,37 @@ try {
   await subsParentRow.waitFor({ state: 'detached' });
   await page.getByRole('button', { name: '撤销上一步' }).click();
   await page.locator('tr.tbl-row').filter({ hasText: '数字订阅与云服务总览' }).getByText('¥1,272').waitFor();
+
+  // TABLE-R19: Right-click column headers to configure rollup, open expanded option editor, and hide/unhide columns!
+  const costTh = page.locator('th.tbl-th').filter({ hasText: '年度开销' });
+  await costTh.click({ button: 'right' });
+  const costHdrMenu = page.getByRole('menu', { name: '年度开销 列标题菜单' });
+  await costHdrMenu.waitFor();
+  await costHdrMenu.getByLabel('重命名列').waitFor();
+  await costHdrMenu.getByRole('menuitem', { name: /汇总方式/ }).click();
+  await costHdrMenu.getByRole('menuitemradio', { name: '均值' }).waitFor();
+  await page.screenshot({ path: path.join(shots, '19-m1-header-context-menu.png') });
+  await costHdrMenu.getByRole('menuitemradio', { name: '均值' }).click();
+  await page.locator('tfoot').getByText('均值').waitFor();
+  await page.getByRole('button', { name: '撤销上一步' }).click();
+  await page.locator('tr.tbl-row').filter({ hasText: '数字订阅与云服务总览' }).getByText('¥1,272').waitFor();
+
+  // Right-click select column ('状态') -> '管理选项与配色' opens ColumnsManagerDialog with '状态 选项管理' already expanded!
+  await page.locator('th.tbl-th').filter({ hasText: '状态' }).click({ button: 'right' });
+  await page.getByRole('menu', { name: '状态 列标题菜单' }).getByRole('menuitem', { name: /管理选项与配色/ }).click();
+  const autoExpandedDlg = page.getByRole('dialog');
+  await autoExpandedDlg.getByRole('region', { name: '状态 选项管理' }).waitFor();
+  await autoExpandedDlg.getByRole('button', { name: '完成', exact: true }).click();
+
+  // Right-click '简注' header to hide it, then right-click '标题 / 层级' header to unhide it!
+  await page.locator('th.tbl-th').filter({ hasText: '简注' }).click({ button: 'right' });
+  await page.getByRole('menu', { name: '简注 列标题菜单' }).getByRole('menuitem', { name: '在当前视图隐藏此列' }).click();
+  assert.equal(await page.locator('th.tbl-th').filter({ hasText: '简注' }).count(), 0, 'TABLE-R19: hides column from header menu');
+  await page.locator('th.tbl-th').filter({ hasText: '标题 / 层级' }).click({ button: 'right' });
+  const titleHdrMenu = page.getByRole('menu', { name: '标题 / 层级 列标题菜单' });
+  await titleHdrMenu.getByRole('menuitem', { name: /恢复已隐藏列/ }).click();
+  await titleHdrMenu.getByRole('menuitem', { name: '显示「简注」' }).click();
+  await page.locator('th.tbl-th').filter({ hasText: '简注' }).waitFor();
 
   // 7. Also verify Git Stash UI for Review #4 (dual ^2 staged snapshot) & #11 (missing empty .gitkeep) with real screenshots!
   const gitEnv = {

@@ -318,5 +318,24 @@ describe('tables-projection tree, rollups, multi-level grouping, board, and expo
     assert.ok(redone1);
     doc = redone1;
     assert.equal(doc.rows.find((r) => r.id === readRow.id)!.cells[statusCol.id] ?? null, null);
+
+    // TABLE-R19: column.add with beforeColumnId inserts directly before target column (left/right insert from header context menu)
+    const insertedId = newTableEntityId();
+    const insertColRes = applyTableCommand(
+      doc,
+      {
+        kind: 'column.add',
+        id: insertedId,
+        name: '优先级',
+        type: 'select',
+        beforeColumnId: statusCol.id,
+      },
+      NOW,
+    );
+    assert.ok(insertColRes.ok);
+    const nextCols = insertColRes.value.columns;
+    const insertedIdx = nextCols.findIndex((c) => c.id === insertedId);
+    const statusIdx = nextCols.findIndex((c) => c.id === statusCol.id);
+    assert.ok(insertedIdx >= 0 && statusIdx === insertedIdx + 1, 'TABLE-R19: inserts new column directly before target column');
   });
 });

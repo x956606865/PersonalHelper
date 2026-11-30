@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, MouseEvent as ReactMouseEvent } from 'react';
+import { newTableEntityId } from '../../contracts/tables';
 import type {
   FieldTarget,
   TableColumn,
@@ -11,8 +12,8 @@ import { ROLLUP_MODE_LABELS } from '../../core/tables-columns';
 import type { ProjectedGroup, ProjectedRow, TableProjection } from '../../core/tables-projection';
 import { Icon } from '../components/icon';
 import { CellDisplay, CellInlineEditor, TagPill } from './tables-cell';
-import { TableCellContextMenu } from './tables-context-menu';
-import type { CellContextMenuState } from './tables-context-menu';
+import { TableCellContextMenu, TableHeaderContextMenu } from './tables-context-menu';
+import type { CellContextMenuState, HeaderContextMenuState } from './tables-context-menu';
 import { useFlipElements, useFlipTableColumns, useSettleHighlight } from './tables-motion';
 
 export interface GridCellCoord {
@@ -36,6 +37,14 @@ function safeCssToken(id: string): string {
   return id.replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
+function nextNewColumnName(columns: readonly TableColumn[]): string {
+  const existing = new Set(columns.map((c) => c.name.trim()));
+  if (!existing.has('新字段')) return '新字段';
+  let idx = 2;
+  while (existing.has(`新字段 ${idx}`)) idx += 1;
+  return `新字段 ${idx}`;
+}
+
 export function TablesGrid({
   doc,
   view,
@@ -46,6 +55,7 @@ export function TablesGrid({
   dragPreview,
   colDragPreview,
   contextMenuPreview,
+  headerContextMenuPreview,
   onFocusCell,
   onStartEdit,
   onStopEdit,
@@ -53,6 +63,7 @@ export function TablesGrid({
   onOpenRow,
   onOpenLink,
   onCopyText,
+  onOpenColumnManager,
 }: {
   doc: TableDocument;
   view: TableView;
@@ -63,6 +74,7 @@ export function TablesGrid({
   dragPreview?: RowDragPreviewState | null;
   colDragPreview?: ColumnDragPreviewState | null;
   contextMenuPreview?: CellContextMenuState | null;
+  headerContextMenuPreview?: HeaderContextMenuState | null;
   onFocusCell: (coord: GridCellCoord) => void;
   onStartEdit: (coord: GridCellCoord) => void;
   onStopEdit: () => void;
@@ -70,10 +82,12 @@ export function TablesGrid({
   onOpenRow: (rowId: string) => void;
   onOpenLink: (url: string) => void;
   onCopyText?: (text: string) => void;
+  onOpenColumnManager?: (focusColumnId: string | null) => void;
 }) {
   const [liveWidths, setLiveWidths] = useState<Record<string, number>>({});
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [contextMenu, setContextMenu] = useState<CellContextMenuState | null>(null);
+  const [headerContextMenu, setHeaderContextMenu] = useState<HeaderContextMenuState | null>(null);
   const [dragRowId, setDragRowId] = useState<string | null>(null);
   const [rowDropTarget, setRowDropTarget] = useState<{
     rowId: string;
@@ -460,11 +474,52 @@ export function TablesGrid({
     e.preventDefault();
     e.stopPropagation();
     onStopEdit();
+    setHeaderContextMenu(null);
     if (columnId !== null) onFocusCell({ rowId, columnId });
     setContextMenu({ rowId, columnId, x: e.clientX, y: e.clientY });
   };
 
+  const openHeaderContextMenu = (e: ReactMouseEvent<HTMLElement>, target: FieldTarget) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onStopEdit();
+    setContextMenu(null);
+    setHeaderContextMenu({ target, x: e.clientX, y: e.clientY });
+  };
+
+  const handleInsertColumn = (refColumnId: string | null, side: 'before' | 'after') => {
+    let beforeColumnId: string | null = null;
+    if (refColumnId === null) {
+      beforeColumnId = doc.columns[0]?.id ?? null;
+    } else if (side === 'before') {
+      beforeColumnId = refColumnId;
+    } else {
+      const docIdx = doc.columns.findIndex((c) => c.id === refColumnId);
+      beforeColumnId = docIdx >= 0 ? (doc.columns[docIdx + 1]?.id ?? null) : null;
+    }
+    const newId = newTableEntityId();
+    flashMovedCol(newId);
+    onCommand({
+      kind: 'column.add',
+      id: newId,
+      name: nextNewColumnName(doc.columns),
+      type: 'text',
+      beforeColumnId,
+    });
+  };
+
+  const handleMoveColumnByStep = (columnId: string, direction: 'left' | 'right') => {
+    const visIdx = cols.findIndex((c) => c.id === columnId);
+    if (visIdx < 0) return;
+    if (direction === 'left' && visIdx > 0) {
+      commitColumnDrop(columnId, cols[visIdx - 1]!.id, 'before');
+    } else if (direction === 'right' && visIdx + 1 < cols.length) {
+      commitColumnDrop(columnId, cols[visIdx + 1]!.id, 'after');
+    }
+  };
+
   const effectiveContextMenu = contextMenu ?? contextMenuPreview ?? null;
+  const effectiveHeaderContextMenu = headerContextMenu ?? headerContextMenuPreview ?? null;
   const contextMenuItem = useMemo(() => {
     if (!effectiveContextMenu) return null;
     return projection.flatRows.find((r) => r.row.id === effectiveContextMenu.rowId) ?? null;
@@ -851,11 +906,40 @@ export function TablesGrid({
         <table className="tbl-table">
           <thead>
             <tr>
-              <th scope="col" className="tbl-th tbl-col-title tbl-sticky-col">
-                <div className="tbl-th-inner">
+              <th
+                scope="col"
+                className="tbl-th tbl-col-title tbl-sticky-col"
+                aria-sort={
+                  view.sorts.find((s) => s.columnId === 'title')?.direction === 'asc'
+                    ? 'ascending'
+                    : view.sorts.find((s) => s.columnId === 'title')?.direction === 'desc'
+                      ? 'descending'
+                      : 'none'
+                }
+                onContextMenu={(e) => openHeaderContextMenu(e, 'title')}
+              >
+                <button
+                  type="button"
+                  className="tbl-th-btn"
+                  title="点击按标题排序，右键打开标题列菜单"
+                  onClick={() => {
+                    const current = view.sorts.find((s) => s.columnId === 'title');
+                    const nextSorts = !current
+                      ? [{ id: 'title', columnId: 'title' as const, direction: 'asc' as const }]
+                      : current.direction === 'asc'
+                        ? [{ id: 'title', columnId: 'title' as const, direction: 'desc' as const }]
+                        : [];
+                    onCommand({ kind: 'view.update', viewId: view.id, sorts: nextSorts });
+                  }}
+                >
                   <Icon name="type" size={14} className="muted" />
                   <span className="ellipsis">标题 / 层级</span>
-                </div>
+                  {view.sorts.find((s) => s.columnId === 'title') && (
+                    <span className="tbl-sort-pill">
+                      {view.sorts.find((s) => s.columnId === 'title')?.direction === 'asc' ? '↑' : '↓'}
+                    </span>
+                  )}
+                </button>
                 <span
                   role="separator"
                   aria-orientation="vertical"
@@ -875,7 +959,10 @@ export function TablesGrid({
                   isJustMoved={justMovedColId === col.id}
                   seamPosCls={activeColSeam?.colId === col.id ? activeColSeam.posCls : null}
                   dropSide={effectiveColDropTarget?.colId === col.id ? effectiveColDropTarget.side : null}
-                  onDragStart={() => setDragColId(col.id)}
+                  onDragStart={() => {
+                    setHeaderContextMenu(null);
+                    setDragColId(col.id);
+                  }}
                   onDragOver={(side) =>
                     setColDropTarget((cur) =>
                       cur && cur.colId === col.id && cur.side === side ? cur : { colId: col.id, side },
@@ -891,7 +978,9 @@ export function TablesGrid({
                     setColDropTarget(null);
                   }}
                   canAcceptDrop={Boolean(dragColId && dragColId !== col.id)}
+                  onContextMenu={(e) => openHeaderContextMenu(e, col.id)}
                   onToggleSort={() => {
+                    setHeaderContextMenu(null);
                     const current = view.sorts.find((s) => s.columnId === col.id);
                     const nextSorts = !current
                       ? [{ id: col.id, columnId: col.id, direction: 'asc' as const }]
@@ -1001,6 +1090,23 @@ export function TablesGrid({
           onCopyText={onCopyText}
         />
       )}
+      {effectiveHeaderContextMenu && (
+        <TableHeaderContextMenu
+          doc={doc}
+          view={view}
+          visibleColumns={cols}
+          menu={effectiveHeaderContextMenu}
+          scrollerRef={scrollRef}
+          onClose={() => {
+            setHeaderContextMenu(null);
+            gridRef.current?.focus({ preventScroll: true });
+          }}
+          onCommand={onCommand}
+          onInsertColumn={handleInsertColumn}
+          onMoveColumn={handleMoveColumnByStep}
+          onOpenColumnManager={onOpenColumnManager}
+        />
+      )}
     </div>
   );
 }
@@ -1017,6 +1123,7 @@ function ColumnHeaderCell({
   onDragOver,
   onDrop,
   onDragEnd,
+  onContextMenu,
   onToggleSort,
   onStartResize,
 }: {
@@ -1031,6 +1138,7 @@ function ColumnHeaderCell({
   onDragOver: (side: 'before' | 'after') => void;
   onDrop: (side: 'before' | 'after') => void;
   onDragEnd: () => void;
+  onContextMenu: (e: ReactMouseEvent<HTMLElement>) => void;
   onToggleSort: () => void;
   onStartResize: (startX: number) => void;
 }) {
@@ -1051,6 +1159,7 @@ function ColumnHeaderCell({
       draggable={true}
       className={`tbl-th ${colCls}${isDragging ? ' is-dragging' : ''}${isJustMoved ? ' is-col-just-moved' : ''}${seamPosCls ? ' has-col-seam' : ''}`}
       aria-sort={sortDir === 'asc' ? 'ascending' : sortDir === 'desc' ? 'descending' : 'none'}
+      onContextMenu={onContextMenu}
       onDragStart={(e) => {
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('text/plain', column.id);
@@ -1081,7 +1190,7 @@ function ColumnHeaderCell({
       <button
         type="button"
         className="tbl-th-btn"
-        title={`点击按「${column.name}」排序，按住左右拖动调整列顺序`}
+        title={`点击按「${column.name}」排序，右键配置列与汇总，按住左右拖动调整顺序`}
         onClick={onToggleSort}
       >
         <span className="tbl-th-type">{typeBadge[column.type]}</span>

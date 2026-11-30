@@ -21,6 +21,7 @@ import { TablesDrawer } from './tables-drawer';
 import { TablesGrid } from './tables-grid';
 import type { GridCellCoord } from './tables-grid';
 import { TablesToolbar } from './tables-toolbar';
+import type { ColumnDialogOpenRequest } from './tables-toolbar';
 import './tables.css';
 
 const SIDEBAR_STORAGE_KEY = 'reipanel.tables.sidebar';
@@ -54,6 +55,7 @@ export function TablesPage({
   const [editingMeta, setEditingMeta] = useState<TableSummary | null>(null);
   const [deletingTable, setDeletingTable] = useState<TableSummary | null>(null);
   const [addingViewOpen, setAddingViewOpen] = useState(false);
+  const [columnDialogRequest, setColumnDialogRequest] = useState<ColumnDialogOpenRequest | null>(null);
   const [pendingCascadeDelete, setPendingCascadeDelete] = useState<{
     row: TableRow;
     descendantCount: number;
@@ -574,10 +576,17 @@ export function TablesPage({
               projection={projection}
               searchQuery={searchQuery}
               historyState={historyState}
+              columnDialogRequest={columnDialogRequest}
               onSearchChange={setSearchQuery}
               onCommand={dispatchCommand}
               onUndo={() => void handleUndo()}
               onRedo={() => void handleRedo()}
+              onCopyText={(text, successMessage) => {
+                void tablesClient.copyText(text).then((r) => {
+                  if (r.ok) toast('success', successMessage);
+                  else toast('error', errorText(r.error));
+                });
+              }}
             />
 
             <div className="tbl-workspace">
@@ -616,6 +625,12 @@ export function TablesPage({
                         else toast('error', errorText(r.error));
                       });
                     }}
+                    onOpenColumnManager={(focusColumnId) =>
+                      setColumnDialogRequest((cur) => ({
+                        focusColumnId,
+                        seq: (cur?.seq ?? 0) + 1,
+                      }))
+                    }
                   />
                 )}
               </div>
