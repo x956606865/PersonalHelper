@@ -792,5 +792,60 @@ describe('Git M4 3-way merge parser, 4-state decisions, manual block preservatio
     // 7) Trailing newline & CRLF fidelity
     assert.equal(evaluateThreeWayStashText('hello\n', 'hello\n', 'hello').state, 'pending');
     assert.equal(evaluateThreeWayStashText('hello\n', 'hello', 'hello').state, 'synced');
+
+    // 8) Review #1: Incomplete replacement where old line `FEATURE=off` remains alongside `FEATURE=on` MUST NOT be synced
+    assert.equal(
+      evaluateThreeWayStashText(
+        'FEATURE=off\n',
+        'FEATURE=on\nFEATURE=off\n',
+        'FEATURE=on\n',
+      ).state,
+      'conflict',
+      '#1a: keeping FEATURE=off after inserting FEATURE=on is not synced',
+    );
+    assert.equal(
+      evaluateThreeWayStashText(
+        'FEATURE=off\nOTHER=1\n',
+        'FEATURE=on\nFEATURE=off\nOTHER=2\n',
+        'FEATURE=on\nOTHER=1\n',
+      ).state,
+      'conflict',
+      '#1b: keeping FEATURE=off with adjacent OTHER=2 edit must not be treated as absorbed',
+    );
+    assert.equal(
+      evaluateThreeWayStashText(
+        'HEAD=1\nFEATURE=off\n',
+        'HEAD=2\nFEATURE=off\nFEATURE=on\n',
+        'HEAD=1\nFEATURE=on\n',
+      ).state,
+      'conflict',
+      '#1c: keeping FEATURE=off before FEATURE=on with leading edit must not be synced',
+    );
+
+    // 9) Review #5: Stash edits middle line while BOTH upper and lower neighbors changed in worktree
+    assert.deepEqual(
+      evaluateThreeWayStashText(
+        'TOP=1\nFEATURE=off\nBOT=1\n',
+        'TOP=2\nFEATURE=on\nBOT=2\n',
+        'TOP=1\nFEATURE=on\nBOT=1\n',
+      ),
+      {
+        state: 'synced',
+        effectiveText: 'TOP=2\nFEATURE=on\nBOT=2\n',
+      },
+      '#5a: absorbed middle edit surrounded by both top and bottom edits is synced with both neighbors preserved',
+    );
+    assert.deepEqual(
+      evaluateThreeWayStashText(
+        'TOP=1\nFEATURE=off\nBOT=1\n',
+        'TOP=2\nFEATURE=custom\nBOT=2\n',
+        'TOP=1\nFEATURE=on\nBOT=1\n',
+      ),
+      {
+        state: 'conflict',
+        effectiveText: 'TOP=2\nFEATURE=on\nBOT=2\n',
+      },
+      '#5b: conflicting middle edit surrounded by top and bottom edits preserves both TOP=2 and BOT=2 in effectiveText',
+    );
   });
 });

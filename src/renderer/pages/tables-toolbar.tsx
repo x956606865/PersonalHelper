@@ -23,6 +23,7 @@ import { exportTableAsCsv, exportTableAsMarkdown } from '../../core/tables-proje
 import type { TableProjection } from '../../core/tables-projection';
 import { Icon } from '../components/icon';
 import { Dialog, useToast } from '../components/ui';
+import { api, errorText } from '../lib/bridge';
 
 type ActivePanel = 'filter' | 'sort' | 'group' | 'columns' | null;
 
@@ -52,13 +53,10 @@ export function TablesToolbar({
   const selectColumns = doc.columns.filter((c) => c.type === 'select');
 
   const copyMarkdown = async () => {
-    try {
-      const md = exportTableAsMarkdown(doc, projection);
-      await navigator.clipboard.writeText(md);
-      toast('success', '已复制 Markdown 表格到剪贴板');
-    } catch {
-      toast('error', '复制失败，请检查剪贴板权限');
-    }
+    const md = exportTableAsMarkdown(doc, projection);
+    const res = await api.tables!.copyText(md);
+    if (res.ok) toast('success', '已复制 Markdown 表格到剪贴板');
+    else toast('error', errorText(res.error));
   };
 
   const downloadCsv = () => {

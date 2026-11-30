@@ -1592,17 +1592,27 @@ export function evaluateThreeWayStashText(
     const curCluster: LineEditSpan[] = [];
     const stashCluster: LineEditSpan[] = [];
 
-    // Seed with whichever edit(s) begin at `spanStart`, then transitively absorb any touching/overlapping edits (`bStart <= spanEnd`).
+    // Seed with whichever edit(s) begin at `spanStart`, then absorb overlapping edits (or pure insertions at the active boundary).
     let progressed = true;
     while (progressed) {
       progressed = false;
-      while (ci < curEdits.length && curEdits[ci]!.bStart <= spanEnd) {
+      while (
+        ci < curEdits.length &&
+        (curEdits[ci]!.bStart < spanEnd ||
+          (curEdits[ci]!.bStart === spanEnd &&
+            (spanEnd === spanStart || curEdits[ci]!.bEnd === spanEnd)))
+      ) {
         const e = curEdits[ci++]!;
         curCluster.push(e);
         if (e.bEnd > spanEnd) spanEnd = e.bEnd;
         progressed = true;
       }
-      while (ti < stashEdits.length && stashEdits[ti]!.bStart <= spanEnd) {
+      while (
+        ti < stashEdits.length &&
+        (stashEdits[ti]!.bStart < spanEnd ||
+          (stashEdits[ti]!.bStart === spanEnd &&
+            (spanEnd === spanStart || stashEdits[ti]!.bEnd === spanEnd)))
+      ) {
         const e = stashEdits[ti++]!;
         stashCluster.push(e);
         if (e.bEnd > spanEnd) spanEnd = e.bEnd;
@@ -1621,43 +1631,68 @@ export function evaluateThreeWayStashText(
     } else if (areLineSlicesEqual(curSlice, stashSlice)) {
       for (const l of curSlice) effectiveLines.push(l);
     } else {
-      // Check if `cur` absorbed `stash`'s exact single edit while also editing immediately adjacent base lines outside `[tMin, tMax)`
+      // Evaluate whether `cur` absorbed `stash`'s exact edit on `[tMin, tMax)` (including removing replaced base lines)
+      // while independently modifying adjacent base lines in `[spanStart, tMin)` and/or `[tMax, spanEnd)`.
       const tMin = stashCluster[0]!.bStart;
       const tMax = stashCluster[stashCluster.length - 1]!.bEnd;
       const leadUntouched = tMin - spanStart;
       const trailUntouched = spanEnd - tMax;
       const stashCore = stashSlice.slice(leadUntouched, stashSlice.length - trailUntouched);
+      const coreStart = leadUntouched;
+      const coreEnd = leadUntouched + stashCore.length;
+      const coreLineSet = new Set(stashCore);
+      const removedOnlySet = new Set(
+        baseLines.slice(tMin, tMax).filter((line) => !coreLineSet.has(line)),
+      );
+
+      // Every base line replaced by `stash` in `[tMin, tMax)` must also be covered by `curCluster` (never left untouched).
+      let allReplacedBaseCovered = true;
+      for (let b = tMin; b < tMax; b++) {
+        if (!curCluster.some((ce) => ce.bStart <= b && b < ce.bEnd)) {
+          allReplacedBaseCovered = false;
+          break;
+        }
+      }
+
+      const sToCEdits =
+        stashCluster.length === 1 && allReplacedBaseCovered && (leadUntouched > 0 || trailUntouched > 0)
+          ? computeCompactedLineEdits(stashSlice, curSlice)
+          : null;
+
       const absorbedAdjacent =
-        stashCluster.length === 1 &&
-        stashCore.length > 0 &&
-        curSlice.length >= stashCore.length &&
-        ((leadUntouched === 0 &&
-          trailUntouched > 0 &&
-          areLineSlicesEqual(curSlice.slice(0, stashCore.length), stashCore)) ||
-          (trailUntouched === 0 &&
+        sToCEdits !== null &&
+        sToCEdits.length > 0 &&
+        sToCEdits.every((se) => {
+          if (se.lines.some((line) => removedOnlySet.has(line))) return false;
+          const inLead =
             leadUntouched > 0 &&
-            areLineSlicesEqual(curSlice.slice(curSlice.length - stashCore.length), stashCore)));
+            se.bEnd <= coreStart &&
+            (se.bStart < se.bEnd || se.bEnd < coreStart);
+          const inTrail =
+            trailUntouched > 0 &&
+            se.bStart >= coreEnd &&
+            (se.bStart < se.bEnd || se.bStart > coreEnd);
+          return inLead || inTrail;
+        });
+
       if (absorbedAdjacent) {
         for (const l of curSlice) effectiveLines.push(l);
       } else {
         hasConflict = true;
         const baseTouchedCount = tMax - tMin;
-        if (
+        const canSplitNeighbors =
           stashCluster.length === 1 &&
-          leadUntouched === 0 &&
-          trailUntouched > 0 &&
-          curSlice.length === baseTouchedCount + trailUntouched
-        ) {
-          for (const l of stashCore) effectiveLines.push(l);
-          for (const l of curSlice.slice(curSlice.length - trailUntouched)) effectiveLines.push(l);
-        } else if (
-          stashCluster.length === 1 &&
-          trailUntouched === 0 &&
-          leadUntouched > 0 &&
-          curSlice.length === leadUntouched + baseTouchedCount
-        ) {
+          (leadUntouched > 0 || trailUntouched > 0) &&
+          (baseTouchedCount > 0
+            ? curSlice.length >= leadUntouched + 1 + trailUntouched ||
+              curSlice.length === leadUntouched + trailUntouched
+            : curSlice.length === leadUntouched + trailUntouched);
+        if (canSplitNeighbors) {
           for (const l of curSlice.slice(0, leadUntouched)) effectiveLines.push(l);
           for (const l of stashCore) effectiveLines.push(l);
+          if (trailUntouched > 0) {
+            for (const l of curSlice.slice(curSlice.length - trailUntouched)) effectiveLines.push(l);
+          }
         } else {
           for (const l of stashSlice) effectiveLines.push(l);
         }

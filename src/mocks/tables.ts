@@ -92,6 +92,9 @@ export function createMockTablesClient(seed?: TableDocument[]): TablesClient {
       notify();
       return success(structuredClone(res.value));
     },
+    async copyText() {
+      return success(null);
+    },
     async openLink() {
       return success(null);
     },

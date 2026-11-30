@@ -1357,7 +1357,13 @@ function RepoWorkbench({
                   const activeStash = stashes.find((s) => s.index === selectedStashIndex);
                   if (activeStash) {
                     void write(
-                      () => api.git.stashDrop({ repositoryId, index: activeStash.index, expectedHash: activeStash.hash }),
+                      () =>
+                        api.git.stashDrop({
+                          repositoryId,
+                          index: activeStash.index,
+                          expectedHash: activeStash.hash,
+                          requireSynced: true,
+                        }),
                       `已丢弃 ${activeStash.ref}`,
                     );
                   }

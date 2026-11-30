@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron } from 'playwright-core';
 
 const profile = await mkdtemp(path.join(tmpdir(), 'rei-tables-e2e-'));
+const repoRoot = await mkdtemp(path.join(tmpdir(), 'rei-git-review-'));
 const shots = process.env.REI_TEST_SCREENSHOTS ?? path.resolve('.cache/tables-screenshots');
 const executablePath = path.resolve(
   `out/Rei 工作台-darwin-${process.arch}/Rei 工作台.app/Contents/MacOS/reiPanel`,
@@ -56,12 +58,98 @@ try {
   await page.getByRole('heading', { name: '日常整理示例' }).waitFor();
   await page.getByText('数字订阅与云服务总览').waitFor();
   await page.getByText('¥1,272').first().waitFor();
-  // Focus a cell to verify 4-sided focus ring
-  await page.getByText('iCloud+ 2TB 家庭共享').click();
+
+  const icloudRow = page.locator('tr.tbl-row').filter({ hasText: 'iCloud+ 2TB 家庭共享' });
+  const onepassRow = page.locator('tr.tbl-row').filter({ hasText: '1Password 个人版' });
+  const rootSubsRow = page.locator('tr.tbl-row').filter({ hasText: '数字订阅与云服务总览' });
+
+  // Review #14: Enter to edit title -> press Tab -> commits and advances activeCell to next column ('分类')!
+  await icloudRow.locator('td.tbl-td').first().click();
+  await page.keyboard.press('Enter');
+  await page.getByLabel('编辑行标题').waitFor();
+  await page.keyboard.press('Tab');
+  await page.waitForFunction(() => {
+    const focused = document.querySelector('td.tbl-td.is-focused');
+    return focused && focused.getAttribute('data-cell-col') !== 'title';
+  });
+
+  // Review #15: ArrowRight across all columns scrolls horizontal viewport past sticky title column!
+  for (let step = 0; step < 6; step++) {
+    await page.keyboard.press('ArrowRight');
+  }
+  const scrollCheck = await page.evaluate(() => {
+    const scroller = document.querySelector('.tbl-scroll-area');
+    const sticky = document.querySelector('th.tbl-sticky-col');
+    const focused = document.querySelector('td.tbl-td.is-focused');
+    const sRect = scroller.getBoundingClientRect();
+    const stRect = sticky.getBoundingClientRect();
+    const fRect = focused.getBoundingClientRect();
+    return {
+      scrollLeft: scroller.scrollLeft,
+      visibleLeft: Math.round(sRect.left + stRect.width),
+      visibleRight: Math.round(sRect.right),
+      cellLeft: Math.round(fRect.left),
+      cellRight: Math.round(fRect.right),
+    };
+  });
+  assert.ok(scrollCheck.scrollLeft > 0, `#15: expected scrollLeft > 0, got ${scrollCheck.scrollLeft}`);
+  assert.ok(
+    scrollCheck.cellLeft >= scrollCheck.visibleLeft - 2 && scrollCheck.cellRight <= scrollCheck.visibleRight + 2,
+    `#15: focused cell [${scrollCheck.cellLeft}, ${scrollCheck.cellRight}] must lie within [${scrollCheck.visibleLeft}, ${scrollCheck.visibleRight}]`,
+  );
+  // Scroll back left
+  for (let step = 0; step < 7; step++) {
+    await page.keyboard.press('ArrowLeft');
+  }
+
+  // Review #16: Focus iCloud checkbox, then click 1Password checkbox and press Space -> iCloud stays checked!
+  await icloudRow.locator('td.tbl-td').nth(3).click();
+  await onepassRow.getByRole('checkbox').click(); // unchecks 1Password (true -> false) and moves activeCell to 1Password
+  await page.keyboard.press(' '); // toggles 1Password back (false -> true), NOT iCloud!
+  assert.equal(await icloudRow.getByRole('checkbox').getAttribute('aria-checked'), 'true', '#16: iCloud must remain checked');
+  assert.equal(await onepassRow.getByRole('checkbox').getAttribute('aria-checked'), 'true', '#16: 1Password toggled back on');
+
+  // Review #17 & #6: Click inside number editor preserves focus; invalid input "816元" keeps original ¥816!
+  await icloudRow.locator('td.tbl-td').nth(4).dblclick();
+  const costInput = page.getByLabel('编辑 年度开销');
+  await costInput.waitFor();
+  const inputBox = await costInput.boundingBox();
+  await page.mouse.click(inputBox.x + 16, inputBox.y + inputBox.height / 2);
+  await page.keyboard.type('元');
+  assert.equal(await costInput.evaluate((el) => document.activeElement === el), true, '#17: clicking inside input must not lose focus');
+  await page.keyboard.press('Enter');
+  await page.getByText(/需输入有效数字/).waitFor();
+  await icloudRow.getByText('¥816').waitFor();
+  await rootSubsRow.getByText('¥1,272').waitFor();
+
+  // Review #13: Exact option label match ("居家") wins over longer substring ("居家与订阅") on Enter
+  const streamRow = page.locator('tr.tbl-row').filter({ hasText: '流媒体会员续订复盘' });
+  await streamRow.locator('td.tbl-td').nth(1).click();
+  await page.getByPlaceholder('搜索或输入新选项回车创建…').fill('居家');
+  await page.getByPlaceholder('搜索或输入新选项回车创建…').press('Enter'); // creates '居家'
+  await icloudRow.locator('td.tbl-td').nth(1).click();
+  await page.getByPlaceholder('搜索或输入新选项回车创建…').fill('居家');
+  await page.getByPlaceholder('搜索或输入新选项回车创建…').press('Enter'); // selects exact '居家', not '居家与订阅'
+  assert.equal((await icloudRow.locator('td.tbl-td').nth(1).innerText()).trim(), '居家', '#13: must select exact option 居家');
+  // Restore iCloud & stream back to '居家与订阅' for clean grouping checks
+  for (const r of [icloudRow, streamRow]) {
+    await r.locator('td.tbl-td').nth(1).click();
+    await page.getByPlaceholder('搜索或输入新选项回车创建…').fill('居家与订阅');
+    await page.getByPlaceholder('搜索或输入新选项回车创建…').press('Enter');
+  }
+
+  // Review #12: Filling parent row's own date still displays descendant rollup ("子项 2026-12-15")
+  await rootSubsRow.locator('td.tbl-td').nth(6).dblclick();
+  await page.getByLabel('编辑 下次续费 / 节点').fill('2027-10-20');
+  await page.getByLabel('编辑 下次续费 / 节点').press('Enter');
+  await rootSubsRow.getByText('2027-10-20').waitFor();
+  await rootSubsRow.getByText('子项 2026-12-15').waitFor();
+
+  await icloudRow.locator('td.tbl-td').first().click();
   await checkNoCspViolations();
   await page.screenshot({ path: path.join(shots, '01-tree-grid-light.png') });
 
-  // 2. Side Peek Drawer: inspect fields, markdown note, and add a sub-item directly inside drawer
+  // 2. Side Peek Drawer
   await page.getByRole('button', { name: '展开 数字订阅与云服务总览 详情' }).click();
   const drawer = page.getByRole('complementary', { name: '行详情' });
   await drawer.waitFor();
@@ -72,20 +160,44 @@ try {
   await page.screenshot({ path: path.join(shots, '02-side-peek-drawer-light.png') });
   await drawer.getByRole('button', { name: '收起详情抽屉' }).click();
 
-  // 3. Multi-level (2-level) grouping: Category -> Status
+  // 3. Multi-level (2-level) grouping + Review #8 & #18 (secondary summaries + collapsing parent keeps ¥1,272!)
   await page.getByRole('button', { name: /多级分组/ }).click();
   await page.getByLabel('一级分组列').selectOption({ label: '分类' });
   await page.getByLabel('二级分组列').waitFor();
   await page.getByLabel('二级分组列').selectOption({ label: '状态' });
-  await page.locator('.tbl-group-bar.is-sub').first().waitFor();
-  await page.screenshot({ path: path.join(shots, '03-multi-level-grouping-light.png') });
+  const firstSubgroup = page.locator('.tbl-group-bar.is-sub').first();
+  await firstSubgroup.waitFor();
+  await firstSubgroup.getByText('年度开销：¥1,272').waitFor();
 
-  // 4. Kanban Board View
+  // Collapse parent row inside group -> group & subgroup summaries MUST keep ¥1,272 (#8)!
+  await rootSubsRow.getByRole('button', { name: '折叠子行' }).click();
+  await page.locator('.tbl-group-bar').first().getByText('年度开销：¥1,272').waitFor();
+  await firstSubgroup.getByText('年度开销：¥1,272').waitFor();
+  await page.screenshot({ path: path.join(shots, '03-multi-level-grouping-light.png') });
+  await rootSubsRow.getByRole('button', { name: '展开子行' }).click();
+
+  // 4. Kanban Board View + Review #9 (board export only includes the 3 visible cards)
   await page.getByRole('tab', { name: '状态看板' }).click();
   await page.getByRole('region', { name: '日常整理示例 看板视图' }).waitFor();
+  await page.getByRole('button', { name: '复制 MD' }).click();
+  await page.getByText('已复制 Markdown 表格到剪贴板').waitFor();
+  const copiedBoardMd = await app.evaluate(({ clipboard }) => clipboard.readText());
+  assert.ok(copiedBoardMd.includes('数字订阅与云服务总览'), '#9: board markdown contains root card');
+  assert.ok(!copiedBoardMd.includes('1Password 个人版'), '#9: board markdown excludes unshown child rows');
   await page.screenshot({ path: path.join(shots, '04-board-view-light.png') });
 
-  // 5. Create custom table, build hierarchy, inline tag creation, columns manager & dark mode
+  // Review #2: Convert '状态' from select -> text, verify human-readable labels ("长期保留"), survive restart, and convert back to select!
+  await page.getByRole('tab', { name: '全部层级' }).click();
+  await page.getByRole('button', { name: '字段与汇总' }).click();
+  const colDlg = page.getByRole('dialog');
+  await colDlg.getByLabel('状态 类型').selectOption('text');
+  await colDlg.getByRole('button', { name: '完成', exact: true }).click();
+  await icloudRow.getByText('长期保留').waitFor();
+  const statusTextCell = await icloudRow.locator('td.tbl-td').nth(2).innerText();
+  assert.equal(statusTextCell.trim(), '长期保留', '#2: select->text displays label, never UUID');
+  await page.screenshot({ path: path.join(shots, '07-review-type-change-preserved.png') });
+
+  // 5. Create custom table, build hierarchy, inline tag creation & dark mode
   await page.getByRole('button', { name: '新建多层级表格' }).click();
   const createDlg = page.getByRole('dialog');
   await createDlg.getByLabel('表格名称').fill('数码采购与比价');
@@ -93,12 +205,10 @@ try {
   await createDlg.getByRole('button', { name: '创建表格' }).click();
   await page.getByRole('heading', { name: '数码采购与比价' }).waitFor();
 
-  // Rename first row title via double click
   await page.getByText('第一条记录').dblclick();
   await page.getByLabel('编辑行标题').fill('Mac Studio 工作站升级');
   await page.getByLabel('编辑行标题').press('Enter');
 
-  // Add second row at root, edit title, then indent it under first row!
   await page.locator('.tbl-add-row-btn').click();
   await page.getByLabel('编辑行标题').fill('27寸 5K 镜面显示器');
   await page.getByLabel('编辑行标题').press('Enter');
@@ -108,9 +218,7 @@ try {
   await secondRow.getByRole('button', { name: '缩进为子行' }).click();
   await page.locator('.tbl-depth-1').filter({ hasText: '27寸 5K 镜面显示器' }).waitFor();
 
-  // Fill child budget & create custom multi-select tag inline
-  const childCells = page.locator('tr.tbl-row').filter({ hasText: '27寸 5K 镜面显示器' }).locator('td.tbl-td');
-  // Column order in blank table: 0=title, 1=状态(select), 2=标签(multiSelect), 3=数值/预算(number)
+  const childCells = secondRow.locator('td.tbl-td');
   await childCells.nth(2).click();
   await page.getByPlaceholder('搜索或输入新选项回车创建…').fill('雷电5');
   await page.getByPlaceholder('搜索或输入新选项回车创建…').press('Enter');
@@ -120,17 +228,14 @@ try {
   await page.getByLabel('编辑 数值 / 预算').fill('7499');
   await page.getByLabel('编辑 数值 / 预算').press('Enter');
 
-  // Parent row should automatically display ¥7,499 rollup!
   const parentRow = page.locator('tr.tbl-row').filter({ hasText: 'Mac Studio 工作站升级' });
   await parentRow.getByText('¥7,499').waitFor();
 
-  // Open Columns & Rollup manager dialog for screenshot verification
   await page.getByRole('button', { name: '字段与汇总' }).click();
   await page.getByRole('dialog').waitFor();
   await page.screenshot({ path: path.join(shots, '05-columns-rollup-dialog-light.png') });
   await page.getByRole('button', { name: '完成' }).click();
 
-  // Switch to Dark theme via Settings or root dataset & capture screenshot
   await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
   await page.evaluate(() => {
     document.documentElement.classList.add('no-transitions');
@@ -144,20 +249,79 @@ try {
   await checkNoCspViolations();
   await page.screenshot({ path: path.join(shots, '06-custom-table-dark.png') });
 
-  // 6. Restart app to verify atomic persistence across process restarts
+  // 6. Restart app: verify #2 plain-text label survives restart AND round-trips back to select pill!
   await app.close();
   app = undefined;
 
   await launchApp('light');
-  await page.locator('button.tbl-side-item').filter({ hasText: '数码采购与比价' }).click();
-  await page.getByText('Mac Studio 工作站升级').waitFor();
-  await page.locator('.tbl-depth-1').filter({ hasText: '27寸 5K 镜面显示器' }).waitFor();
-  await page.getByText('雷电5').waitFor();
-  await page.getByText('¥7,499').first().waitFor();
-  await checkNoCspViolations();
+  await page.locator('button.tbl-side-item').filter({ hasText: '日常整理示例' }).click();
+  await page.locator('tr.tbl-row').filter({ hasText: 'iCloud+ 2TB 家庭共享' }).getByText('长期保留').waitFor();
+  await page.getByRole('button', { name: '字段与汇总' }).click();
+  await page.getByRole('dialog').getByLabel('状态 类型').selectOption('select');
+  await page.getByRole('dialog').getByRole('button', { name: '完成', exact: true }).click();
+  await page.locator('tr.tbl-row').filter({ hasText: 'iCloud+ 2TB 家庭共享' }).locator('.tbl-tag').filter({ hasText: '长期保留' }).waitFor();
 
-  console.log('Tables packaged E2E smoke test passed. Screenshots saved to:', shots);
+  // 7. Also verify Git Stash UI for Review #4 (dual ^2 staged snapshot) & #11 (missing empty .gitkeep) with real screenshots!
+  const gitEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'Test',
+    GIT_AUTHOR_EMAIL: 'test@example.com',
+    GIT_COMMITTER_NAME: 'Test',
+    GIT_COMMITTER_EMAIL: 'test@example.com',
+  };
+  execFileSync('git', ['init', '-q', '-b', 'main', repoRoot], { env: gitEnv });
+  await writeFile(path.join(repoRoot, 'app.env'), 'KEY=base\n');
+  execFileSync('git', ['-C', repoRoot, 'add', 'app.env'], { env: gitEnv });
+  execFileSync('git', ['-C', repoRoot, 'commit', '-qm', 'init'], { env: gitEnv });
+
+  // Stash 1: empty `.gitkeep` via `git stash -u` (#11)
+  await writeFile(path.join(repoRoot, '.gitkeep'), '');
+  execFileSync('git', ['-C', repoRoot, 'stash', 'push', '-u', '-qm', 'empty-gitkeep'], { env: gitEnv });
+
+  // Stash 0: staged A + worktree B, then restore only B to worktree (#4)
+  await writeFile(path.join(repoRoot, 'app.env'), 'KEY=staged-A\n');
+  execFileSync('git', ['-C', repoRoot, 'add', 'app.env'], { env: gitEnv });
+  await writeFile(path.join(repoRoot, 'app.env'), 'KEY=worktree-B\n');
+  execFileSync('git', ['-C', repoRoot, 'stash', 'push', '-qm', 'dual-staged-A-wt-B'], { env: gitEnv });
+  await writeFile(path.join(repoRoot, 'app.env'), 'KEY=worktree-B\n');
+
+  // Register repo via Projects -> Git tab and verify #4 & #11 in the real Git Stash UI!
+  await page.evaluate(async () => {
+    await window.reiPanel.navigation.set('projects', true);
+  });
+  await app.evaluate(({ dialog }, targetPath) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [targetPath] });
+  }, repoRoot);
+  await page.getByRole('button', { name: '项目', exact: true }).click();
+  await page.getByRole('button', { name: '新建项目', exact: true }).click();
+  const projDlg = page.getByRole('dialog', { name: '新建项目' });
+  await projDlg.getByLabel('名称', { exact: true }).fill('Git Stash 复核');
+  await projDlg.getByRole('button', { name: '创建项目', exact: true }).click();
+  await projDlg.waitFor({ state: 'hidden' });
+  await page.getByRole('tab', { name: 'Git', exact: true }).click();
+  await page.getByRole('button', { name: '登记仓库' }).click();
+  await page.locator('.git-scm-card').waitFor();
+
+  await page.getByRole('tab', { name: /暂存栈|Stashes/ }).click();
+  // #4: dual-staged-A-wt-B must show 冲突差异 (NOT 已一致, and NO 清理已一致 button!)
+  const dualStashRow = page.locator('.git-stash-row').filter({ hasText: 'dual-staged-A-wt-B' });
+  await dualStashRow.waitFor();
+  await dualStashRow.getByText('冲突差异').waitFor();
+  assert.equal(await page.getByRole('button', { name: /清理已一致/ }).count(), 0, '#4: must not allow batch cleaning unapplied ^2 stash');
+  await dualStashRow.click();
+  await page.getByText(/请切换到「已暂存」查看独立暂存改动/).waitFor();
+  await page.screenshot({ path: path.join(shots, '08-git-dual-stash-fixed.png') });
+
+  // #11: empty-gitkeep must state 待恢复新增空文件, NOT 已在当前工作区生效!
+  const emptyStashRow = page.locator('.git-stash-row').filter({ hasText: 'empty-gitkeep' });
+  await emptyStashRow.click();
+  await page.getByText(/待恢复新增空文件/).waitFor();
+  await page.screenshot({ path: path.join(shots, '09-git-empty-gitkeep-fixed.png') });
+
+  await checkNoCspViolations();
+  console.log('Tables & Review ca2b482 E2E smoke test passed. Screenshots saved to:', shots);
 } finally {
   if (app) await app.close().catch(() => {});
   await rm(profile, { recursive: true, force: true });
+  await rm(repoRoot, { recursive: true, force: true });
 }

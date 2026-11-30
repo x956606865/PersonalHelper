@@ -11,7 +11,7 @@ import type {
 } from '../contracts/tables';
 import { success, validate } from '../contracts/result';
 import type { Result } from '../contracts/result';
-import { COLUMN_SPECS, nextTagColor, normalizeCellValue } from './tables-columns';
+import { COLUMN_SPECS, convertColumnValues, nextTagColor, normalizeCellValue, parseCellInput } from './tables-columns';
 import { initialRanks, rankBetween } from './tables-rank';
 
 function rejected(message: string): Result<never> {
@@ -25,6 +25,14 @@ function orderedSiblings(rows: readonly TableRow[], parentId: string | null): Ta
   return rows
     .filter((row) => row.parentId === parentId)
     .sort((a, b) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : a.id.localeCompare(b.id)));
+}
+
+function rebalanceSiblingsIfLong(rows: TableRow[], parentId: string | null, maxLen = 256): TableRow[] {
+  const siblings = orderedSiblings(rows, parentId);
+  if (!siblings.some((s) => s.rank.length > maxLen)) return rows;
+  const fresh = initialRanks(siblings.length);
+  const rankMap = new Map(siblings.map((s, idx) => [s.id, fresh[idx]!]));
+  return rows.map((r) => (rankMap.has(r.id) ? { ...r, rank: rankMap.get(r.id)! } : r));
 }
 
 function collectSubtreeIds(rows: readonly TableRow[], rootId: string): Set<string> {
@@ -180,7 +188,7 @@ export function createStarterTable(opts: { id?: string; now: string }): TableDoc
     options: [tagMonth, tagYear, tagMust],
   };
   const colDate: TableColumn = {
-    id: newTableEntityId(), name: '下次续费 / 节点', type: 'date', width: 148, rollup: 'min',
+    id: newTableEntityId(), name: '下次续费 / 节点', type: 'date', width: 196, rollup: 'min',
   };
   const colNoteText: TableColumn = {
     id: newTableEntityId(), name: '简注', type: 'text', width: 200, rollup: 'none',
@@ -300,7 +308,7 @@ function applyColumnCommand(doc: TableDocument, command: TableCommand): Result<T
     const nextType = command.type ?? existing.type;
     const spec = COLUMN_SPECS[nextType];
     const nextRollup = command.rollup ?? (nextType === existing.type ? existing.rollup : spec.defaultRollup);
-    const updatedCol: TableColumn = {
+    const baseUpdatedCol: TableColumn = {
       id: existing.id,
       name: command.name?.trim() ?? existing.name,
       type: nextType,
@@ -311,19 +319,14 @@ function applyColumnCommand(doc: TableDocument, command: TableCommand): Result<T
         ? { options: command.options ?? existing.options ?? [] }
         : {}),
     };
-    const nextRows = nextType === existing.type
-      ? doc.rows
-      : doc.rows.map((row) => {
-          const normalized = normalizeCellValue(updatedCol, row.cells[existing.id]);
-          const nextCells = { ...row.cells };
-          if (normalized === null || (Array.isArray(normalized) && normalized.length === 0)) delete nextCells[existing.id];
-          else nextCells[existing.id] = normalized;
-          return { ...row, cells: nextCells };
-        });
+    const converted =
+      nextType === existing.type
+        ? { column: baseUpdatedCol, rows: doc.rows }
+        : convertColumnValues(existing, baseUpdatedCol, doc.rows);
     return success({
       ...doc,
-      columns: doc.columns.map((c) => (c.id === existing.id ? updatedCol : c)),
-      rows: nextRows,
+      columns: doc.columns.map((c) => (c.id === existing.id ? converted.column : c)),
+      rows: converted.rows,
     });
   }
 
@@ -482,8 +485,11 @@ function applyRowCommand(doc: TableDocument, command: TableCommand, now: string)
       createdAt: now,
       updatedAt: now,
     };
-    const rows = doc.rows.map((r) => (r.id === parentId && r.collapsed ? { ...r, collapsed: false } : r));
-    return success({ ...doc, rows: [...rows, newRow] });
+    const rows = rebalanceSiblingsIfLong(
+      [...doc.rows.map((r) => (r.id === parentId && r.collapsed ? { ...r, collapsed: false } : r)), newRow],
+      parentId,
+    );
+    return success({ ...doc, rows });
   }
 
   if (command.kind === 'row.updateCell') {
@@ -498,7 +504,9 @@ function applyRowCommand(doc: TableDocument, command: TableCommand, now: string)
     }
     const col = doc.columns.find((c) => c.id === command.columnId);
     if (!col) return rejected('找不到要修改的列。');
-    const normalized = normalizeCellValue(col, command.value);
+    const parsed = parseCellInput(col, command.value);
+    if (!parsed.ok) return parsed;
+    const normalized = parsed.value;
     const cells = { ...target.cells };
     if (normalized === null || (Array.isArray(normalized) && normalized.length === 0)) delete cells[col.id];
     else cells[col.id] = normalized;
@@ -577,13 +585,14 @@ function applyRowCommand(doc: TableDocument, command: TableCommand, now: string)
       nextRank = rankBetween(siblings[siblings.length - 1]?.rank ?? null, null);
     }
 
+    const movedRows = doc.rows.map((r) => {
+      if (r.id === target.id) return { ...r, parentId: command.parentId, rank: nextRank, updatedAt: now };
+      if (r.id === command.parentId && r.collapsed) return { ...r, collapsed: false };
+      return r;
+    });
     return success({
       ...doc,
-      rows: doc.rows.map((r) => {
-        if (r.id === target.id) return { ...r, parentId: command.parentId, rank: nextRank, updatedAt: now };
-        if (r.id === command.parentId && r.collapsed) return { ...r, collapsed: false };
-        return r;
-      }),
+      rows: rebalanceSiblingsIfLong(movedRows, command.parentId),
     });
   }
 

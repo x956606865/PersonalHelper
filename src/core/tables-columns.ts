@@ -1,3 +1,4 @@
+import { newTableEntityId, tagColors } from '../contracts/tables';
 import type {
   CellValue,
   ColumnType,
@@ -6,9 +7,11 @@ import type {
   RollupMode,
   SelectOption,
   TableColumn,
+  TableRow,
   TagColor,
 } from '../contracts/tables';
-import { tagColors } from '../contracts/tables';
+import { success } from '../contracts/result';
+import type { Result } from '../contracts/result';
 
 export interface ColumnTypeSpec {
   label: string;
@@ -100,6 +103,202 @@ export function isCellEmpty(type: ColumnType, value: CellValue | undefined): boo
   if (typeof value === 'string') return value.trim().length === 0;
   if (Array.isArray(value)) return value.length === 0;
   return false;
+}
+
+const NUMERIC_INPUT_PATTERN = /^[+-]?(?:[¥$]\s*)?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?%?$/;
+
+function invalidCell(field: string, message: string): Result<never> {
+  return {
+    ok: false,
+    error: { code: 'VALIDATION_ERROR', writeOutcome: 'not_committed', message, issues: [{ field, message }] },
+  };
+}
+
+function isValidIsoDate(text: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
+  const [y, m, d] = text.split('-').map(Number);
+  const dt = new Date(Date.UTC(y!, m! - 1, d!));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m! - 1 && dt.getUTCDate() === d;
+}
+
+/**
+ * Validates interactive user cell edits, distinguishing an intentional empty clear from malformed input (#6).
+ */
+export function parseCellInput(column: TableColumn, raw: unknown): Result<CellValue> {
+  if (raw === null || raw === undefined) {
+    return success(column.type === 'checkbox' ? false : column.type === 'multiSelect' ? [] : null);
+  }
+  switch (column.type) {
+    case 'checkbox':
+      return success(Boolean(raw));
+    case 'number': {
+      if (typeof raw === 'number') {
+        return Number.isFinite(raw) ? success(raw) : invalidCell(column.id, `「${column.name}」请输入有效数字。`);
+      }
+      if (typeof raw === 'string') {
+        const trimmed = raw.trim();
+        if (!trimmed) return success(null);
+        if (!NUMERIC_INPUT_PATTERN.test(trimmed)) {
+          return invalidCell(column.id, `「${column.name}」需输入有效数字（如 816 或 816.5），已保留原值。`);
+        }
+        const cleaned = trimmed.replace(/[¥$,%\s]/g, '');
+        const parsed = Number(cleaned);
+        if (!Number.isFinite(parsed)) {
+          return invalidCell(column.id, `「${column.name}」数字超出有效范围，已保留原值。`);
+        }
+        return success(parsed);
+      }
+      return invalidCell(column.id, `「${column.name}」请输入有效数字。`);
+    }
+    case 'date': {
+      if (typeof raw !== 'string') return invalidCell(column.id, `「${column.name}」请输入有效日期。`);
+      const trimmed = raw.trim();
+      if (!trimmed) return success(null);
+      if (!isValidIsoDate(trimmed)) {
+        return invalidCell(column.id, `「${column.name}」需使用 YYYY-MM-DD 有效日期，已保留原值。`);
+      }
+      return success(trimmed);
+    }
+    case 'select': {
+      if (typeof raw !== 'string' || !raw.trim()) return success(null);
+      const valid = new Set((column.options ?? []).map((opt) => opt.id));
+      return valid.has(raw)
+        ? success(raw)
+        : invalidCell(column.id, `「${column.name}」中不存在该选项。`);
+    }
+    case 'multiSelect': {
+      const list = Array.isArray(raw) ? raw : typeof raw === 'string' && raw ? [raw] : [];
+      const valid = new Set((column.options ?? []).map((opt) => opt.id));
+      const deduped = [...new Set(list.filter((item): item is string => typeof item === 'string' && valid.has(item)))];
+      return success(deduped);
+    }
+    case 'url':
+    case 'text': {
+      const str = typeof raw === 'string' ? raw : String(raw);
+      const normalized = column.type === 'url' ? str.trim() : str;
+      return success(normalized.length > 0 ? normalized.slice(0, 4000) : null);
+    }
+  }
+}
+
+/**
+ * Converts existing cell values across column type changes while preserving human-readable option labels (#2).
+ */
+export function convertColumnValues(
+  fromCol: TableColumn,
+  toCol: TableColumn,
+  rows: readonly TableRow[],
+): { column: TableColumn; rows: TableRow[] } {
+  const fromOptMap = resolveOptionMap(fromCol.options);
+  const nextOptions: SelectOption[] = [...(toCol.options ?? [])];
+  const byLowerLabel = new Map(nextOptions.map((o) => [o.label.toLowerCase(), o]));
+
+  const ensureOption = (rawLabel: string, preferredColor?: TagColor): string | null => {
+    const label = rawLabel.trim().slice(0, 60);
+    if (!label) return null;
+    const hit = byLowerLabel.get(label.toLowerCase());
+    if (hit) return hit.id;
+    if (nextOptions.length >= 80) return null;
+    const created: SelectOption = {
+      id: newTableEntityId(),
+      label,
+      color: preferredColor ?? nextTagColor(nextOptions.length),
+    };
+    nextOptions.push(created);
+    byLowerLabel.set(label.toLowerCase(), created);
+    return created.id;
+  };
+
+  const extractTokens = (raw: CellValue | undefined): Array<{ text: string; color?: TagColor }> => {
+    if (raw === null || raw === undefined) return [];
+    if (fromCol.type === 'select' && typeof raw === 'string') {
+      const opt = fromOptMap.get(raw);
+      return opt ? [{ text: opt.label, color: opt.color }] : [];
+    }
+    if (fromCol.type === 'multiSelect' && Array.isArray(raw)) {
+      return raw
+        .map((id) => fromOptMap.get(id))
+        .filter((o): o is SelectOption => Boolean(o))
+        .map((o) => ({ text: o.label, color: o.color }));
+    }
+    if (fromCol.type === 'checkbox') {
+      return raw === true ? [{ text: '是' }] : [];
+    }
+    if (fromCol.type === 'number' && typeof raw === 'number') {
+      return Number.isFinite(raw) ? [{ text: String(raw) }] : [];
+    }
+    const text = String(raw).trim();
+    return text ? [{ text }] : [];
+  };
+
+  const convertedRows = rows.map((row) => {
+    const raw = row.cells[fromCol.id];
+    const tokens = extractTokens(raw);
+    let nextVal: CellValue = null;
+
+    switch (toCol.type) {
+      case 'text':
+      case 'url': {
+        const joined = tokens.map((t) => t.text).join(', ');
+        nextVal = joined ? joined.slice(0, 4000) : null;
+        break;
+      }
+      case 'select': {
+        const first = tokens[0];
+        const firstLabel = first ? first.text.split(/[,，]/)[0]?.trim() ?? '' : '';
+        nextVal = firstLabel ? ensureOption(firstLabel, first?.color) : null;
+        break;
+      }
+      case 'multiSelect': {
+        const parts: Array<{ text: string; color?: TagColor }> =
+          fromCol.type === 'multiSelect' || fromCol.type === 'select'
+            ? tokens
+            : tokens.flatMap((t) =>
+                t.text
+                  .split(/[,，;；]/)
+                  .map((s) => s.trim())
+                  .filter(Boolean)
+                  .map((s) => ({ text: s })),
+              );
+        const ids = [...new Set(parts.map((p) => ensureOption(p.text, p.color)).filter((id): id is string => Boolean(id)))];
+        nextVal = ids;
+        break;
+      }
+      case 'number': {
+        const candidate = tokens[0]?.text ?? '';
+        nextVal = normalizeCellValue(toCol, candidate);
+        break;
+      }
+      case 'date': {
+        const candidate = tokens[0]?.text ?? '';
+        nextVal = isValidIsoDate(candidate) ? candidate : null;
+        break;
+      }
+      case 'checkbox': {
+        if (fromCol.type === 'checkbox') nextVal = Boolean(raw);
+        else {
+          const first = tokens[0]?.text.toLowerCase() ?? '';
+          nextVal = Boolean(first && first !== '0' && first !== 'false' && first !== '否');
+        }
+        break;
+      }
+    }
+
+    const nextCells = { ...row.cells };
+    if (nextVal === null || (Array.isArray(nextVal) && nextVal.length === 0)) {
+      delete nextCells[fromCol.id];
+    } else {
+      nextCells[fromCol.id] = nextVal;
+    }
+    return { ...row, cells: nextCells };
+  });
+
+  const finalColumn: TableColumn =
+    toCol.type === 'select' || toCol.type === 'multiSelect'
+      ? { ...toCol, options: nextOptions }
+      : toCol;
+
+  return { column: finalColumn, rows: convertedRows };
 }
 
 export function normalizeCellValue(column: TableColumn, raw: unknown): CellValue {

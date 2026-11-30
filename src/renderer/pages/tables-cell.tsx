@@ -103,14 +103,22 @@ export function CellDisplay({
     const map = resolveOptionMap(column.options);
     const items = value.map((id) => map.get(id)).filter((o): o is SelectOption => Boolean(o));
     return (
-      <div className="tbl-tags-wrap">
-        {items.map((opt) => <TagPill key={opt.id} label={opt.label} color={opt.color} />)}
+      <div className="tbl-cell-inline">
+        <div className="tbl-tags-wrap">
+          {items.map((opt) => <TagPill key={opt.id} label={opt.label} color={opt.color} />)}
+        </div>
+        {rollupText && <span className="tbl-rollup-sub num" title="子项汇总">子项 {rollupText}</span>}
       </div>
     );
   }
 
   if (column.type === 'date' && typeof value === 'string') {
-    return <span className="tbl-date-pill num">{value}</span>;
+    return (
+      <div className="tbl-cell-inline">
+        <span className="tbl-date-pill num">{value}</span>
+        {rollupText && <span className="tbl-rollup-sub num" title="子项汇总">子项 {rollupText}</span>}
+      </div>
+    );
   }
 
   if (column.type === 'url' && typeof value === 'string') {
@@ -128,11 +136,17 @@ export function CellDisplay({
           <Icon name="link" size={12} />
           <span className="ellipsis">{value}</span>
         </button>
+        {rollupText && <span className="tbl-rollup-sub num" title="子项汇总">子项 {rollupText}</span>}
       </div>
     );
   }
 
-  return <span className="tbl-cell-text ellipsis">{String(value)}</span>;
+  return (
+    <div className="tbl-cell-inline">
+      <span className="tbl-cell-text ellipsis">{String(value)}</span>
+      {rollupText && <span className="tbl-rollup-sub num" title="子项汇总">子项 {rollupText}</span>}
+    </div>
+  );
 }
 
 export function CellInlineEditor({
@@ -141,12 +155,14 @@ export function CellInlineEditor({
   value,
   onCommand,
   onDone,
+  onStepTab,
 }: {
   rowId: string;
   column: TableColumn;
   value: CellValue | undefined;
   onCommand: (cmd: TableCommand) => void;
   onDone: () => void;
+  onStepTab?: (delta: 1 | -1) => void;
 }) {
   if (column.type === 'select' || column.type === 'multiSelect') {
     return (
@@ -156,6 +172,7 @@ export function CellInlineEditor({
         value={value}
         onCommand={onCommand}
         onDone={onDone}
+        onStepTab={onStepTab}
       />
     );
   }
@@ -167,6 +184,7 @@ export function CellInlineEditor({
       value={value}
       onCommand={onCommand}
       onDone={onDone}
+      onStepTab={onStepTab}
     />
   );
 }
@@ -177,12 +195,14 @@ function ScalarCellInput({
   value,
   onCommand,
   onDone,
+  onStepTab,
 }: {
   rowId: string;
   column: TableColumn;
   value: CellValue | undefined;
   onCommand: (cmd: TableCommand) => void;
   onDone: () => void;
+  onStepTab?: (delta: 1 | -1) => void;
 }) {
   const initial = value === null || value === undefined ? '' : String(value);
   const [draft, setDraft] = useState(initial);
@@ -212,11 +232,19 @@ function ScalarCellInput({
       aria-label={`编辑 ${column.name}`}
       value={draft}
       placeholder={column.type === 'url' ? 'https://...' : column.type === 'number' ? '输入数值' : '输入内容'}
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={() => commit(draft)}
       onKeyDown={(e) => {
         if (e.nativeEvent.isComposing) return;
-        if (e.key === 'Enter') {
+        if (e.key === 'Tab') {
+          e.preventDefault();
+          e.stopPropagation();
+          const delta: 1 | -1 = e.shiftKey ? -1 : 1;
+          commit(draft);
+          onStepTab?.(delta);
+        } else if (e.key === 'Enter') {
           e.preventDefault();
           e.stopPropagation();
           commit(draft);
@@ -237,12 +265,14 @@ function SelectCellPicker({
   value,
   onCommand,
   onDone,
+  onStepTab,
 }: {
   rowId: string;
   column: TableColumn;
   value: CellValue | undefined;
   onCommand: (cmd: TableCommand) => void;
   onDone: () => void;
+  onStepTab?: (delta: 1 | -1) => void;
 }) {
   const [query, setQuery] = useState('');
   const [chosenColor, setChosenColor] = useState<TagColor>(() => nextTagColor((column.options ?? []).length));
@@ -263,10 +293,19 @@ function SelectCellPicker({
 
   const options = column.options ?? [];
   const trimmed = query.trim();
+  const lowerTrimmed = trimmed.toLowerCase();
+  const exactMatch = trimmed
+    ? options.find((opt) => opt.label.toLowerCase() === lowerTrimmed)
+    : undefined;
   const filtered = trimmed
-    ? options.filter((opt) => opt.label.toLowerCase().includes(trimmed.toLowerCase()))
+    ? options
+        .filter((opt) => opt.label.toLowerCase().includes(lowerTrimmed))
+        .sort((a, b) => {
+          const aExact = a.label.toLowerCase() === lowerTrimmed ? 0 : a.label.toLowerCase().startsWith(lowerTrimmed) ? 1 : 2;
+          const bExact = b.label.toLowerCase() === lowerTrimmed ? 0 : b.label.toLowerCase().startsWith(lowerTrimmed) ? 1 : 2;
+          return aExact - bExact;
+        })
     : options;
-  const exactExists = options.some((opt) => opt.label.toLowerCase() === trimmed.toLowerCase());
 
   const toggleOption = (optId: string) => {
     if (isMulti) {
@@ -307,14 +346,21 @@ function SelectCellPicker({
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return;
-          if (e.key === 'Escape') {
+          if (e.key === 'Tab') {
+            e.preventDefault();
+            e.stopPropagation();
+            const delta: 1 | -1 = e.shiftKey ? -1 : 1;
+            onDone();
+            onStepTab?.(delta);
+          } else if (e.key === 'Escape') {
             e.preventDefault();
             e.stopPropagation();
             onDone();
           } else if (e.key === 'Enter') {
             e.preventDefault();
             e.stopPropagation();
-            if (trimmed && !exactExists) createAndSelect();
+            if (exactMatch) toggleOption(exactMatch.id);
+            else if (trimmed) createAndSelect();
             else if (filtered[0]) toggleOption(filtered[0].id);
           }
         }}
@@ -347,7 +393,7 @@ function SelectCellPicker({
             清空选择
           </button>
         )}
-        {trimmed && !exactExists && (
+        {trimmed && !exactMatch && (
           <div className="tbl-select-create">
             <button type="button" className="tbl-select-item create" onClick={createAndSelect}>
               <Icon name="plus" size={14} />

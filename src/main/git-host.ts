@@ -133,6 +133,7 @@ export class GitHost {
       case 'git.stashDrop': return this.write(value, target => this.runner.stashDrop(target, {
         index: value.index as number | undefined,
         expectedHash: value.expectedHash as string | undefined,
+        requireSynced: value.requireSynced as boolean | undefined,
         targets: value.targets as { index: number; expectedHash: string }[] | undefined,
       }));
       case 'git.branches': return this.read(value, target => this.runner.branches(target));

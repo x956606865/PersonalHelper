@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import type {
   FieldTarget,
@@ -51,10 +51,47 @@ export function TablesGrid({
   const [liveWidths, setLiveWidths] = useState<Record<string, number>>({});
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const gridRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
 
   const scopeClass = `tbl-scope-${safeCssToken(doc.id)}`;
   const cols = projection.visibleColumns;
   const fieldOrder: FieldTarget[] = useMemo(() => ['title', ...cols.map((c) => c.id)], [cols]);
+
+  // Keep the active cell scrolled into the visible viewport beyond the sticky title column, header, and footer (#15).
+  useEffect(() => {
+    if (!activeCell) return;
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const cell = scroller.querySelector<HTMLElement>(
+      `td[data-cell-row="${activeCell.rowId}"][data-cell-col="${activeCell.columnId}"]`,
+    );
+    if (!cell) return;
+
+    const scrollerRect = scroller.getBoundingClientRect();
+    const cellRect = cell.getBoundingClientRect();
+
+    if (activeCell.columnId !== 'title') {
+      const stickyHead = scroller.querySelector<HTMLElement>('th.tbl-sticky-col');
+      const stickyWidth = stickyHead ? stickyHead.getBoundingClientRect().width : view.titleWidth;
+      const visibleLeft = scrollerRect.left + stickyWidth;
+      const visibleRight = scrollerRect.right;
+      if (cellRect.right > visibleRight) {
+        scroller.scrollLeft += cellRect.right - visibleRight + 12;
+      } else if (cellRect.left < visibleLeft) {
+        scroller.scrollLeft = Math.max(0, scroller.scrollLeft - (visibleLeft - cellRect.left + 12));
+      }
+    }
+
+    const headH = scroller.querySelector('thead')?.getBoundingClientRect().height ?? 36;
+    const footH = scroller.querySelector('tfoot')?.getBoundingClientRect().height ?? 34;
+    const visibleTop = scrollerRect.top + headH;
+    const visibleBottom = scrollerRect.bottom - footH;
+    if (cellRect.bottom > visibleBottom) {
+      scroller.scrollTop += cellRect.bottom - visibleBottom + 8;
+    } else if (cellRect.top < visibleTop) {
+      scroller.scrollTop = Math.max(0, scroller.scrollTop - (visibleTop - cellRect.top + 8));
+    }
+  }, [activeCell, view.titleWidth]);
 
   // CSP-safe column sizing via <style> element (`style-src-elem` permits <style>, while inline `style` attributes are blocked).
   const widthRules = useMemo(() => {
@@ -110,6 +147,27 @@ export function TablesGrid({
     }
     return list;
   }, [projection.flatRows, projection.groups, collapsedGroups]);
+
+  const stepCellHorizontally = (rowId: string, columnId: FieldTarget, delta: 1 | -1) => {
+    const colIdx = fieldOrder.indexOf(columnId);
+    if (colIdx < 0) return;
+    const nextColIdx = colIdx + delta;
+    if (nextColIdx >= 0 && nextColIdx < fieldOrder.length) {
+      onFocusCell({ rowId, columnId: fieldOrder[nextColIdx]! });
+      gridRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    const rowIdx = visibleRowsInOrder.findIndex((r) => r.row.id === rowId);
+    if (delta === 1 && rowIdx >= 0 && rowIdx + 1 < visibleRowsInOrder.length) {
+      onFocusCell({ rowId: visibleRowsInOrder[rowIdx + 1]!.row.id, columnId: fieldOrder[0]! });
+    } else if (delta === -1 && rowIdx > 0) {
+      onFocusCell({
+        rowId: visibleRowsInOrder[rowIdx - 1]!.row.id,
+        columnId: fieldOrder[fieldOrder.length - 1]!,
+      });
+    }
+    gridRef.current?.focus({ preventScroll: true });
+  };
 
   const handleGridKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (editingCell || e.nativeEvent.isComposing) return;
@@ -215,12 +273,17 @@ export function TablesGrid({
     return (
       <tr key={row.id} className={`tbl-row${isRowSelected ? ' is-selected' : ''}${hasChildren ? ' is-parent' : ''}`}>
         <td
+          data-cell-row={row.id}
+          data-cell-col="title"
           className={`tbl-td tbl-col-title tbl-sticky-col${titleFocused ? ' is-focused' : ''}`}
           onClick={() => {
+            if (titleEditing) return;
             gridRef.current?.focus({ preventScroll: true });
             onFocusCell({ rowId: row.id, columnId: 'title' });
           }}
-          onDoubleClick={() => onStartEdit({ rowId: row.id, columnId: 'title' })}
+          onDoubleClick={() => {
+            if (!titleEditing) onStartEdit({ rowId: row.id, columnId: 'title' });
+          }}
         >
           <div className={`tbl-title-cell tbl-depth-${Math.min(depth, 8)}`}>
             {hasChildren ? (
@@ -250,6 +313,7 @@ export function TablesGrid({
                   onStopEdit();
                   gridRef.current?.focus({ preventScroll: true });
                 }}
+                onStepTab={(delta) => stepCellHorizontally(row.id, 'title', delta)}
                 onCancel={() => {
                   onStopEdit();
                   gridRef.current?.focus({ preventScroll: true });
@@ -333,8 +397,11 @@ export function TablesGrid({
           return (
             <td
               key={col.id}
+              data-cell-row={row.id}
+              data-cell-col={col.id}
               className={`tbl-td ${colCls}${isFocused ? ' is-focused' : ''}${isEditing ? ' is-editing' : ''}`}
               onClick={() => {
+                if (isEditing) return;
                 gridRef.current?.focus({ preventScroll: true });
                 if (isFocused && col.type !== 'checkbox') {
                   onStartEdit({ rowId: row.id, columnId: col.id });
@@ -346,7 +413,7 @@ export function TablesGrid({
                 }
               }}
               onDoubleClick={() => {
-                if (col.type !== 'checkbox') onStartEdit({ rowId: row.id, columnId: col.id });
+                if (!isEditing && col.type !== 'checkbox') onStartEdit({ rowId: row.id, columnId: col.id });
               }}
             >
               {isEditing ? (
@@ -359,15 +426,18 @@ export function TablesGrid({
                     onStopEdit();
                     gridRef.current?.focus({ preventScroll: true });
                   }}
+                  onStepTab={(delta) => stepCellHorizontally(row.id, col.id, delta)}
                 />
               ) : (
                 <CellDisplay
                   column={col}
                   value={row.cells[col.id]}
                   rollupText={hasChildren ? rollups[col.id] : undefined}
-                  onToggleCheckbox={(next) =>
-                    onCommand({ kind: 'row.updateCell', rowId: row.id, columnId: col.id, value: next })
-                  }
+                  onToggleCheckbox={(next) => {
+                    onFocusCell({ rowId: row.id, columnId: col.id });
+                    gridRef.current?.focus({ preventScroll: true });
+                    onCommand({ kind: 'row.updateCell', rowId: row.id, columnId: col.id, value: next });
+                  }}
                   onOpenLink={onOpenLink}
                 />
               )}
@@ -438,6 +508,17 @@ export function TablesGrid({
                             )}
                             <span className="tbl-subcount-badge num">{sub.itemCount}</span>
                           </button>
+                          <div className="tbl-group-summaries">
+                            {cols.map((col) => {
+                              const text = sub.summaries[col.id];
+                              if (!text) return null;
+                              return (
+                                <span key={col.id} className="tbl-group-summary-item num">
+                                  {col.name}：{text}
+                                </span>
+                              );
+                            })}
+                          </div>
                         </div>
                       </td>
                     </tr>
@@ -460,7 +541,7 @@ export function TablesGrid({
       onKeyDown={handleGridKeyDown}
     >
       <style>{widthRules}</style>
-      <div className="tbl-scroll-area">
+      <div ref={scrollRef} className="tbl-scroll-area">
         <table className="tbl-table">
           <thead>
             <tr>
@@ -621,10 +702,12 @@ function ColumnHeaderCell({
 function TitleInlineInput({
   initial,
   onCommit,
+  onStepTab,
   onCancel,
 }: {
   initial: string;
   onCommit: (next: string) => void;
+  onStepTab?: (delta: 1 | -1) => void;
   onCancel: () => void;
 }) {
   const [draft, setDraft] = useState(initial);
@@ -639,6 +722,7 @@ function TitleInlineInput({
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
       onBlur={() => {
         if (doneRef.current) return;
         doneRef.current = true;
@@ -646,7 +730,14 @@ function TitleInlineInput({
       }}
       onKeyDown={(e) => {
         if (e.nativeEvent.isComposing) return;
-        if (e.key === 'Enter') {
+        if (e.key === 'Tab') {
+          e.preventDefault();
+          e.stopPropagation();
+          const delta: 1 | -1 = e.shiftKey ? -1 : 1;
+          doneRef.current = true;
+          onCommit(draft);
+          onStepTab?.(delta);
+        } else if (e.key === 'Enter') {
           e.preventDefault();
           e.stopPropagation();
           doneRef.current = true;

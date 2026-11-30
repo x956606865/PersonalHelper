@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { tableIcons } from '../../contracts/tables';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { newTableEntityId, tableIcons } from '../../contracts/tables';
 import type {
   TableCommand,
   TableDocument,
@@ -7,6 +7,7 @@ import type {
   TableSummary,
   ViewKind,
 } from '../../contracts/tables';
+import { applyTableCommand } from '../../core/tables-commands';
 import { projectTableView } from '../../core/tables-projection';
 import type { Navigate } from '../app';
 import { Icon } from '../components/icon';
@@ -72,16 +73,25 @@ export function TablesPage({
     return summaries[0]?.id;
   }, [selectedTableId, summaries]);
 
+  const mutationSeqRef = useRef(0);
+  const [optimisticDoc, setOptimisticDoc] = useState<TableDocument | null>(null);
+  const latestDocRef = useRef<TableDocument | null>(null);
+  const inFlightRef = useRef(0);
+
   const docState = useLive(
-    () => (effectiveTableId ? tablesClient.get(effectiveTableId) : Promise.resolve({ ok: true as const, value: null as TableDocument | null })),
+    async () => {
+      if (!effectiveTableId) return { ok: true as const, value: null as TableDocument | null };
+      const seqBeforeRead = mutationSeqRef.current;
+      const res = await tablesClient.get(effectiveTableId);
+      if (res.ok && seqBeforeRead === mutationSeqRef.current && inFlightRef.current === 0) {
+        latestDocRef.current = res.value;
+        setOptimisticDoc(res.value);
+      }
+      return res;
+    },
     [tablesClient.subscribe],
     [effectiveTableId],
   );
-  const [optimisticDoc, setOptimisticDoc] = useState<TableDocument | null>(null);
-
-  useEffect(() => {
-    setOptimisticDoc(docState.data ?? null);
-  }, [docState.data]);
 
   const doc = optimisticDoc;
 
@@ -90,6 +100,10 @@ export function TablesPage({
     setDrawerRowId(null);
     setActiveCell(null);
     setEditingCell(null);
+    if (!effectiveTableId) {
+      latestDocRef.current = null;
+      setOptimisticDoc(null);
+    }
   }, [effectiveTableId]);
 
   const activeView = useMemo(() => {
@@ -116,24 +130,56 @@ export function TablesPage({
     }
   };
 
-  const dispatchCommand = (command: TableCommand) => {
-    if (!doc) return;
-    const tableId = doc.id;
-    void (async () => {
-      const result = await tablesClient.apply(tableId, command);
-      if (!result.ok) {
-        toast('error', errorText(result.error));
-        docState.reload();
-        return;
+  const dispatchCommand = (rawCommand: TableCommand) => {
+    const current = latestDocRef.current;
+    if (!current) return;
+    const command: TableCommand =
+      rawCommand.kind === 'row.add' && !rawCommand.id
+        ? { ...rawCommand, id: newTableEntityId() }
+        : rawCommand.kind === 'column.add' && !rawCommand.id
+          ? { ...rawCommand, id: newTableEntityId() }
+          : rawCommand.kind === 'view.add' && !rawCommand.id
+            ? { ...rawCommand, id: newTableEntityId() }
+            : rawCommand.kind === 'column.addOption' && !rawCommand.optionId
+              ? { ...rawCommand, optionId: newTableEntityId() }
+              : rawCommand;
+    const local = applyTableCommand(current, command, new Date().toISOString());
+    if (!local.ok) {
+      toast('error', errorText(local.error));
+      return;
+    }
+    const prevIds = command.kind === 'row.add' ? new Set(current.rows.map((r) => r.id)) : null;
+    mutationSeqRef.current += 1;
+    latestDocRef.current = local.value;
+    setOptimisticDoc(local.value);
+
+    if (command.kind === 'row.add' && prevIds && activeView?.kind === 'table') {
+      const added = local.value.rows.find((r) => !prevIds.has(r.id));
+      if (added) {
+        setActiveCell({ rowId: added.id, columnId: 'title' });
+        if (!command.title) setEditingCell({ rowId: added.id, columnId: 'title' });
       }
-      setOptimisticDoc(result.value);
-      if (command.kind === 'row.add') {
-        const prevIds = new Set(doc.rows.map((r) => r.id));
-        const added = result.value.rows.find((r) => !prevIds.has(r.id));
-        if (added && activeView?.kind === 'table') {
-          setActiveCell({ rowId: added.id, columnId: 'title' });
-          if (!command.title) setEditingCell({ rowId: added.id, columnId: 'title' });
+    }
+
+    const tableId = current.id;
+    inFlightRef.current += 1;
+    void (async () => {
+      try {
+        const result = await tablesClient.apply(tableId, command);
+        if (!result.ok) {
+          toast('error', errorText(result.error));
+          inFlightRef.current = Math.max(0, inFlightRef.current - 1);
+          docState.reload();
+          return;
         }
+        inFlightRef.current = Math.max(0, inFlightRef.current - 1);
+        if (inFlightRef.current === 0 && latestDocRef.current?.id === tableId) {
+          latestDocRef.current = result.value;
+          setOptimisticDoc(result.value);
+        }
+      } catch {
+        inFlightRef.current = Math.max(0, inFlightRef.current - 1);
+        docState.reload();
       }
     })();
   };

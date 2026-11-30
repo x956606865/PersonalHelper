@@ -55,7 +55,7 @@ export type CellValue = z.infer<typeof cellValueSchema>;
 export const tableRowSchema = z.strictObject({
   id: taskIdSchema,
   parentId: taskIdSchema.nullable(),
-  rank: z.string().min(1).max(128),
+  rank: z.string().min(1).max(2048),
   title: z.string().max(300),
   collapsed: z.boolean(),
   cells: z.record(taskIdSchema, cellValueSchema),
@@ -266,6 +266,7 @@ export interface TablesClient {
   duplicate(tableId: string): Promise<Result<TableDocument>>;
   remove(tableId: string): Promise<Result<null>>;
   apply(tableId: string, command: TableCommand): Promise<Result<TableDocument>>;
+  copyText(text: string): Promise<Result<null>>;
   openLink(url: string): Promise<Result<null>>;
   subscribe(listener: () => void): () => void;
 }

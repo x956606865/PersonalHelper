@@ -643,5 +643,42 @@ describe('Git Workbench V2 peer icon tabs, tooltips, local-ignore grouping and C
     assert.match(syncedCanvasHtml, /丢弃此项/, 'must offer direct safe drop button when stash is completely synced');
     assert.match(syncedCanvasHtml, /该文件的暂存改动已在当前工作区生效，无剩余差异/, 'must explain zero remaining diff');
     assert.match(syncedCanvasHtml, /查看原始暂存改动/, 'must offer quick switch to inspect historical stash diff');
+
+    // Review #11: Missing 0-byte `.gitkeep` (`fileSyncState: 'pending'`, `status: 'A'`) must NEVER claim it is already synced!
+    const missingEmptyCanvasHtml = renderToStaticMarkup(
+      <GitStashDetailCanvas
+        stash={sampleStashes[0]}
+        preview={{
+          index: 0,
+          files: [{ path: '.gitkeep', oldPath: null, status: 'A', score: null, syncState: 'pending' }],
+          sync: { state: 'partial', totalFiles: 1, syncedFiles: 0, pendingFiles: 1, conflictFiles: 0 },
+          fileSyncState: 'pending',
+          diff: {
+            kind: 'text',
+            oldPath: '.gitkeep',
+            newPath: '.gitkeep',
+            oldText: '',
+            newText: '',
+            status: 'A',
+            modeChanged: false,
+            oldMode: null,
+            newMode: '100644',
+          },
+        }}
+        selectedPath=".gitkeep"
+        compareMode="current"
+        loading={false}
+        busy={false}
+        diffMode="inline"
+        ignoreWhitespace={false}
+        onCompareModeChange={() => {}}
+        onDiffModeChange={() => {}}
+        onIgnoreWhitespaceChange={() => {}}
+        onApply={() => {}}
+        onPop={() => {}}
+      />,
+    );
+    assert.doesNotMatch(missingEmptyCanvasHtml, /已在当前工作区生效/, '#11: pending empty file must never claim synced');
+    assert.match(missingEmptyCanvasHtml, /待恢复新增空文件/, '#11: must explicitly state empty file is pending creation');
   });
 });

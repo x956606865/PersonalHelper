@@ -6,12 +6,14 @@ import type {
   TableRow,
   TableView,
   TagColor,
+  ViewKind,
   ViewSort,
 } from '../contracts/tables';
 import {
   compareCellValues,
   computeColumnRollup,
   formatCellPlainText,
+  isCellEmpty,
   matchesFieldFilter,
   resolveOptionMap,
 } from './tables-columns';
@@ -56,6 +58,7 @@ export interface ProjectedBoardLane {
 }
 
 export interface TableProjection {
+  viewKind: ViewKind;
   visibleColumns: TableColumn[];
   flatRows: ProjectedRow[];
   groups: ProjectedGroup[];
@@ -114,15 +117,28 @@ function rowMatchesQueryAndFilters(
   return true;
 }
 
+/**
+ * Aggregates each record's own filled values once (#7).
+ * Parent rows without an explicit value on a column do not inflate `count`/`checkedPercent` when descendants carry the items;
+ * conversely, intermediate rows that DO carry an explicit value (e.g. an intermediate fee of 80) are counted once.
+ */
 function computeSummariesForRows(
   rows: readonly TableRow[],
   columns: readonly TableColumn[],
+  parentIdsWithChildren: ReadonlySet<string>,
 ): Record<string, string> {
   const summaries: Record<string, string> = {};
   if (rows.length === 0) return summaries;
   for (const col of columns) {
     if (col.rollup === 'none') continue;
-    const values = rows.map((r) => r.cells[col.id]);
+    const relevantRows =
+      col.type === 'checkbox'
+        ? rows.filter((r) => !parentIdsWithChildren.has(r.id) || r.cells[col.id] === true)
+        : col.rollup === 'count' || col.rollup === 'filled'
+          ? rows.filter((r) => !parentIdsWithChildren.has(r.id) || !isCellEmpty(col.type, r.cells[col.id]))
+          : rows;
+    const source = relevantRows.length > 0 ? relevantRows : rows;
+    const values = source.map((r) => r.cells[col.id]);
     const summary = computeColumnRollup(col, values, col.rollup);
     if (summary !== null) summaries[col.id] = summary;
   }
@@ -163,7 +179,12 @@ export function projectTableView(doc: TableDocument, view: TableView, searchQuer
     list.sort((a, b) => compareRows(a, b, view.sorts, columnMap));
   }
 
-  // Bottom-up descendants & parent rollups
+  const parentIdsWithChildren = new Set<string>();
+  for (const [pid, kids] of childrenMap.entries()) {
+    if (pid !== null && kids.length > 0) parentIdsWithChildren.add(pid);
+  }
+
+  // Bottom-up descendants & parent rollups (#7: every descendant's own filled value counted once, including middle tiers!)
   const descendantsByRow = new Map<string, TableRow[]>();
   const rollupsByRow = new Map<string, Record<string, string>>();
   const visitedTree = new Set<string>();
@@ -178,11 +199,7 @@ export function projectTableView(doc: TableDocument, view: TableView, searchQuer
     }
     descendantsByRow.set(row.id, all);
     if (all.length > 0) {
-      // Leaf descendants carry concrete values cleanly when intermediate sub-parents are headers;
-      // if leaf set is non-empty we aggregate leaves, or all descendants that hold values.
-      const leafDescendants = all.filter((d) => (childrenMap.get(d.id)?.length ?? 0) === 0);
-      const source = leafDescendants.length > 0 ? leafDescendants : all;
-      rollupsByRow.set(row.id, computeSummariesForRows(source, doc.columns));
+      rollupsByRow.set(row.id, computeSummariesForRows(all, doc.columns, parentIdsWithChildren));
     }
     return all;
   }
@@ -208,7 +225,30 @@ export function projectTableView(doc: TableDocument, view: TableView, searchQuer
     }
   }
 
-  // DFS flatten respecting collapse (auto-expand ancestors during active search/filter so hits are visible)
+  // Collect matched rows per root subtree ignoring `collapsed`, so collapsing never alters group summaries (#8)!
+  const matchedSubtreeByRoot = new Map<string, TableRow[]>();
+  function collectMatchedSubtree(rootId: string): TableRow[] {
+    const out: TableRow[] = [];
+    const seen = new Set<string>();
+    const visit = (r: TableRow) => {
+      if (seen.has(r.id)) return;
+      seen.add(r.id);
+      if (directMatch.has(r.id)) out.push(r);
+      for (const child of childrenMap.get(r.id) ?? []) {
+        if (visibleRowIds.has(child.id)) visit(child);
+      }
+    };
+    const root = rowMap.get(rootId);
+    if (root) visit(root);
+    return out;
+  }
+  for (const root of childrenMap.get(null) ?? []) {
+    if (visibleRowIds.has(root.id)) {
+      matchedSubtreeByRoot.set(root.id, collectMatchedSubtree(root.id));
+    }
+  }
+
+  // DFS flatten respecting collapse for display rows only
   const flatRows: ProjectedRow[] = [];
   const emitted = new Set<string>();
 
@@ -240,7 +280,7 @@ export function projectTableView(doc: TableDocument, view: TableView, searchQuer
 
   walk(null, 0);
 
-  // Grouping (1 or 2 levels): group top-level units alongside their indented descendants so tree context stays intact
+  // Grouping (1 or 2 levels): display rows follow collapse state, while summaries aggregate full matched subtrees (#8)
   const groupCols = view.groupBy.map((id) => columnMap.get(id)).filter((c): c is TableColumn => Boolean(c)).slice(0, 2);
   const groups: ProjectedGroup[] = [];
 
@@ -248,7 +288,6 @@ export function projectTableView(doc: TableDocument, view: TableView, searchQuer
     const primaryCol = groupCols[0]!;
     const secondaryCol = groupCols[1] ?? null;
 
-    // Partition flatRows into root chunks `[rootRow, ...itsVisibleDescendants]`
     const chunks: ProjectedRow[][] = [];
     for (const item of flatRows) {
       if (item.depth === 0 || chunks.length === 0) {
@@ -260,7 +299,6 @@ export function projectTableView(doc: TableDocument, view: TableView, searchQuer
 
     const groupOrder: string[] = [];
     const groupMeta = new Map<string, { label: string; color: TagColor | null; chunks: ProjectedRow[][] }>();
-    // Pre-seed select options in defined column order when applicable
     if (primaryCol.type === 'select') {
       for (const opt of primaryCol.options ?? []) {
         groupOrder.push(opt.id);
@@ -278,11 +316,14 @@ export function projectTableView(doc: TableDocument, view: TableView, searchQuer
       groupMeta.get(bucket.key)!.chunks.push(chunk);
     }
 
+    const summaryRowsForChunks = (targetChunks: ReadonlyArray<ProjectedRow[]>): TableRow[] =>
+      targetChunks.flatMap((chunk) => matchedSubtreeByRoot.get(chunk[0]!.row.id) ?? [chunk[0]!.row]);
+
     for (const key of groupOrder) {
       const entry = groupMeta.get(key)!;
       if (entry.chunks.length === 0) continue;
       const groupRows = entry.chunks.flat();
-      const summarySource = groupRows.filter((item) => !item.hasChildren).map((item) => item.row);
+      const groupSummarySource = summaryRowsForChunks(entry.chunks);
       const subgroups: ProjectedSubgroup[] = [];
 
       if (secondaryCol) {
@@ -299,14 +340,14 @@ export function projectTableView(doc: TableDocument, view: TableView, searchQuer
         for (const subKey of subOrder) {
           const sub = subMap.get(subKey)!;
           const subRows = sub.chunks.flat();
-          const subSummarySource = subRows.filter((item) => !item.hasChildren).map((item) => item.row);
+          const subSummarySource = summaryRowsForChunks(sub.chunks);
           subgroups.push({
             key: `${key}::${subKey}`,
             label: sub.label,
             color: sub.color,
             rows: subRows,
             itemCount: sub.chunks.length,
-            summaries: computeSummariesForRows(subSummarySource, doc.columns),
+            summaries: computeSummariesForRows(subSummarySource, doc.columns, parentIdsWithChildren),
           });
         }
       }
@@ -318,12 +359,12 @@ export function projectTableView(doc: TableDocument, view: TableView, searchQuer
         rows: groupRows,
         subgroups,
         itemCount: entry.chunks.length,
-        summaries: computeSummariesForRows(summarySource, doc.columns),
+        summaries: computeSummariesForRows(groupSummarySource, doc.columns, parentIdsWithChildren),
       });
     }
   }
 
-  // Board projection (grouped by chosen select column; shows top-level or standalone matched rows cleanly)
+  // Board projection
   const boardColumn =
     (view.boardColumnId ? columnMap.get(view.boardColumnId) : undefined) ??
     doc.columns.find((c) => c.type === 'select') ??
@@ -331,7 +372,6 @@ export function projectTableView(doc: TableDocument, view: TableView, searchQuer
 
   const boardLanes: ProjectedBoardLane[] = [];
   if (boardColumn && boardColumn.type === 'select') {
-    // Show leaf items + standalone items on board, or top-level cards with sub-item badges
     const cardCandidates = flatRows.filter((item) => item.depth === 0);
     const byOption = new Map<string | null, ProjectedRow[]>();
     for (const opt of boardColumn.options ?? []) byOption.set(opt.id, []);
@@ -362,13 +402,11 @@ export function projectTableView(doc: TableDocument, view: TableView, searchQuer
     }
   }
 
-  // Footer summaries across matched leaf rows so parent rows are never double-counted!
-  const matchedLeaves = doc.rows.filter(
-    (r) => directMatch.has(r.id) && (childrenMap.get(r.id)?.length ?? 0) === 0,
-  );
-  const footerSummaries = computeSummariesForRows(matchedLeaves, doc.columns);
+  const matchedRows = doc.rows.filter((r) => directMatch.has(r.id));
+  const footerSummaries = computeSummariesForRows(matchedRows, doc.columns, parentIdsWithChildren);
 
   return {
+    viewKind: view.kind,
     visibleColumns,
     flatRows,
     groups,
@@ -385,8 +423,26 @@ function escapeCsvCell(value: string): string {
   return value;
 }
 
-export function exportTableAsCsv(doc: TableDocument, projection: TableProjection): string {
+/** Exports rows matching the active view mode (`board` exports current lanes & cards in order; `table` exports tree rows) (#9). */
+export function exportTableAsCsv(_doc: TableDocument, projection: TableProjection): string {
   const cols = projection.visibleColumns;
+  if (projection.viewKind === 'board') {
+    const boardColId = projection.boardColumn?.id;
+    const otherCols = cols.filter((c) => c.id !== boardColId);
+    const laneHeader = projection.boardColumn?.name ?? '分栏';
+    const header = ['标题', laneHeader, ...otherCols.map((c) => c.name)].map(escapeCsvCell).join(',');
+    const lines = projection.boardLanes.flatMap((lane) =>
+      lane.rows.map((item) => {
+        const cells = otherCols.map((col) => {
+          const direct = formatCellPlainText(col, item.row.cells[col.id]);
+          return direct || item.rollups[col.id] || '';
+        });
+        return [item.row.title, lane.label, ...cells].map(escapeCsvCell).join(',');
+      }),
+    );
+    return [header, ...lines].join('\n');
+  }
+
   const header = ['标题', '层级', ...cols.map((c) => c.name)].map(escapeCsvCell).join(',');
   const lines = projection.flatRows.map((item) => {
     const cells = cols.map((col) => {
@@ -405,6 +461,25 @@ function escapeMdCell(value: string): string {
 
 export function exportTableAsMarkdown(doc: TableDocument, projection: TableProjection): string {
   const cols = projection.visibleColumns;
+  if (projection.viewKind === 'board') {
+    const boardColId = projection.boardColumn?.id;
+    const otherCols = cols.filter((c) => c.id !== boardColId);
+    const laneHeader = escapeMdCell(projection.boardColumn?.name ?? '分栏');
+    const headers = ['标题', laneHeader, ...otherCols.map((c) => escapeMdCell(c.name))];
+    const divider = headers.map(() => '---');
+    const rows = projection.boardLanes.flatMap((lane) =>
+      lane.rows.map((item) => {
+        const title = escapeMdCell(item.row.title || '未命名');
+        const vals = otherCols.map((col) => {
+          const direct = formatCellPlainText(col, item.row.cells[col.id]);
+          return escapeMdCell(direct || item.rollups[col.id] || '');
+        });
+        return `| ${[title, escapeMdCell(lane.label), ...vals].join(' | ')} |`;
+      }),
+    );
+    return [`# ${doc.name}`, '', `| ${headers.join(' | ')} |`, `| ${divider.join(' | ')} |`, ...rows].join('\n');
+  }
+
   const headers = ['标题', ...cols.map((c) => escapeMdCell(c.name))];
   const divider = headers.map(() => '---');
   const rows = projection.flatRows.map((item) => {
@@ -416,11 +491,5 @@ export function exportTableAsMarkdown(doc: TableDocument, projection: TableProje
     });
     return `| ${[title, ...vals].join(' | ')} |`;
   });
-  return [
-    `# ${doc.name}`,
-    '',
-    `| ${headers.join(' | ')} |`,
-    `| ${divider.join(' | ')} |`,
-    ...rows,
-  ].join('\n');
+  return [`# ${doc.name}`, '', `| ${headers.join(' | ')} |`, `| ${divider.join(' | ')} |`, ...rows].join('\n');
 }

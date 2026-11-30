@@ -1276,6 +1276,7 @@ if (!app.requestSingleInstanceLock()) {
     }
     const tablesHost = new TablesHost({
       store: new FileTablesStore(path.join(userData, 'tables')),
+      writeClipboard: text => clipboard.writeText(text),
       openExternal: url => shell.openExternal(url),
       onChanged: () => { for (const window of windows.keys()) if (trusted(window)) window.webContents.send(TABLES_CHANGED_CHANNEL); },
     });

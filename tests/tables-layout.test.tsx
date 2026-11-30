@@ -87,6 +87,41 @@ describe('Tables UI components: multi-level hierarchy, board, drawer, CSP, and n
         assert.equal(inlineStyle, undefined, `<${el.tagName}> must not emit inline style attribute under CSP`);
       });
     }
+
+    // Review #12 & #18: Parent row with own date still renders child min-date rollup, and 2nd-level subgroup header renders sub.summaries
+    const dateCol = doc.columns.find((c) => c.type === 'date')!;
+    const selectCols = doc.columns.filter((c) => c.type === 'select');
+    const docWithParentDate = {
+      ...doc,
+      rows: doc.rows.map((r, idx) =>
+        idx === 0 ? { ...r, cells: { ...r.cells, [dateCol.id]: '2027-10-20' } } : r,
+      ),
+    };
+    const twoLevelView = { ...mainView, groupBy: [selectCols[0]!.id, selectCols[1]!.id] };
+    const twoLevelProj = projectTableView(docWithParentDate, twoLevelView, '');
+    const twoLevelHtml = renderToStaticMarkup(
+      <TablesGrid
+        doc={docWithParentDate}
+        view={twoLevelView}
+        projection={twoLevelProj}
+        selectedRowId={null}
+        activeCell={null}
+        editingCell={null}
+        onFocusCell={() => {}}
+        onStartEdit={() => {}}
+        onStopEdit={() => {}}
+        onCommand={() => {}}
+        onOpenRow={() => {}}
+        onOpenLink={() => {}}
+      />,
+    );
+    assert.ok(twoLevelHtml.includes('2027-10-20'), '#12: renders parent own date');
+    assert.ok(twoLevelHtml.includes('子项 2026-12-15'), '#12: still renders descendant rollup alongside parent own date');
+    assert.match(
+      twoLevelHtml,
+      /tbl-group-bar is-sub[\s\S]*?年度开销：¥1,272/,
+      '#18: secondary subgroup header renders computed summaries',
+    );
   });
 
   it('keeps tables.css free of single-side emphasis/selection/tree color bars', () => {

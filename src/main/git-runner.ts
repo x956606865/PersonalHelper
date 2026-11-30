@@ -387,11 +387,8 @@ export class GitRunner {
     const summaries = await Promise.all(
       scanned.map(async entry => {
         const manifest = await this.inspectStashManifest(target.root, `stash@{${entry.index}}`);
-        const evaluated = await Promise.all(
-          manifest.files.map(f => evaluator.evaluateFile(manifest, `stash@{${entry.index}}`, f.path, false, false)),
-        );
-        const filesWithSync = manifest.files.map((f, idx) => ({ ...f, syncState: evaluated[idx]!.syncState }));
-        return summarizeStashSync(filesWithSync);
+        const { sync } = await evaluator.evaluateManifest(manifest, `stash@{${entry.index}}`);
+        return sync;
       }),
     );
     return success(
@@ -649,6 +646,26 @@ export class GitRunner {
         else if (oldWt.exists) renameSourceSync = oldWt.sha === oldSha ? 'pending' : 'conflict';
       }
 
+      // When evaluating the independent staged snapshot (`stash^2`), check if the live Git index (`:0:<path>`)
+      // already holds the exact staged entry (e.g. after `git stash apply --index`).
+      if (useIndexTree) {
+        const idxCur = stage0Map.get(relPath);
+        if (isDeleted && !idxCur) {
+          const currentDiff = buildCurrentDiff
+            ? composeFileDiff(relPath, relPath, 'D', false, null, null, emptySnapshot(), emptySnapshot())
+            : null;
+          return { syncState: 'synced', currentDiff };
+        }
+        if (!isDeleted && idxCur && idxCur.sha === newSha && evaluateMode3Way(oldMode, idxCur.mode, newMode) === 'synced') {
+          const finalState = combineSync('synced', renameSourceSync);
+          const idxSnap = buildCurrentDiff ? await this.readBlobSnapshot(target.root, `:0:${relPath}`) : emptySnapshot();
+          const currentDiff = buildCurrentDiff
+            ? composeFileDiff(relPath, relPath, 'M', false, idxCur.mode, idxCur.mode, idxSnap, idxSnap)
+            : null;
+          return { syncState: finalState, currentDiff };
+        }
+      }
+
       const cur = await getWorktreeState(relPath);
 
       if (cur.blockedOrDir) {
@@ -794,7 +811,59 @@ export class GitRunner {
       return { syncState: finalState, currentDiff };
     };
 
-    return { evaluateFile };
+    const evaluateManifest = async (
+      manifest: Awaited<ReturnType<GitRunner['inspectStashManifest']>>,
+      stashRef: string,
+      selected?: { path: string; useIndex: boolean; buildCurrentDiff: boolean },
+    ) => {
+      const indexPathSet = new Set(manifest.indexPaths);
+      let selectedScopeEval: { syncState: GitStashFileSync; currentDiff: GitFileDiff | null } | undefined;
+
+      const perFileSync = await Promise.all(
+        manifest.files.map(async f => {
+          const isSelected = selected?.path === f.path;
+          const hasDualScope = indexPathSet.has(f.path);
+          const wtEval = await evaluateFile(
+            manifest,
+            stashRef,
+            f.path,
+            false,
+            Boolean(isSelected && !selected!.useIndex && selected!.buildCurrentDiff),
+          );
+          let combined = wtEval.syncState;
+          if (hasDualScope) {
+            const idxEval = await evaluateFile(
+              manifest,
+              stashRef,
+              f.path,
+              true,
+              Boolean(isSelected && selected!.useIndex && selected!.buildCurrentDiff),
+            );
+            combined = combineSync(wtEval.syncState, idxEval.syncState);
+            if (isSelected) {
+              selectedScopeEval = selected!.useIndex ? idxEval : wtEval;
+            }
+          } else if (isSelected) {
+            selectedScopeEval = selected!.useIndex
+              ? await evaluateFile(manifest, stashRef, f.path, true, selected!.buildCurrentDiff)
+              : wtEval;
+          }
+          return combined;
+        }),
+      );
+
+      const files: GitCommitFileEntry[] = manifest.files.map((f, idx) => ({
+        ...f,
+        syncState: perFileSync[idx]!,
+      }));
+      return {
+        files,
+        sync: summarizeStashSync(files),
+        selectedScopeEval,
+      };
+    };
+
+    return { evaluateFile, evaluateManifest };
   }
 
   /** GIT-R30, R38: lists files in `stash@{index}` with per-file sync states and reads either historical (`base`) or remaining (`current`) diff. */
@@ -827,38 +896,25 @@ export class GitRunner {
           (manifest.indexOnlyMap.has(targetRelPath) && !manifest.untrackedSet.has(targetRelPath))),
     );
 
-    const evaluatedList = await Promise.all(
-      manifest.files.map(f => {
-        const isSelected = targetRelPath === f.path;
-        return evaluator.evaluateFile(
-          manifest,
-          stashRef,
-          f.path,
-          isSelected ? useIndexForSelected : false,
-          Boolean(isSelected && compareMode === 'current'),
-        );
-      }),
+    const { files, sync, selectedScopeEval } = await evaluator.evaluateManifest(
+      manifest,
+      stashRef,
+      targetRelPath
+        ? { path: targetRelPath, useIndex: useIndexForSelected, buildCurrentDiff: compareMode === 'current' }
+        : undefined,
     );
-
-    const files: GitCommitFileEntry[] = manifest.files.map((f, idx) => ({
-      ...f,
-      syncState: evaluatedList[idx]!.syncState,
-    }));
-    const sync = summarizeStashSync(files);
     const { indexPaths } = manifest;
 
     if (!targetRelPath) {
       return success({ index: input.index, files, indexPaths, sync, diff: null });
     }
 
-    const selectedIdx = files.findIndex(f => f.path === targetRelPath);
-    const fileSyncState = selectedIdx >= 0 ? evaluatedList[selectedIdx]!.syncState : undefined;
+    const fileSyncState = selectedScopeEval?.syncState;
 
     if (compareMode === 'current') {
       const selectedEval =
-        selectedIdx >= 0
-          ? evaluatedList[selectedIdx]!
-          : await evaluator.evaluateFile(manifest, stashRef, targetRelPath, useIndexForSelected, true);
+        selectedScopeEval ??
+        (await evaluator.evaluateFile(manifest, stashRef, targetRelPath, useIndexForSelected, true));
       return success({
         index: input.index,
         files,
@@ -2200,9 +2256,18 @@ export class GitRunner {
 
   stashDrop(
     target: GitTarget,
-    input: { index?: number; expectedHash?: string; targets?: readonly { index: number; expectedHash: string }[] },
+    input: {
+      index?: number;
+      expectedHash?: string;
+      requireSynced?: boolean;
+      targets?: readonly { index: number; expectedHash: string }[];
+    },
   ): Promise<GitOperationResult> {
     return this.write(target, async status => {
+      const gitDir = await this.locate(target);
+      if (typeof gitDir !== 'string') {
+        return rejected('git-failed', status, '找不到当前 Git 仓库目录。');
+      }
       if (input.targets && input.targets.length > 0) {
         const uniqueByIndex = new Map<number, string>();
         for (const item of input.targets) {
@@ -2218,6 +2283,20 @@ export class GitRunner {
           const mismatch = await this.verifyStashTarget(target.root, item.index, item.expectedHash);
           if (mismatch) return rejected('git-failed', status, mismatch);
         }
+        // Re-verify live sync state inside the repository write lock before dropping any entry (#3).
+        const evaluator = await this.createStashSyncEvaluator(target, gitDir);
+        for (const item of sortedDesc) {
+          const stashRef = `stash@{${item.index}}`;
+          const manifest = await this.inspectStashManifest(target.root, stashRef);
+          const { sync } = await evaluator.evaluateManifest(manifest, stashRef);
+          if (sync.state !== 'synced') {
+            return rejected(
+              'git-failed',
+              status,
+              `${stashRef} 在当前工作区仍有未生效或冲突改动，已中止批量清理，请刷新后核对。`,
+            );
+          }
+        }
         for (const item of sortedDesc) {
           const run = await this.record(target, ['stash', 'drop', `stash@{${item.index}}`], this.timings.localMs);
           if (run.code !== 0) return this.failed(target, run);
@@ -2229,6 +2308,19 @@ export class GitRunner {
       }
       const mismatch = await this.verifyStashTarget(target.root, input.index, input.expectedHash);
       if (mismatch) return rejected('git-failed', status, mismatch);
+      if (input.requireSynced) {
+        const stashRef = `stash@{${input.index}}`;
+        const evaluator = await this.createStashSyncEvaluator(target, gitDir);
+        const manifest = await this.inspectStashManifest(target.root, stashRef);
+        const { sync } = await evaluator.evaluateManifest(manifest, stashRef);
+        if (sync.state !== 'synced') {
+          return rejected(
+            'git-failed',
+            status,
+            `${stashRef} 在当前工作区仍有未生效或冲突改动，请刷新后再试。`,
+          );
+        }
+      }
       const run = await this.record(target, ['stash', 'drop', `stash@{${input.index}}`], this.timings.localMs);
       return run.code === 0 ? { kind: 'done', status: await this.status(target) } : this.failed(target, run);
     }, { branch: false, allowInProgress: true });

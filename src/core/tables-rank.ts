@@ -19,27 +19,35 @@ function stripTrailingZeros(rank: string): string {
  */
 export function rankBetween(leftRaw: string | null, rightRaw: string | null): string {
   const left = leftRaw ? stripTrailingZeros(leftRaw) : '';
-  let right = rightRaw ? stripTrailingZeros(rightRaw) : null;
-  if (right !== null && left >= right) {
-    // Fallback if caller passes degenerate bounds: append midpoint after left.
-    right = null;
+  const right = rightRaw ? stripTrailingZeros(rightRaw) : null;
+
+  // Fast compact tail append (`right === null` or degenerate bounds): step last digit by +1 up to 'y', then extend by 1 char.
+  if (right === null || left >= right) {
+    if (!left) return DIGITS[10]!;
+    const lastIdx = digitIndex(left[left.length - 1]);
+    if (lastIdx < BASE - 2) {
+      return left.slice(0, -1) + DIGITS[lastIdx + 1]!;
+    }
+    return left + DIGITS[1]!;
   }
 
   let prefix = '';
-  for (let i = 0; i < 120; i++) {
+  let upper: string | null = right;
+  const maxSteps = Math.max(left.length, right.length) + 4;
+  for (let i = 0; i < maxSteps; i++) {
     const ca = i < left.length ? digitIndex(left[i]) : 0;
-    const cb = right !== null ? (i < right.length ? digitIndex(right[i]) : BASE) : BASE;
+    const cb = upper !== null ? (i < upper.length ? digitIndex(upper[i]) : BASE) : BASE;
 
     if (ca === cb) {
       prefix += DIGITS[ca];
       continue;
     }
     if (ca + 1 < cb) {
-      const mid = left === '' && right === null ? 16 : Math.floor((ca + cb) / 2);
+      const mid = Math.floor((ca + cb) / 2);
       return prefix + DIGITS[mid]!;
     }
     prefix += DIGITS[ca];
-    right = null;
+    upper = null;
   }
   return prefix + DIGITS[31]!;
 }
@@ -49,9 +57,7 @@ export function initialRanks(count: number): string[] {
   const result: string[] = [];
   let prev: string | null = null;
   for (let i = 0; i < count; i++) {
-    // Step smoothly through mid-alphabet digits before subdividing.
-    const directDigit = 10 + i * 2;
-    const next: string = directDigit < BASE - 2 ? DIGITS[directDigit]! : rankBetween(prev, null);
+    const next = rankBetween(prev, null);
     result.push(next);
     prev = next;
   }

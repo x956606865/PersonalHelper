@@ -3464,3 +3464,66 @@ test('GIT-R38: stash sync check (absorbed across later commits, partial, conflic
   assert.match(remaining[0]!.subject, /stash-conflict/);
   assert.match(remaining[1]!.subject, /stash-partial/);
 });
+
+test('Review ca2b482 #1, #3, #4, #5 & #11: blocks incomplete replacement, re-checks live sync before batch drop, includes ^2 staged snapshot, preserves two-sided neighbors, and flags missing .gitkeep', async (t) => {
+  const { work, git, runner, target } = setupWorkbench(t);
+
+  writeFileSync(path.join(work, 'cfg.env'), 'TOP=1\nFEATURE=off\nBOT=1\n');
+  git(work, 'add', 'cfg.env');
+  git(work, 'commit', '-qm', 'init cfg.env');
+
+  // #1: Stash turns FEATURE=off -> FEATURE=on; worktree writes BOTH FEATURE=on and FEATURE=off -> MUST NOT be synced!
+  writeFileSync(path.join(work, 'cfg.env'), 'TOP=1\nFEATURE=on\nBOT=1\n');
+  assert.equal(kind(await runner.stashPush(target, { message: 'stash-feature-on', includeUntracked: false })), 'done');
+
+  writeFileSync(path.join(work, 'cfg.env'), 'TOP=1\nFEATURE=on\nFEATURE=off\nBOT=2\n');
+  const listIncomplete = take(await runner.stashList(target, { includeSync: true }));
+  assert.notEqual(listIncomplete[0]!.sync?.state, 'synced', '#1: incomplete replacement keeping FEATURE=off must not be synced');
+
+  // #5: Worktree edits BOTH TOP=2 and BOT=2 while conflicting on FEATURE=custom -> remaining diff keeps TOP=2 and BOT=2!
+  writeFileSync(path.join(work, 'cfg.env'), 'TOP=2\nFEATURE=custom\nBOT=2\n');
+  const showMiddle = take(await runner.stashShow(target, { index: 0, path: 'cfg.env', compare: 'current' }));
+  assert.equal(showMiddle.fileSyncState, 'conflict');
+  if (showMiddle.diff?.kind === 'text') {
+    assert.equal(showMiddle.diff.newText, 'TOP=2\nFEATURE=on\nBOT=2\n', '#5: both TOP=2 and BOT=2 neighbor edits must survive');
+  }
+
+  // #3: Make cfg.env genuinely synced, capture hash, then `git restore cfg.env` externally -> batch stashDrop MUST abort!
+  writeFileSync(path.join(work, 'cfg.env'), 'TOP=2\nFEATURE=on\nBOT=2\n');
+  const listSynced = take(await runner.stashList(target, { includeSync: true }));
+  assert.equal(listSynced[0]!.sync?.state, 'synced');
+  const syncedHash = listSynced[0]!.hash;
+
+  git(work, 'restore', 'cfg.env');
+  const staleSyncedDrop = await runner.stashDrop(target, {
+    targets: [{ index: 0, expectedHash: syncedHash }],
+  });
+  assert.equal(kind(staleSyncedDrop), 'rejected:git-failed', '#3: restored worktree must block batch drop');
+  assert.equal(take(await runner.stashList(target)).length, 1, '#3: stash must remain intact');
+  git(work, 'stash', 'clear');
+
+  // #4: Dual-scope stash (`^2` staged A, worktree B); restoring only B into worktree MUST NOT mark stash synced!
+  writeFileSync(path.join(work, 'cfg.env'), 'STAGE_VERSION=A\n');
+  git(work, 'add', 'cfg.env');
+  writeFileSync(path.join(work, 'cfg.env'), 'WORKTREE_VERSION=B\n');
+  assert.equal(kind(await runner.stashPush(target, { message: 'stash-dual-ab', includeUntracked: false })), 'done');
+
+  writeFileSync(path.join(work, 'cfg.env'), 'WORKTREE_VERSION=B\n');
+  const dualList = take(await runner.stashList(target, { includeSync: true }));
+  assert.equal(dualList[0]!.sync?.state, 'conflict', '#4: missing staged snapshot A in ^2 must mark stash conflict');
+  const dualShow = take(await runner.stashShow(target, { index: 0, path: 'cfg.env', compare: 'current' }));
+  assert.equal(dualShow.sync?.state, 'conflict', '#4: stashShow summary must agree with stashList');
+  const dualDrop = await runner.stashDrop(target, {
+    targets: [{ index: 0, expectedHash: dualList[0]!.hash }],
+  });
+  assert.equal(kind(dualDrop), 'rejected:git-failed', '#4: batch drop must reject dual-scope stash with unapplied ^2');
+  git(work, 'reset', '--hard', '-q', 'HEAD');
+  git(work, 'stash', 'clear');
+
+  // #11: Empty `.gitkeep` stashed with `-u` and missing on disk reports `pending` and `status: 'A'`
+  writeFileSync(path.join(work, '.gitkeep'), '');
+  assert.equal(kind(await runner.stashPush(target, { message: 'stash-empty-gitkeep', includeUntracked: true })), 'done');
+  const emptyShow = take(await runner.stashShow(target, { index: 0, path: '.gitkeep', compare: 'current' }));
+  assert.equal(emptyShow.fileSyncState, 'pending', '#11: missing .gitkeep must be pending');
+  assert.equal(emptyShow.diff?.status, 'A', '#11: current diff status must remain A');
+});

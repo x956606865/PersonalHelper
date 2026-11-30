@@ -20,6 +20,7 @@ AI 协作用的项目知识库，补充而不替代 `docs/`（需求在 `docs/mo
 | [workstreams/ACTIVE_WORKSTREAM.md](workstreams/ACTIVE_WORKSTREAM.md) | 当前 workstream 指针 | 切换 workstream 时 |
 | [workstreams/active/FTR-2026-11-30-tables/IMPLEMENTATION_PLAN.md](workstreams/active/FTR-2026-11-30-tables/IMPLEMENTATION_PLAN.md) | 多层级表格模块实施计划（M1 契约/列注册表/纯归约与投影引擎，M2 独立原子文件存储与 IPC，M3 模块化表格/看板/详情抽屉 UI，M4 打包与截图验收） | 每阶段开始 / 完成、计划调整时（同时追加 Decision Log） |
 | [workstreams/active/FTR-2026-11-30-tables/WALKTHROUGH.md](workstreams/active/FTR-2026-11-30-tables/WALKTHROUGH.md) | 多层级表格模块 M1–M4 完成说明：四层解耦架构、改动范围、486 项单测与打包版 6 场景截图验收记录 | 归档前补充或修正验证结果时 |
+| [workstreams/active/FTR-2026-11-30-tables/REVIEW_FIX_ca2b482.md](workstreams/active/FTR-2026-11-30-tables/REVIEW_FIX_ca2b482.md) | `dd40645..ca2b482` 代码评审 18 项问题（Git Stash 5 项 + 多层级表格 13 项）的触发原因、修复思路与验证说明 | 补充评审回归说明时 |
 | [workstreams/active/FTR-2026-11-30-tables/NOTES.md](workstreams/active/FTR-2026-11-30-tables/NOTES.md) | 多层级表格模块防腐化分层、CSP 禁内联样式与禁单边色条约束记录 | 实施中发现新的相关事实时 |
 | [workstreams/active/FTR-2026-11-28-git-workbench-v2/IMPLEMENTATION_PLAN.md](workstreams/active/FTR-2026-11-28-git-workbench-v2/IMPLEMENTATION_PLAN.md) | Git 工作台体验升级实施计划（M1 顶部 5 图标 Tab 同级主从布局/间距与 Hover 提示，M2 软件级本地忽略与冲突穿透，M3 词法 Token 流格式化差异过滤，M4 打包与截图验收） | 每阶段开始 / 完成、计划调整时（同时追加 Decision Log） |
 | [workstreams/active/FTR-2026-11-28-git-workbench-v2/WALKTHROUGH.md](workstreams/active/FTR-2026-11-28-git-workbench-v2/WALKTHROUGH.md) | Git 工作台体验升级 M1–M4 完成说明：同级 5 图标 Tab 主从布局、全局图标 Hover 提示、软件级本地忽略与冲突穿透、词法 Token 流格式降噪及 10 张 V2 截图验收记录 | 归档前补充或修正验证结果时 |

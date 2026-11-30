@@ -26,6 +26,7 @@ export function createTablesClient(transport: {
     duplicate: (tableId) => request('tables.duplicate', { tableId }),
     remove: (tableId) => request('tables.remove', { tableId }),
     apply: (tableId, command) => request('tables.apply', { tableId, command }),
+    copyText: (text) => request('tables.copyText', { text }),
     openLink: (url) => request('tables.openLink', { url }),
     subscribe: (listener) => transport.onChanged(listener),
   };

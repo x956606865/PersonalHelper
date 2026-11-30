@@ -22,15 +22,18 @@ function safeHttpUrl(raw: string): string | null {
 
 export class TablesHost {
   private readonly store: TablesStore;
+  private readonly writeClipboard: (text: string) => void;
   private readonly openExternal: (url: string) => Promise<void>;
   private readonly onChanged: () => void;
 
   constructor(deps: {
     store: TablesStore;
+    writeClipboard?: (text: string) => void;
     openExternal: (url: string) => Promise<void>;
     onChanged: () => void;
   }) {
     this.store = deps.store;
+    this.writeClipboard = deps.writeClipboard ?? (() => {});
     this.openExternal = deps.openExternal;
     this.onChanged = deps.onChanged;
   }
@@ -73,6 +76,15 @@ export class TablesHost {
         const res = await this.store.apply(tableId, command);
         if (res.ok) this.onChanged();
         return res;
+      }
+      case 'tables.copyText': {
+        const { text } = validated.value as { text: string };
+        try {
+          this.writeClipboard(text);
+          return success(null);
+        } catch {
+          return { ok: false, error: { code: 'FILE_OPERATION_FAILED', writeOutcome: 'not_committed', message: '无法写入系统剪贴板。' } };
+        }
       }
       case 'tables.openLink': {
         const { url } = validated.value as { url: string };

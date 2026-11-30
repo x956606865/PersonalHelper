@@ -19,6 +19,7 @@ export const tablesInputSchemas = {
   'tables.duplicate': z.strictObject({ tableId: taskIdSchema }),
   'tables.remove': z.strictObject({ tableId: taskIdSchema }),
   'tables.apply': applyTableCommandInputSchema,
+  'tables.copyText': z.strictObject({ text: z.string().max(2_000_000) }),
   'tables.openLink': z.strictObject({ url: z.string().trim().min(1).max(2048) }),
 } as const;
 
@@ -33,6 +34,7 @@ export const tablesChannels: Record<TablesOperation, string> = {
   'tables.duplicate': 'tables:duplicate',
   'tables.remove': 'tables:remove',
   'tables.apply': 'tables:apply',
+  'tables.copyText': 'tables:copy-text',
   'tables.openLink': 'tables:open-link',
 };
 
@@ -44,6 +46,7 @@ const replySchemas: Record<TablesOperation, z.ZodType<Result<unknown>>> = {
   'tables.duplicate': resultSchema(tableDocumentSchema),
   'tables.remove': resultSchema(z.null()),
   'tables.apply': resultSchema(tableDocumentSchema),
+  'tables.copyText': resultSchema(z.null()),
   'tables.openLink': resultSchema(z.null()),
 };
 

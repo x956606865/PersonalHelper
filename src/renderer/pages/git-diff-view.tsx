@@ -23,6 +23,7 @@ export interface GitDiffViewProps {
   readOnly?: boolean;
   titleBadge?: string;
   identicalTextHint?: string;
+  identicalTone?: 'synced' | 'pending';
   identicalAction?: ReactNode;
   mode: DiffLayoutMode;
   ignoreWhitespace: boolean;
@@ -146,6 +147,7 @@ export function GitDiffView(props: GitDiffViewProps) {
     readOnly = false,
     titleBadge,
     identicalTextHint,
+    identicalTone,
     identicalAction,
     mode,
     ignoreWhitespace,
@@ -685,7 +687,20 @@ export function GitDiffView(props: GitDiffViewProps) {
 
         {diff.kind === 'text' && model && model.hunks.length === 0 && (
           <div className="git-canvas-empty">
-            <Icon name="circleCheck" size={40} />
+            <Icon
+              name={
+                identicalTone === 'synced'
+                  ? 'circleCheck'
+                  : diff.status === 'A'
+                    ? 'file'
+                    : diff.status === 'D'
+                      ? 'trash'
+                      : identicalTone === 'pending'
+                        ? 'info'
+                        : 'circleCheck'
+              }
+              size={40}
+            />
             <p>
               {ignoreWhitespace && diff.oldText !== diff.newText
                 ? '仅包含空白字符改动（当前已开启“忽略空白”）'
@@ -693,7 +708,13 @@ export function GitDiffView(props: GitDiffViewProps) {
                   ? '文件内容未变，仅文件可执行权限发生更改'
                   : isRenamed
                     ? '文件已重命名，文本内容完全一致'
-                    : (identicalTextHint ?? '新旧版本文本内容一致')}
+                    : identicalTextHint
+                      ? identicalTextHint
+                      : diff.status === 'A'
+                        ? '新增空文件（0 B，无文本行差异）'
+                        : diff.status === 'D'
+                          ? '删除空文件（0 B，无文本行差异）'
+                          : '新旧版本文本内容一致'}
             </p>
             {identicalAction}
           </div>

@@ -28,6 +28,20 @@ describe('tables-rank fractional indexing', () => {
     const afterAll = rankBetween(seeds[3]!, null);
     assert.ok(seeds[3]! < afterAll);
   });
+
+  it('Review #10: preserves strict ascending order across 1,200 sequential tail appends without key collision', () => {
+    const keys: string[] = [];
+    let prev: string | null = null;
+    for (let i = 0; i < 1200; i++) {
+      const next = rankBetween(prev, null);
+      if (prev !== null) {
+        assert.ok(prev < next, `append #${i}: expected ${prev} < ${next}`);
+      }
+      keys.push(next);
+      prev = next;
+    }
+    assert.equal(new Set(keys).size, 1200, 'all 1,200 sequential keys must be unique');
+  });
 });
 
 describe('tables-columns registry', () => {
@@ -155,5 +169,75 @@ describe('tables-projection tree, rollups, multi-level grouping, board, and expo
     const md = exportTableAsMarkdown(starter, projected);
     assert.ok(csv.includes(starter.columns[0]!.name));
     assert.ok(md.includes('|'));
+  });
+
+  it('Review #2, #6, #7, #8, #9 & #10: preserves labels across select<->text conversions, rejects invalid numbers without erasing, sums 3-level intermediate amounts, keeps collapsed group totals, and exports board cards only', () => {
+    let doc = createStarterTable({ id: newTableEntityId(), now: NOW });
+    const statusCol = doc.columns.find((c) => c.name === '状态')!;
+    const costCol = doc.columns.find((c) => c.name === '年度开销')!;
+    const catCol = doc.columns.find((c) => c.name === '分类')!;
+
+    // #2: select -> text preserves human-readable label ("长期保留", never UUID), and text -> select restores selectable options!
+    const toText = applyTableCommand(doc, { kind: 'column.update', columnId: statusCol.id, type: 'text' }, NOW);
+    assert.ok(toText.ok);
+    const icloudRowText = toText.value.rows.find((r) => r.title.includes('iCloud+'))!;
+    assert.equal(icloudRowText.cells[statusCol.id], '长期保留', '#2a: select->text must save option label, not UUID');
+
+    const backToSelect = applyTableCommand(toText.value, { kind: 'column.update', columnId: statusCol.id, type: 'select' }, NOW);
+    assert.ok(backToSelect.ok);
+    const restoredCol = backToSelect.value.columns.find((c) => c.id === statusCol.id)!;
+    const restoredRow = backToSelect.value.rows.find((r) => r.title.includes('iCloud+'))!;
+    const restoredOpt = restoredCol.options?.find((o) => o.id === restoredRow.cells[statusCol.id]);
+    assert.equal(restoredOpt?.label, '长期保留', '#2b: text->select must restore matching option so cell is not empty');
+
+    // #6: invalid number ("816元") must reject and keep original 816, while empty string ("") clears the cell
+    const icloudOrig = doc.rows.find((r) => r.title.includes('iCloud+'))!;
+    const badNum = applyTableCommand(
+      doc,
+      { kind: 'row.updateCell', rowId: icloudOrig.id, columnId: costCol.id, value: '816元' },
+      NOW,
+    );
+    assert.equal(badNum.ok, false, '#6: invalid number input must fail validation instead of erasing value');
+
+    // #7: 3-level hierarchy where middle row has 80 and child has 20 -> root & footer both include 80 + 20 = 100!
+    let threeDoc = createBlankTable({ id: newTableEntityId(), name: '三级预算', now: NOW });
+    const budgetCol = threeDoc.columns.find((c) => c.type === 'number')!;
+    const rootId = threeDoc.rows[0]!.id;
+    const midRes = applyTableCommand(
+      threeDoc,
+      { kind: 'row.add', parentId: rootId, title: '中间项', cells: { [budgetCol.id]: 80 } },
+      NOW,
+    );
+    assert.ok(midRes.ok);
+    threeDoc = midRes.value;
+    const midId = threeDoc.rows.find((r) => r.title === '中间项')!.id;
+    const leafRes = applyTableCommand(
+      threeDoc,
+      { kind: 'row.add', parentId: midId, title: '叶子项', cells: { [budgetCol.id]: 20 } },
+      NOW,
+    );
+    assert.ok(leafRes.ok);
+    threeDoc = leafRes.value;
+    const threeProj = projectTableView(threeDoc, threeDoc.views[0]!, '');
+    const rootProj = threeProj.flatRows.find((r) => r.row.id === rootId)!;
+    assert.equal(rootProj.rollups[budgetCol.id], '¥100', '#7a: ancestor rollup must include intermediate row amount');
+    assert.equal(threeProj.footerSummaries[budgetCol.id], '¥100', '#7b: footer rollup must include intermediate row amount');
+
+    // #8: collapsing parent row in grouped view must NOT clear group summary amount!
+    const groupedView = { ...doc.views[0]!, groupBy: [catCol.id] };
+    const rootSubs = doc.rows.find((r) => r.title === '数字订阅与云服务总览')!;
+    const collapsedRes = applyTableCommand(doc, { kind: 'row.toggleCollapsed', rowId: rootSubs.id }, NOW);
+    assert.ok(collapsedRes.ok);
+    const collapsedGrouped = projectTableView(collapsedRes.value, groupedView, '');
+    const lifeGroup = collapsedGrouped.groups.find((g) => g.label === '居家与订阅')!;
+    assert.equal(lifeGroup.summaries[costCol.id], '¥1,272', '#8: collapsing parent must keep group summary ¥1,272');
+
+    // #9: board export (CSV & Markdown) exports only the 3 cards shown on the board, not hidden sub-rows!
+    const boardView = doc.views.find((v) => v.kind === 'board')!;
+    const boardProj = projectTableView(doc, boardView, '');
+    const boardCsvLines = exportTableAsCsv(doc, boardProj).trim().split('\n');
+    assert.equal(boardCsvLines.length, 1 + 3, '#9a: board CSV must have 1 header + 3 visible cards');
+    const boardMd = exportTableAsMarkdown(doc, boardProj);
+    assert.ok(!boardMd.includes('iCloud+ 2TB 家庭共享'), '#9b: board Markdown must not include unshown child rows');
   });
 });

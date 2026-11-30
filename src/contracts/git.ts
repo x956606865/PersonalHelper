@@ -362,6 +362,7 @@ export const gitStashDropSchema = z.strictObject({
   ...repositoryRef,
   index: z.number().int().min(0).max(500).optional(),
   expectedHash: gitCommitHashSchema.optional(),
+  requireSynced: z.boolean().optional(),
   targets: z.array(gitStashDropTargetSchema).min(1).max(500).optional(),
 }).refine(
   value => (value.targets !== undefined && value.targets.length > 0) ? value.index === undefined : value.index !== undefined,

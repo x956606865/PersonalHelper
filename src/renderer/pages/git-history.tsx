@@ -947,9 +947,29 @@ export function GitStashDetailCanvas({
     );
   }
   const hasDualStashScopes = Boolean(selectedPath && preview?.indexPaths?.includes(selectedPath));
+  const selectedFileEntry = selectedPath ? preview?.files.find((f) => f.path === selectedPath) : undefined;
   const effectiveSync = preview?.sync ?? stash?.sync;
   const isEntireStashSynced = effectiveSync?.state === 'synced';
   const showConflictNotice = compareMode === 'current' && preview?.fileSyncState === 'conflict';
+
+  const currentEmptyHint = (() => {
+    if (compareMode !== 'current') return undefined;
+    if (preview?.fileSyncState === 'synced') {
+      if (hasDualStashScopes && selectedFileEntry?.syncState && selectedFileEntry.syncState !== 'synced') {
+        return scope === 'index'
+          ? '该文件的「已暂存」快照已在当前索引生效，请切换到「未暂存」查看剩余改动'
+          : '该文件的「未暂存」部分已在当前工作区生效，请切换到「已暂存」查看独立暂存改动';
+      }
+      return '该文件的暂存改动已在当前工作区生效，无剩余差异';
+    }
+    if (preview?.diff?.status === 'A') {
+      return '待恢复新增空文件（0 B）：当前工作区尚未创建该路径';
+    }
+    if (preview?.diff?.status === 'D') {
+      return '待执行删除空文件（0 B）：当前工作区仍保留该路径';
+    }
+    return '该路径仍有待恢复的状态变更（无文本行差异）';
+  })();
 
   return (
     <div className="git-inspector-stack">
@@ -1027,8 +1047,13 @@ export function GitStashDetailCanvas({
               : `${stash.ref} · 原始暂存`
             : 'Stash 预览'
         }
-        identicalTextHint={
-          compareMode === 'current' ? '该文件的暂存改动已在当前工作区生效，无剩余差异' : undefined
+        identicalTextHint={currentEmptyHint}
+        identicalTone={
+          compareMode === 'current'
+            ? preview?.fileSyncState === 'synced' && (!hasDualStashScopes || selectedFileEntry?.syncState === 'synced')
+              ? 'synced'
+              : 'pending'
+            : undefined
         }
         identicalAction={
           compareMode === 'current' && onCompareModeChange ? (
