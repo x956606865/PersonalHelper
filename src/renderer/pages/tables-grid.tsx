@@ -11,6 +11,7 @@ import { ROLLUP_MODE_LABELS } from '../../core/tables-columns';
 import type { ProjectedGroup, ProjectedRow, TableProjection } from '../../core/tables-projection';
 import { Icon } from '../components/icon';
 import { CellDisplay, CellInlineEditor, TagPill } from './tables-cell';
+import { useFlipElements, useFlipTableColumns, useSettleHighlight } from './tables-motion';
 
 export interface GridCellCoord {
   rowId: string;
@@ -21,6 +22,12 @@ export interface RowDragPreviewState {
   dragRowId: string;
   targetRowId: string;
   mode: 'before' | 'inside' | 'after';
+}
+
+export interface ColumnDragPreviewState {
+  dragColId: string;
+  targetColId: string;
+  side: 'before' | 'after';
 }
 
 function safeCssToken(id: string): string {
@@ -35,6 +42,7 @@ export function TablesGrid({
   activeCell,
   editingCell,
   dragPreview,
+  colDragPreview,
   onFocusCell,
   onStartEdit,
   onStopEdit,
@@ -49,6 +57,7 @@ export function TablesGrid({
   activeCell: GridCellCoord | null;
   editingCell: GridCellCoord | null;
   dragPreview?: RowDragPreviewState | null;
+  colDragPreview?: ColumnDragPreviewState | null;
   onFocusCell: (coord: GridCellCoord) => void;
   onStartEdit: (coord: GridCellCoord) => void;
   onStopEdit: () => void;
@@ -71,6 +80,9 @@ export function TablesGrid({
   const gridRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
+  const [justMovedRowId, flashMovedRow] = useSettleHighlight();
+  const [justMovedColId, flashMovedCol] = useSettleHighlight();
+
   const scopeClass = `tbl-scope-${safeCssToken(doc.id)}`;
   const cols = projection.visibleColumns;
   const fieldOrder: FieldTarget[] = useMemo(() => ['title', ...cols.map((c) => c.id)], [cols]);
@@ -79,6 +91,17 @@ export function TablesGrid({
   const effectiveDragRowId = dragRowId ?? dragPreview?.dragRowId ?? null;
   const effectiveDropTarget =
     rowDropTarget ?? (dragPreview ? { rowId: dragPreview.targetRowId, mode: dragPreview.mode } : null);
+
+  const effectiveDragColId = dragColId ?? colDragPreview?.dragColId ?? null;
+  const effectiveColDropTarget =
+    colDropTarget ?? (colDragPreview ? { colId: colDragPreview.targetColId, side: colDragPreview.side } : null);
+  const activeColSeam =
+    effectiveDragColId && effectiveColDropTarget && effectiveDragColId !== effectiveColDropTarget.colId
+      ? {
+          colId: effectiveColDropTarget.colId,
+          posCls: effectiveColDropTarget.side === 'before' ? ('is-left' as const) : ('is-right' as const),
+        }
+      : null;
 
   const draggedSubtreeIds = useMemo(() => {
     if (!effectiveDragRowId) return new Set<string>();
@@ -151,6 +174,7 @@ export function TablesGrid({
     if (movedId === targetId) return;
     const targetRow = doc.rows.find((r) => r.id === targetId);
     if (!targetRow) return;
+    flashMovedRow(movedId);
     if (mode === 'inside') {
       onCommand({ kind: 'row.move', rowId: movedId, parentId: targetRow.id, beforeRowId: null });
       return;
@@ -174,6 +198,7 @@ export function TablesGrid({
 
   const commitColumnDrop = (movedColId: string, targetColId: string, side: 'before' | 'after') => {
     if (movedColId === targetColId) return;
+    flashMovedCol(movedColId);
     if (side === 'before') {
       onCommand({ kind: 'column.move', columnId: movedColId, beforeColumnId: targetColId });
       return;
@@ -275,6 +300,27 @@ export function TablesGrid({
     return list;
   }, [projection.flatRows, projection.groups, collapsedGroups]);
 
+  const rowFlipOrderKey = useMemo(
+    () => visibleRowsInOrder.map((r) => `${r.row.id}:${r.depth}`).join('|'),
+    [visibleRowsInOrder],
+  );
+  const colFlipOrderKey = useMemo(() => cols.map((c) => c.id).join('|'), [cols]);
+  const flipScopeKey = `${doc.id}:${view.id}`;
+
+  useFlipElements({
+    scrollerRef: scrollRef,
+    scopeKey: flipScopeKey,
+    orderKey: rowFlipOrderKey,
+    selector: 'tr.tbl-row[data-row-id]',
+    idAttr: 'data-row-id',
+    axis: 'y',
+  });
+  useFlipTableColumns({
+    scrollerRef: scrollRef,
+    scopeKey: flipScopeKey,
+    colOrderKey: colFlipOrderKey,
+  });
+
   const stepCellHorizontally = (rowId: string, columnId: FieldTarget, delta: 1 | -1) => {
     const colIdx = fieldOrder.indexOf(columnId);
     if (colIdx < 0) return;
@@ -326,12 +372,18 @@ export function TablesGrid({
     // ⌘] indent / ⌘[ outdent
     if ((e.metaKey || e.ctrlKey) && e.key === ']') {
       e.preventDefault();
-      if (currentItem.canIndent) onCommand({ kind: 'row.indent', rowId: currentItem.row.id });
+      if (currentItem.canIndent) {
+        flashMovedRow(currentItem.row.id);
+        onCommand({ kind: 'row.indent', rowId: currentItem.row.id });
+      }
       return;
     }
     if ((e.metaKey || e.ctrlKey) && e.key === '[') {
       e.preventDefault();
-      if (currentItem.canOutdent) onCommand({ kind: 'row.outdent', rowId: currentItem.row.id });
+      if (currentItem.canOutdent) {
+        flashMovedRow(currentItem.row.id);
+        onCommand({ kind: 'row.outdent', rowId: currentItem.row.id });
+      }
       return;
     }
 
@@ -419,7 +471,8 @@ export function TablesGrid({
     return (
       <Fragment key={row.id}>
         <tr
-          className={`tbl-row${isRowSelected ? ' is-selected' : ''}${hasChildren ? ' is-parent' : ''}${isDraggingRow ? ' is-dragging' : ''}${isDropParent ? ' is-drop-parent' : ''}`}
+          data-row-id={row.id}
+          className={`tbl-row${isRowSelected ? ' is-selected' : ''}${hasChildren ? ' is-parent' : ''}${isDraggingRow ? ' is-dragging' : ''}${isDropParent ? ' is-drop-parent' : ''}${justMovedRowId === row.id ? ' is-just-moved' : ''}`}
           onDragOver={(e) => {
             if (!dragRowId || draggedSubtreeIds.has(row.id)) return;
             e.preventDefault();
@@ -567,7 +620,10 @@ export function TablesGrid({
                   className="tbl-quick-btn"
                   title="缩进为上一行子项（⌘]）"
                   aria-label="缩进为子行"
-                  onClick={() => onCommand({ kind: 'row.indent', rowId: row.id })}
+                  onClick={() => {
+                    flashMovedRow(row.id);
+                    onCommand({ kind: 'row.indent', rowId: row.id });
+                  }}
                 >
                   <Icon name="indent" size={12} />
                 </button>
@@ -578,7 +634,10 @@ export function TablesGrid({
                   className="tbl-quick-btn"
                   title="提升层级（⌘[）"
                   aria-label="提升层级"
-                  onClick={() => onCommand({ kind: 'row.outdent', rowId: row.id })}
+                  onClick={() => {
+                    flashMovedRow(row.id);
+                    onCommand({ kind: 'row.outdent', rowId: row.id });
+                  }}
                 >
                   <Icon name="outdent" size={12} />
                 </button>
@@ -610,12 +669,14 @@ export function TablesGrid({
           const isFocused = activeCell?.rowId === row.id && activeCell.columnId === col.id;
           const isEditing = editingCell?.rowId === row.id && editingCell.columnId === col.id;
           const colCls = `tbl-col-${safeCssToken(col.id)}`;
+          const colSeamCls = activeColSeam?.colId === col.id ? activeColSeam.posCls : null;
           return (
             <td
               key={col.id}
               data-cell-row={row.id}
               data-cell-col={col.id}
-              className={`tbl-td ${colCls}${isFocused ? ' is-focused' : ''}${isEditing ? ' is-editing' : ''}`}
+              data-col-track={col.id}
+              className={`tbl-td ${colCls}${isFocused ? ' is-focused' : ''}${isEditing ? ' is-editing' : ''}${effectiveDragColId === col.id ? ' is-col-dragging' : ''}${justMovedColId === col.id ? ' is-col-just-moved' : ''}${colSeamCls ? ' has-col-seam' : ''}`}
               onClick={() => {
                 if (isEditing) return;
                 gridRef.current?.focus({ preventScroll: true });
@@ -633,6 +694,7 @@ export function TablesGrid({
               }}
             >
               {seamPlan && <span aria-hidden="true" className={`tbl-drop-seam-track ${seamPosCls}`} />}
+              {colSeamCls && <span aria-hidden="true" className={`tbl-col-drop-seam-track ${colSeamCls}`} />}
               {isEditing ? (
                 <CellInlineEditor
                   rowId={row.id}
@@ -823,8 +885,10 @@ export function TablesGrid({
                   key={col.id}
                   column={col}
                   sortDir={view.sorts.find((s) => s.columnId === col.id)?.direction ?? null}
-                  isDragging={dragColId === col.id}
-                  dropSide={colDropTarget?.colId === col.id ? colDropTarget.side : null}
+                  isDragging={effectiveDragColId === col.id}
+                  isJustMoved={justMovedColId === col.id}
+                  seamPosCls={activeColSeam?.colId === col.id ? activeColSeam.posCls : null}
+                  dropSide={effectiveColDropTarget?.colId === col.id ? effectiveColDropTarget.side : null}
                   onDragStart={() => setDragColId(col.id)}
                   onDragOver={(side) =>
                     setColDropTarget((cur) =>
@@ -903,8 +967,14 @@ export function TablesGrid({
               {cols.map((col) => {
                 const summary = projection.footerSummaries[col.id];
                 const colCls = `tbl-col-${safeCssToken(col.id)}`;
+                const colSeamCls = activeColSeam?.colId === col.id ? activeColSeam.posCls : null;
                 return (
-                  <td key={col.id} className={`tbl-td ${colCls} tbl-summary-cell num`}>
+                  <td
+                    key={col.id}
+                    data-col-track={col.id}
+                    className={`tbl-td ${colCls} tbl-summary-cell num${effectiveDragColId === col.id ? ' is-col-dragging' : ''}${colSeamCls ? ' has-col-seam' : ''}`}
+                  >
+                    {colSeamCls && <span aria-hidden="true" className={`tbl-col-drop-seam-track ${colSeamCls}`} />}
                     {summary ? (
                       <span title={ROLLUP_MODE_LABELS[col.rollup]}>
                         <small className="muted">{ROLLUP_MODE_LABELS[col.rollup]} </small>
@@ -927,6 +997,8 @@ function ColumnHeaderCell({
   column,
   sortDir,
   isDragging,
+  isJustMoved,
+  seamPosCls,
   dropSide,
   canAcceptDrop,
   onDragStart,
@@ -939,6 +1011,8 @@ function ColumnHeaderCell({
   column: TableColumn;
   sortDir: 'asc' | 'desc' | null;
   isDragging: boolean;
+  isJustMoved: boolean;
+  seamPosCls: 'is-left' | 'is-right' | null;
   dropSide: 'before' | 'after' | null;
   canAcceptDrop: boolean;
   onDragStart: () => void;
@@ -961,8 +1035,9 @@ function ColumnHeaderCell({
   return (
     <th
       scope="col"
+      data-col-id={column.id}
       draggable={true}
-      className={`tbl-th ${colCls}${isDragging ? ' is-dragging' : ''}${dropSide ? ' is-col-drop-target' : ''}`}
+      className={`tbl-th ${colCls}${isDragging ? ' is-dragging' : ''}${isJustMoved ? ' is-col-just-moved' : ''}${seamPosCls ? ' has-col-seam' : ''}`}
       aria-sort={sortDir === 'asc' ? 'ascending' : sortDir === 'desc' ? 'descending' : 'none'}
       onDragStart={(e) => {
         e.dataTransfer.effectAllowed = 'move';
@@ -986,6 +1061,11 @@ function ColumnHeaderCell({
       }}
       onDragEnd={onDragEnd}
     >
+      {seamPosCls && (
+        <span aria-hidden="true" className={`tbl-col-drop-seam ${seamPosCls}`}>
+          <span className="tbl-col-drop-seam-dot" />
+        </span>
+      )}
       <button
         type="button"
         className="tbl-th-btn"
@@ -994,10 +1074,7 @@ function ColumnHeaderCell({
       >
         <span className="tbl-th-type">{typeBadge[column.type]}</span>
         <span className="ellipsis">{column.name}</span>
-        {dropSide && (
-          <span className="tbl-drop-badge">{dropSide === 'before' ? '← 前移至此' : '后移至此 →'}</span>
-        )}
-        {sortDir && !dropSide && (
+        {sortDir && (
           <span className="tbl-sort-pill">{sortDir === 'asc' ? '↑' : '↓'}</span>
         )}
       </button>

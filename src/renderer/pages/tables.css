@@ -1635,10 +1635,85 @@
   cursor: grab;
 }
 
-.tbl-th.is-col-drop-target {
-  background: color-mix(in oklch, var(--primary) 13%, var(--muted));
-  box-shadow: inset 0 0 0 1.5px var(--primary);
-  border-radius: 6px;
+.tbl-td.is-col-dragging {
+  opacity: 0.45;
+}
+
+/* Full-Height Column Vertical Drop Seam + Top Dot */
+.tbl-th.has-col-seam {
+  z-index: 7;
+}
+
+.tbl-td.has-col-seam,
+.tbl-summary-row .tbl-td.has-col-seam {
+  z-index: 5;
+}
+
+.tbl-col-drop-seam {
+  position: absolute;
+  top: 5px;
+  bottom: -1px;
+  width: 3px;
+  border-radius: 999px 999px 0 0;
+  background: var(--primary);
+  pointer-events: none;
+  z-index: 8;
+}
+
+.tbl-col-drop-seam.is-left { left: -2px; }
+.tbl-col-drop-seam.is-right { right: -2px; }
+
+.tbl-col-drop-seam-dot {
+  position: absolute;
+  top: -3px;
+  left: -3px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--primary);
+  box-shadow: 0 0 0 2px var(--muted);
+}
+
+.tbl-col-drop-seam-track {
+  position: absolute;
+  top: 0;
+  bottom: -1px;
+  width: 3px;
+  background: var(--primary);
+  pointer-events: none;
+  z-index: 5;
+}
+
+.tbl-col-drop-seam-track.is-left { left: -2px; }
+.tbl-col-drop-seam-track.is-right { right: -2px; }
+
+/* Post-Move Settle Highlight Pulse (Pairs with 230ms FLIP Glide) */
+@keyframes tbl-settle-pulse {
+  0% {
+    background-color: color-mix(in oklch, var(--primary) 18%, var(--card));
+  }
+  100% {
+    background-color: var(--card);
+  }
+}
+
+@keyframes tbl-head-settle-pulse {
+  0% {
+    background-color: color-mix(in oklch, var(--primary) 20%, var(--muted));
+  }
+  100% {
+    background-color: var(--muted);
+  }
+}
+
+.tbl-row.is-just-moved .tbl-td,
+.tbl-td.is-col-just-moved,
+.tbl-board-card.is-just-moved {
+  animation: tbl-settle-pulse 720ms var(--ease-out);
+}
+
+.tbl-th.is-col-just-moved {
+  animation: tbl-head-settle-pulse 720ms var(--ease-out);
 }
 
 .tbl-drop-badge {

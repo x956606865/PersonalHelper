@@ -343,11 +343,42 @@ try {
   await page.getByRole('button', { name: '撤销上一步' }).click();
   await page.locator('.tbl-depth-0').filter({ hasText: 'Designing Data-Intensive' }).waitFor();
 
-  // TABLE-R16: Drag '年度开销' column header before '分类' column header, capture screenshot, then undo
+  // TABLE-R16: Verify full-height vertical drop seam + top dot during column drag AND real FLIP glide animation!
   const costHeader = page.locator('th.tbl-th').filter({ hasText: '年度开销' });
   const catHeader = page.locator('th.tbl-th').filter({ hasText: '分类' });
+
+  await costHeader.evaluate((el) => {
+    const dt = new DataTransfer();
+    el.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
+  });
+  await catHeader.evaluate((el) => {
+    const rect = el.getBoundingClientRect();
+    const dt = new DataTransfer();
+    el.dispatchEvent(
+      new DragEvent('dragover', {
+        bubbles: true,
+        cancelable: true,
+        clientX: rect.left + 12,
+        clientY: rect.top + 16,
+        dataTransfer: dt,
+      }),
+    );
+  });
+  await catHeader.locator('.tbl-col-drop-seam.is-left').waitFor();
+  await page.screenshot({ path: path.join(shots, '16-m1-col-drag-vertical-line.png') });
+  await costHeader.evaluate((el) => {
+    el.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true }));
+  });
+
+  // Enable normal motion to verify WAAPI FLIP glide + settle pulse run cleanly with zero CSP violations!
+  await page.emulateMedia({ reducedMotion: 'no-preference', colorScheme: 'light' });
   await costHeader.dragTo(catHeader, { targetPosition: { x: 14, y: 18 } });
   await page.locator('thead th.tbl-th').nth(1).filter({ hasText: '年度开销' }).waitFor();
+  const animCount = await page.evaluate(() => document.getAnimations().length);
+  assert.ok(animCount > 0, 'M1: triggers smooth FLIP / settle animations when reducedMotion is off');
+  await checkNoCspViolations();
+  await page.evaluate(() => new Promise((r) => setTimeout(r, 280)));
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
   await page.screenshot({ path: path.join(shots, '11-m1-grid-drag-and-undo.png') });
   await page.getByRole('button', { name: '撤销上一步' }).click();
   await page.locator('thead th.tbl-th').nth(1).filter({ hasText: '分类' }).waitFor();

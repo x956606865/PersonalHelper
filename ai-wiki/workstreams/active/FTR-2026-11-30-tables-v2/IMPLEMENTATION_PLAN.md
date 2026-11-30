@@ -72,7 +72,7 @@
 #### M1 实施结果
 - **改动影响面**：新增 `src/core/tables-history.ts`；扩展 `tables.ts` / `tables-wire.ts`（`tables.undo`、`tables.redo`、`tables.history`、`column.move.beforeColumnId`、`row.move.cellsPatch`）、`tables-commands.ts`（`countDescendantRows` 与选项删除引用清洗）、`tables-store.ts` / `tables-host.ts` / `tables-client.ts` / `mocks/tables.ts` 及前端 `tables*.tsx`、`tables.css`、`icon.tsx`。无数据库变更，无外部新增依赖。
 - **回归风险点与缓解**：前端通过 `mutationQueueRef` 串行衔接乐观 `apply` 与异步 `undo/redo`，消除快速点击竞态；`⌘Z` 监听自动避让 `<input>` / `<textarea>` / `<select>` / `[contenteditable]` 原生撤销；开启列排序或多级分组时自动隐藏自由行拖拽手柄，避免排序规则与拖拽预期冲突。
-- **验证记录**：`tsc --noEmit` 0 错误；`node scripts/test-contracts.mjs` **490/490 通过**；打包版 `node scripts/tables-smoke.mjs` 全量跑通并逐张检视 `10-m1-options-manager.png`、`11-m1-grid-drag-and-undo.png`、`12-m1-board-card-drag.png`、`13-m1-cascade-delete-guard.png`、`14-m1-drag-before-line.png`（行上方带层级圆点的 3px 粗落点线）与 `15-m1-drag-child-preview.png`（子项真实落点缩进预览槽位），工具栏单行对齐、标题完整不截断、弹窗无裁切、零 CSP 报错。
+- **验证记录**：`tsc --noEmit` 0 错误；`node scripts/test-contracts.mjs` **490/490 通过**；打包版 `node scripts/tables-smoke.mjs` 全量跑通并逐张检视 `10-m1-options-manager.png`、`11-m1-grid-drag-and-undo.png`、`12-m1-board-card-drag.png`、`13-m1-cascade-delete-guard.png`、`14-m1-drag-before-line.png`（行上方带层级圆点的 3px 粗落点线）、`15-m1-drag-child-preview.png`（子项真实落点缩进预览槽位）与 `16-m1-col-drag-vertical-line.png`（列头顶端圆点 + 贯通表头/表体/表尾的全高 3px 竖向落点线，且实测开启正常动效偏好下 FLIP 滑入与落定高亮动画零 CSP 报错）。
 
 ### M2：CSV 导入、区域粘贴、多行批量操作与场景模板（待开始）
 
@@ -137,3 +137,4 @@
 
 - 2026-11-30：经与用户确认，新建 `FTR-2026-11-30-tables-v2` 按 `M1 -> M4` 逐阶段实现并验收；其中 M3 的公式列保持克制，仅支持同行数值四则运算与日期差，避免引入重型表达式引擎。
 - 2026-11-30：根据用户交互反馈对 M1 行拖拽落点指示做专项增强——拖到目标行上方/下方时，在真实落点行缝处渲染带层级缩进圆点的圆角粗指示线（`3px` 实心条 + 首端圆点，清晰对齐目标 `depth`）；拖到目标行中部设为子项时，除高亮父行外，在目标父行子树的实际末尾位置渲染缩进至 `depth + 1` 的专属虚线子项预览槽位（展示被拖行标题与最终出现位置）。
+- 2026-11-30：继续统一列拖拽指示与重排动效——① 列头拖动时在目标列左/右缝渲染顶部带圆点、自 `<thead>` 贯通 `<tbody>` 与 `<tfoot>` 的全高 `3px` 竖向指示线；② 在 `TablesGrid` 与 `TablesBoard` 引入基于 `useLayoutEffect` + Web Animations API（`Element.prototype.animate`，零内联 `style` 属性，完全兼容 CSP）的 **FLIP 位移动画**（`220ms cubic-bezier(0.22, 1, 0.36, 1)`）与 **落定柔和呼吸脉冲**（`.is-just-moved` `680ms`），使行换序/升降级、列换序及看板卡片跨栏移动均具备丝滑推开让位与落点追踪反馈（自动遵循 `prefers-reduced-motion: reduce`）。

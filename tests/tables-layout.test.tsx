@@ -176,7 +176,31 @@ describe('Tables UI components: multi-level hierarchy, board, drawer, CSP, and n
       'child preview slot appears at the exact end of target parent subtree indented at depth 1',
     );
 
-    for (const html of [dragBeforeHtml, dragInsideHtml]) {
+    const dragColumnHtml = renderToStaticMarkup(
+      <TablesGrid
+        doc={doc}
+        view={mainView}
+        projection={projection}
+        selectedRowId={null}
+        activeCell={null}
+        editingCell={null}
+        colDragPreview={{
+          dragColId: doc.columns[3]!.id,
+          targetColId: doc.columns[0]!.id,
+          side: 'before',
+        }}
+        onFocusCell={() => {}}
+        onStartEdit={() => {}}
+        onStopEdit={() => {}}
+        onCommand={() => {}}
+        onOpenRow={() => {}}
+        onOpenLink={() => {}}
+      />,
+    );
+    assert.ok(dragColumnHtml.includes('tbl-col-drop-seam is-left'), 'renders header vertical drop seam with top dot');
+    assert.ok(dragColumnHtml.includes('tbl-col-drop-seam-track is-left'), 'renders full-height vertical drop seam track across body and footer cells');
+
+    for (const html of [dragBeforeHtml, dragInsideHtml, dragColumnHtml]) {
       const frag = parseFragment(html);
       walkElements(frag.childNodes, (el) => {
         const inlineStyle = el.attrs.find((a) => a.name === 'style');

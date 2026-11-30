@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { TableCommand, TableDocument } from '../../contracts/tables';
 import { formatCellPlainText, isCellEmpty } from '../../core/tables-columns';
 import type { TableProjection } from '../../core/tables-projection';
 import { Icon } from '../components/icon';
 import { TagPill } from './tables-cell';
+import { useFlipElements, useSettleHighlight } from './tables-motion';
 
 type BoardLaneItem = TableProjection['boardLanes'][number];
 
@@ -20,12 +21,31 @@ export function TablesBoard({
   onCommand: (cmd: TableCommand) => void;
   onOpenRow: (rowId: string) => void;
 }) {
+  const scrollerRef = useRef<HTMLDivElement>(null);
   const [dragCardId, setDragCardId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{
     laneKey: string;
     cardId: string | null;
     side: 'before' | 'after' | 'end';
   } | null>(null);
+  const [justMovedCardId, flashMovedCard] = useSettleHighlight();
+
+  const boardOrderKey = useMemo(
+    () =>
+      projection.boardLanes
+        .map((l) => `${l.optionId ?? '_'}:${l.rows.map((r) => r.row.id).join(',')}`)
+        .join('|'),
+    [projection.boardLanes],
+  );
+
+  useFlipElements({
+    scrollerRef,
+    scopeKey: doc.id,
+    orderKey: boardOrderKey,
+    selector: 'article.tbl-board-card[data-card-id]',
+    idAttr: 'data-card-id',
+    axis: 'both',
+  });
 
   const boardCol = projection.boardColumn;
   if (!boardCol || boardCol.type !== 'select') {
@@ -68,6 +88,7 @@ export function TablesBoard({
       }
     }
 
+    flashMovedCard(dragged.id);
     onCommand({
       kind: 'row.move',
       rowId: dragged.id,
@@ -78,7 +99,7 @@ export function TablesBoard({
   };
 
   return (
-    <div className="tbl-board-scroll" role="region" aria-label={`${doc.name} 看板视图`}>
+    <div ref={scrollerRef} className="tbl-board-scroll" role="region" aria-label={`${doc.name} 看板视图`}>
       <div className="tbl-board-lanes">
         {projection.boardLanes.map((lane) => {
           const laneKey = lane.optionId ?? '__none__';
@@ -129,8 +150,9 @@ export function TablesBoard({
                   return (
                     <article
                       key={row.id}
+                      data-card-id={row.id}
                       draggable={true}
-                      className={`tbl-board-card${active ? ' is-selected' : ''}${isDragging ? ' is-dragging' : ''}`}
+                      className={`tbl-board-card${active ? ' is-selected' : ''}${isDragging ? ' is-dragging' : ''}${justMovedCardId === row.id ? ' is-just-moved' : ''}`}
                       onClick={() => onOpenRow(row.id)}
                       onDragStart={(e) => {
                         const fromInteractive = (e.target as HTMLElement | null)?.closest('select, button');
