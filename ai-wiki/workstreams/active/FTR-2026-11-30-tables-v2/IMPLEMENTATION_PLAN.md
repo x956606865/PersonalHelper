@@ -2,7 +2,7 @@
 
 - Workstream ID：`FTR-2026-11-30-tables-v2`
 - 创建日期：2026-11-30
-- 当前进度：M1（已完成） · M2（待开始） · M3（待开始） · M4（待开始）
+- 当前进度：M1（已完成） · M2（已完成） · M3（待开始） · M4（待开始）
 
 ## 背景（为什么要做）
 
@@ -45,8 +45,15 @@
   - 「字段与汇总」弹窗为单选/多选列提供展开式选项管理器（新增、改名、切换 8 色调色板、上下调序、删除选项）。
 - `tests/tables-core.test.ts`、`tests/tables-store.test.ts`、`tests/tables-layout.test.tsx`、`scripts/tables-smoke.mjs`：新增 M1 单测与打包版 E2E 拖拽/撤销/选项编辑截图核验。
 
-### M2～M4 预告范围（在各自阶段启动前细化）
-- **M2（数据导入、区域粘贴、批量操作与场景模板）**：`src/core/tables-import.ts`（RFC 4180 CSV / TSV 解析）、`row.batch*` 批量命令、多行勾选与底部浮动批量栏、`tables-templates.ts` 内置模板与自定义模板存储。
+### M2 范围（数据导入、区域粘贴、批量操作与场景模板）
+- `docs/modules/tables.md`：补充 `TABLE-R20`～`TABLE-R22` 需求条目。
+- `src/contracts/tables.ts`、`src/contracts/tables-wire.ts`：扩展 6 类内置模板枚举、自定义模板类型与操作（`tables.listTemplates` / `saveTemplate` / `deleteTemplate`）、`CreateTableInput`（`customTemplateId` / `csvImport`）以及原子批量命令（`table.upserts`、`row.batchUpdateCells`、`row.batchHierarchy`、`row.batchDelete`）。
+- `src/core/tables-import.ts`（新增）：无外部依赖 RFC 4180 CSV / TSV 解析器、列类型推断、单选/多选选项自动补齐、「层级」列树还原与确定性 `table.upserts` 命令构造器。
+- `src/core/tables-templates.ts`（新增）：6 类内置场景模板与自定义模板提取/实例化纯函数。
+- `src/main/tables-store.ts`、`src/main/tables-host.ts`、`src/client/tables-client.ts`、`src/mocks/tables.ts`：`userData/tables/templates.json` 原子存储与 CSV/模板建表。
+- `src/renderer/pages/tables*.tsx`、`tables.css`：工具栏「导入 CSV」弹窗、网格 `⌘V` 区域粘贴、多行连选（含 `Shift` 范围选）+ 底部浮动批量操作栏、6 类内置模板 + 自定义模板卡片选择器与「另存为模板」弹窗。
+
+### M3～M4 预告范围（在各自阶段启动前细化）
 - **M3（看板层级粒度与轻量进阶列）**：`TableView.boardRowScope`（`root` / `leaf` / `all`）、`rating` 星级列、百分比胶囊进度条、`src/core/tables-formula.ts` 安全四则与日期差求值器。
 - **M4（工作台联动与大表虚拟滚动）**：`projects.tsx` 展示关联表格入口、表格行派发至 `tasks` 模块、`tables-grid.tsx` 视口行虚拟裁剪。
 
@@ -74,12 +81,21 @@
 - **回归风险点与缓解**：前端通过 `mutationQueueRef` 串行衔接乐观 `apply` 与异步 `undo/redo`，消除快速点击竞态；`⌘Z` 监听自动避让 `<input>` / `<textarea>` / `<select>` / `[contenteditable]` 原生撤销；开启列排序或多级分组时自动隐藏自由行拖拽手柄，避免排序规则与拖拽预期冲突。
 - **验证记录**：`tsc --noEmit` 0 错误；`node scripts/test-contracts.mjs` **490/490 通过**；打包版 `node scripts/tables-smoke.mjs` 全量跑通并逐张检视 `10-m1-options-manager.png`、`11-m1-grid-drag-and-undo.png`、`12-m1-board-card-drag.png`、`13-m1-cascade-delete-guard.png`、`14-m1-drag-before-line.png`（行上方带层级圆点的 3px 粗落点线）、`15-m1-drag-child-preview.png`（子项真实落点缩进预览槽位）、`16-m1-col-drag-vertical-line.png`（列顶端圆点 + 全高 3px 竖向落点线 + FLIP 滑入动效）与 `17-m1-cell-row-context-menu.png`（标题格仅保留「详情」按钮 + 任意单元格右键分区展示单元格操作与整行层级操作）。
 
-### M2：CSV 导入、区域粘贴、多行批量操作与场景模板（待开始）
+### M2：CSV 导入、区域粘贴、多行批量操作与场景模板（已完成）
 
-1. 实现无外部依赖的 CSV / TSV 解析器与批量新增/更新命令，先补单测再写代码。
-2. 支持导入 `.csv` 建表或追加行，以及网格焦点处 `⌘V` 按行列批量粘贴。
-3. 支持多行勾选（含 `Shift` 范围连选）与底部浮动批量操作栏（批量设值、缩进、删除）。
-4. 提供「采购比价」「书影音清单」「周期账单订阅」「多级事项拆解」模板及「当前表另存为模板」。
+1. **需求细化与失败单测先行**
+   - 在 `docs/modules/tables.md` 补充 `TABLE-R20`～`TABLE-R22`，在 `tests/tables-core.test.ts`、`tests/tables-store.test.ts`、`tests/tables-layout.test.tsx` 先补齐 CSV/TSV 解析与类型推断、确定性 `table.upserts` 粘贴与追加、批量改值/缩进/升级/删除、6 类内置模板与自定义模板持久化及 UI SSR 的失败单测。
+2. **契约、导入引擎、场景模板与批量归约实现**
+   - 新增 `src/core/tables-import.ts` 与 `src/core/tables-templates.ts`，扩展 `tables.ts` / `tables-wire.ts` / `tables-commands.ts` 支持 `table.upserts`、`row.batchUpdateCells`、`row.batchHierarchy`、`row.batchDelete`，并在 `FileTablesStore` / `TablesHost` / `tables-client` / `mocks` 打通 `templates.json` 与 CSV 建表。
+3. **前端批量交互、导入弹窗与模板库 UI 实现**
+   - 实现「导入 CSV」弹窗、网格 `⌘V` 区域粘贴、多行连选（含 `Shift` 范围选择与表头全选）+ 底部浮动批量操作栏、6 类内置场景模板卡片与「另存为模板」弹窗。
+4. **全量构建、打包与 M2 端到端真实截图验收**
+   - 跑通 `tsc --noEmit`、`node scripts/test-contracts.mjs`、`node scripts/build.mjs`、`node scripts/package.mjs` 与扩展后的 `node scripts/tables-smoke.mjs`，逐张核验 M2 新增截图。
+
+#### M2 实施结果
+- **改动影响面**：新增 `src/core/tables-import.ts`（RFC 4180 CSV/TSV 状态机解析、列类型推断、单选/多选选项自动补齐、层级列树结构还原与确定性 `table.upserts` 构造）、`src/core/tables-templates.ts`（6 类内置日常模板与自定义模板快照/重映射实例化）、`src/renderer/pages/tables-import-dialog.tsx`（`ImportCsvDialog` 与 `SaveTemplateDialog`）；扩展 `tables.ts` / `tables-wire.ts` / `tables-commands.ts` / `tables-store.ts` / `tables-host.ts` / `tables-client.ts` / `mocks/tables.ts` / `tables-grid.tsx` / `tables-toolbar.tsx` / `tables.tsx` / `tables.css`。零数据库变更，零外部新增依赖。
+- **回归风险点与缓解**：① `⌘V` 粘贴监听自动避让 `<input>` / `<textarea>` / `<select>` / `[contenteditable]` 原生编辑；② `Shift + 点击` 连选在调度 `setCheckedRowIds` 前提前捕获不可变锚点 `anchorId`，避免 React 19 批处理期间 `ref` 覆盖导致区间退化；③ 批量删除自动调用 `countBatchDeleteImpact` 检测未勾选后代子行并弹出确认提示，且所有批量写入/粘贴/CSV 追加均支持单步 `⌘Z` 撤销。
+- **验证记录**：`tsc --noEmit` 0 错误；`node scripts/test-contracts.mjs` **493/493 通过**；打包版 `node scripts/tables-smoke.mjs` 全量通过并逐张核验 `20-m2-multi-select-batch-bar.png`、`21-m2-csv-import-dialog.png`、`22-m2-template-gallery-dialog.png`（0 CSP 违规，0 单边色条）。
 
 ### M3：看板层级粒度、评分列、进度条与轻量公式列（待开始）
 
@@ -103,10 +119,10 @@
 - [x] 实现网格行三级落点拖拽（上方/子项/下方）、列头拖拽换序与看板卡片跨栏拖拽
 - [x] 完成打包版 E2E 验证并人工检视真实界面截图
 
-### M2（待开始）
-- [ ] CSV 导入与网格 `⌘V` TSV 区域粘贴
-- [ ] 多行连选与浮动批量操作栏
-- [ ] 内置日常场景模板与另存为模板
+### M2（已完成）
+- [x] CSV 导入与网格 `⌘V` TSV 区域粘贴
+- [x] 多行连选与浮动批量操作栏
+- [x] 内置日常场景模板与另存为模板
 
 ### M3（待开始）
 - [ ] 看板层级粒度切换（顶层 / 末级子项 / 平铺全部）
@@ -140,3 +156,4 @@
 - 2026-11-30：继续统一列拖拽指示与重排动效——① 列头拖动时在目标列左/右缝渲染顶部带圆点、自 `<thead>` 贯通 `<tbody>` 与 `<tfoot>` 的全高 `3px` 竖向指示线；② 在 `TablesGrid` 与 `TablesBoard` 引入基于 `useLayoutEffect` + Web Animations API（`Element.prototype.animate`，零内联 `style` 属性，完全兼容 CSP）的 **FLIP 位移动画**（`220ms cubic-bezier(0.22, 1, 0.36, 1)`）与 **落定柔和呼吸脉冲**（`.is-just-moved` `680ms`），使行换序/升降级、列换序及看板卡片跨栏移动均具备丝滑推开让位与落点追踪反馈（自动遵循 `prefers-reduced-motion: reduce`）。
 - 2026-11-30：按用户反馈精简行内快捷栏并新增全单元格右键菜单（`TABLE-R18`）——标题格悬停区仅保留「详情」按钮，移除行内「添加子行 / 缩进 / 升级 / 删除」图标堆叠；在任意行的任意单元格右键，弹出零内联样式（经 `<style>` 坐标下发 + 视口边界自动翻转钳制）的上下文菜单，同时包含「当前单元格专属操作」与「整行层级操作（含详情、新建同级/子行、缩进/升级、展开折叠、删除）」。
 - 2026-11-30：继续收拢工具栏导出入口并下放列配置到表头右键菜单（`TABLE-R12` 更新 + `TABLE-R19`）——① 将工具栏原本并排的「复制 MD」「CSV」收拢为统一的「导出」下拉菜单（含复制 Markdown、导出 `.csv` 文件与复制 CSV 文本）；② 支持在任意列标题 `<th>` 右键直接修改列名、字段类型、数字格式、父行/底部汇总方式、唤起单选/多选选项与配色管理、升/降序排序、按列分组、在左/右侧插入新列（扩展 `column.add.beforeColumnId` 原子插入）、左右移列、隐藏/恢复隐藏列及删除列。
+- 2026-11-30：启动 M2（`TABLE-R20`～`TABLE-R22`）——① 为避免渲染端乐观 `applyTableCommand` 与主进程 `FileTablesStore.apply` 在批量粘贴/CSV 追加时各自生成不同随机 UUID 导致状态抖动，设计确定性原子命令 `table.upserts`：在客户端由 `tables-import.ts` 预计算新增列、新增单选/多选选项、更新行与追加行的确定性 ID，再由纯函数 `applyTableCommand` 统一校验防环、赋 `rank` 并单步入历史栈；② CSV 导入在渲染端经 `<input type="file">` 读取文本后校验传入（上限 2 MB，不向主进程传递任何本机路径）；③ 自定义模板独立持久化于 `userData/tables/templates.json`，不触碰 SQLite 数据库。

@@ -141,4 +141,76 @@ describe('FileTablesStore & TablesHost persistence and wire roundtrip', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it('M2 (TABLE-R20 & R22): persists custom templates across store reloads and creates tables from built-in templates, custom templates, and CSV text', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'rei-tables-m2-'));
+    try {
+      const store1 = new FileTablesStore(root);
+      const host1 = new TablesHost({
+        store: store1,
+        openExternal: async () => {},
+        onChanged: () => {},
+      });
+      const client1 = createTablesClient({
+        invoke: (op, input) => host1.request(op, input),
+        onChanged: () => () => {},
+      });
+
+      const compRes = await client1.create({
+        name: '2026 数码比价',
+        template: 'comparison',
+      });
+      assert.ok(compRes.ok);
+      assert.ok(compRes.value.columns.some((c) => c.name === '到手价'));
+
+      const savedTpl = await client1.saveTemplate({
+        tableId: compRes.value.id,
+        name: '自用比价模板',
+        description: '保留列与视图配置',
+        includeRows: false,
+      });
+      assert.ok(savedTpl.ok);
+      assert.equal(savedTpl.value.name, '自用比价模板');
+
+      // Reload store from disk and verify custom template persists and instantiates
+      const store2 = new FileTablesStore(root);
+      const host2 = new TablesHost({
+        store: store2,
+        openExternal: async () => {},
+        onChanged: () => {},
+      });
+      const client2 = createTablesClient({
+        invoke: (op, input) => host2.request(op, input),
+        onChanged: () => () => {},
+      });
+
+      const tplList = await client2.listTemplates();
+      assert.ok(tplList.ok && tplList.value.length === 1);
+
+      const fromCustom = await client2.create({
+        name: '耳机比价表',
+        customTemplateId: savedTpl.value.id,
+      });
+      assert.ok(fromCustom.ok);
+      assert.equal(fromCustom.value.columns.length, compRes.value.columns.length);
+      assert.equal(fromCustom.value.rows.length, 1, 'includeRows=false creates 1 clean starter row');
+
+      const fromCsv = await client2.create({
+        name: '账单导入表',
+        csvImport: {
+          csvText: '标题,金额,已结清\n宽带年费,¥1200,是\n云盘会员,¥198,否',
+          hasHeader: true,
+        },
+      });
+      assert.ok(fromCsv.ok);
+      assert.equal(fromCsv.value.rows.length, 2);
+
+      const delTpl = await client2.deleteTemplate(savedTpl.value.id);
+      assert.ok(delTpl.ok);
+      const tplListAfter = await client2.listTemplates();
+      assert.ok(tplListAfter.ok && tplListAfter.value.length === 0);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

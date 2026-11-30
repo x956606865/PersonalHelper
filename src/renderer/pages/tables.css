@@ -253,13 +253,13 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px;
-  padding: 8px 20px;
+  gap: 4px;
+  padding: 8px 14px;
 }
 
 .tbl-search .input {
   height: 28px;
-  width: 148px;
+  width: 132px;
   font-size: 12.5px;
 }
 
@@ -307,10 +307,14 @@
   font-size: 13px;
 }
 
+.tbl-toolbar .btn-xs {
+  padding-inline: 7px;
+}
+
 .tbl-tree-bulk {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
 }
 
 .tbl-config-shelf {
@@ -363,6 +367,7 @@
 }
 
 .tbl-canvas {
+  position: relative;
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
@@ -418,8 +423,17 @@
 .tbl-th.tbl-sticky-col {
   left: 0;
   z-index: 5;
-  padding-left: 16px;
+  padding-left: 12px;
   background: var(--muted);
+}
+
+.tbl-th-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
 }
 
 .tbl-col-tail {
@@ -506,6 +520,10 @@
 
 .tbl-row.is-selected .tbl-td {
   background: color-mix(in oklch, var(--accent) 42%, var(--card));
+}
+
+.tbl-row.is-checked .tbl-td {
+  background: color-mix(in oklch, var(--primary) 10%, var(--card));
 }
 
 /* Complete 4-sided rounded inset ring for cell focus (strictly no single-side bar) */
@@ -1977,4 +1995,262 @@
 
 .tbl-ctx-item.is-current > svg {
   color: currentColor;
+}
+
+/* M2: Multi-Row Checkboxes, Floating Batch Action Bar, CSV Import & Scenario Templates */
+.tbl-row-check {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1.5px solid var(--border);
+  background: var(--background);
+  color: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--dur-fast), background-color var(--dur-fast), border-color var(--dur-fast);
+}
+
+.tbl-row-check:hover:not(:disabled) {
+  border-color: var(--primary);
+}
+
+.tbl-row-check.checked,
+.tbl-row-check.mixed {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
+  opacity: 1;
+}
+
+.tbl-row-check.is-head,
+.tbl-grid-surface.has-checked-rows .tbl-row-check,
+.tbl-row:hover .tbl-row-check,
+.tbl-row.is-selected .tbl-row-check,
+.tbl-row.is-checked .tbl-row-check,
+.tbl-row-check:focus-visible {
+  opacity: 1;
+}
+
+.tbl-row-check.is-head:not(.checked):not(.mixed) {
+  opacity: 0.72;
+}
+
+.tbl-batch-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 44px;
+  transform: translateX(-50%);
+  z-index: 35;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  padding: 6px 12px;
+  border-radius: var(--radius-xl);
+  background: var(--popover);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-soft), 0 12px 32px oklch(0 0 0 / 0.16);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tbl-batch-count {
+  padding: 2px 9px;
+  border-radius: var(--radius-4xl);
+  background: var(--accent);
+  color: var(--accent-foreground);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tbl-batch-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--border);
+  margin: 0 2px;
+}
+
+.tbl-batch-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tbl-batch-edit .select {
+  height: 28px;
+  font-size: 12.5px;
+}
+
+.tbl-batch-input {
+  width: 132px;
+  height: 28px;
+  font-size: 12.5px;
+}
+
+.tbl-tpl-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 296px;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.tbl-tpl-card {
+  position: relative;
+  padding: 10px 12px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--background);
+  color: var(--foreground);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+  transition: background-color var(--dur-fast), border-color var(--dur-fast);
+}
+
+.tbl-tpl-card:hover {
+  background: var(--muted);
+}
+
+.tbl-tpl-card.is-active {
+  background: color-mix(in oklch, var(--accent) 65%, var(--background));
+  border-color: var(--primary);
+}
+
+.tbl-tpl-card.is-custom {
+  padding: 0;
+  flex-direction: row;
+  align-items: stretch;
+}
+
+.tbl-tpl-custom-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 10px 8px 10px 12px;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.tbl-tpl-del {
+  margin: 6px 6px auto 0;
+}
+
+.tbl-tpl-card-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.tbl-tpl-icon {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  border-radius: 6px;
+  background: var(--secondary);
+  color: var(--foreground);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tbl-tpl-card.is-active .tbl-tpl-icon {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.tbl-tpl-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tbl-tpl-desc {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted-foreground);
+}
+
+.tbl-csv-source-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tbl-inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--foreground);
+  cursor: pointer;
+}
+
+.tbl-inline-check input[type="checkbox"] {
+  accent-color: var(--primary);
+}
+
+.tbl-csv-textarea {
+  min-height: 116px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.tbl-csv-preview {
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--muted);
+  overflow: hidden;
+}
+
+.tbl-csv-preview-head {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted-foreground);
+}
+
+.tbl-csv-preview-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  background: var(--card);
+}
+
+.tbl-csv-preview-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.tbl-csv-preview-table th,
+.tbl-csv-preview-table td {
+  max-width: 160px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--hairline);
+  border-right: 1px solid var(--hairline);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.tbl-csv-preview-table th {
+  background: color-mix(in oklch, var(--muted) 65%, var(--card));
+  font-weight: 600;
+  color: var(--muted-foreground);
 }

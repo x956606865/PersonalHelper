@@ -104,10 +104,10 @@ try {
 
   // Review #16: Focus iCloud checkbox, then click 1Password checkbox and press Space -> iCloud stays checked!
   await icloudRow.locator('td.tbl-td').nth(3).click();
-  await onepassRow.getByRole('checkbox').click(); // unchecks 1Password (true -> false) and moves activeCell to 1Password
+  await onepassRow.getByRole('checkbox', { name: '核对完成' }).click(); // unchecks 1Password (true -> false) and moves activeCell to 1Password
   await page.keyboard.press(' '); // toggles 1Password back (false -> true), NOT iCloud!
-  assert.equal(await icloudRow.getByRole('checkbox').getAttribute('aria-checked'), 'true', '#16: iCloud must remain checked');
-  assert.equal(await onepassRow.getByRole('checkbox').getAttribute('aria-checked'), 'true', '#16: 1Password toggled back on');
+  assert.equal(await icloudRow.getByRole('checkbox', { name: '核对完成' }).getAttribute('aria-checked'), 'true', '#16: iCloud must remain checked');
+  assert.equal(await onepassRow.getByRole('checkbox', { name: '核对完成' }).getAttribute('aria-checked'), 'true', '#16: 1Password toggled back on');
 
   // Review #17 & #6: Click inside number editor preserves focus; invalid input "816元" keeps original ¥816!
   await icloudRow.locator('td.tbl-td').nth(4).dblclick();
@@ -465,6 +465,82 @@ try {
   await titleHdrMenu.getByRole('menuitem', { name: /恢复已隐藏列/ }).click();
   await titleHdrMenu.getByRole('menuitem', { name: '显示「简注」' }).click();
   await page.locator('th.tbl-th').filter({ hasText: '简注' }).waitFor();
+
+  // 6c. Tables V2 M2 (TABLE-R20..R22): Multi-row Shift selection + batch bar, ⌘V 2D TSV paste, CSV import, custom & scenario templates!
+  await page.locator('.tbl-scroll-area').evaluate((el) => {
+    el.scrollLeft = 0;
+  });
+
+  // 1) Multi-row Shift range selection (3 rows: iCloud+, 1Password, 流媒体) + Floating Batch Action Bar
+  await page.getByLabel('选择 iCloud+ 2TB 家庭共享').click();
+  await page.getByLabel('选择 流媒体会员续订复盘').click({ modifiers: ['Shift'] });
+  const batchBar = page.getByRole('toolbar', { name: '批量行操作' });
+  await batchBar.getByText('已选 3 行').waitFor();
+  await batchBar.getByLabel('批量修改字段').selectOption({ label: '状态' });
+  await batchBar.getByLabel('批量字段值').selectOption({ label: '主力保留' });
+  await page.screenshot({ path: path.join(shots, '20-m2-multi-select-batch-bar.png') });
+  await batchBar.getByRole('button', { name: '批量应用' }).click();
+  await page
+    .locator('tr.tbl-row')
+    .filter({ hasText: '流媒体会员续订复盘' })
+    .locator('.tbl-tag')
+    .filter({ hasText: '主力保留' })
+    .waitFor();
+  await batchBar.getByRole('button', { name: '取消选择' }).click();
+  await batchBar.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: '撤销上一步' }).click();
+  await page
+    .locator('tr.tbl-row')
+    .filter({ hasText: '流媒体会员续订复盘' })
+    .locator('.tbl-tag')
+    .filter({ hasText: '待评估' })
+    .waitFor();
+
+  // 2) Grid ⌘V 2D TSV rectangular paste (auto-appending overflow row) + single-step ⌘Z undo!
+  const lastBookRow = page.locator('tr.tbl-row').filter({ hasText: 'Designing Data-Intensive' });
+  await lastBookRow.locator('td.tbl-td').first().click();
+  await app.evaluate(
+    ({ clipboard }, tsv) => clipboard.writeText(tsv),
+    '《Designing Data-Intensive Applications》重读笔记\t书影音清单\t主力保留\n家庭 NAS 备份校验\t桌面装备\t待评估',
+  );
+  await page.keyboard.press('Meta+v');
+  await page.locator('tr.tbl-row').filter({ hasText: '家庭 NAS 备份校验' }).waitFor();
+  await page.getByRole('button', { name: '撤销上一步' }).click();
+  await page.locator('tr.tbl-row').filter({ hasText: '家庭 NAS 备份校验' }).waitFor({ state: 'detached' });
+
+  // 3) CSV Import Dialog with live table preview & multi-level hierarchy reconstruction!
+  await page.getByRole('button', { name: '导入 CSV' }).click();
+  const csvDlg = page.getByRole('dialog');
+  await csvDlg.getByLabel('CSV 文本内容').fill(
+    [
+      '标题,层级,分类,状态,年度开销',
+      '家庭网络万兆升级,1,桌面装备,待评估,',
+      '  万兆核心交换机,2,桌面装备,主力保留,"¥1,299"',
+      '  Wi-Fi 7 吸顶 AP,2,桌面装备,待评估,¥699',
+    ].join('\n'),
+  );
+  await csvDlg.getByRole('region', { name: 'CSV 解析预览' }).waitFor();
+  await page.screenshot({ path: path.join(shots, '21-m2-csv-import-dialog.png') });
+  await csvDlg.getByRole('button', { name: /追加 3 行到当前表/ }).click();
+  await page.locator('tr.tbl-row').filter({ hasText: '家庭网络万兆升级' }).getByText('¥1,998').waitFor();
+  await page.locator('.tbl-depth-1').filter({ hasText: '万兆核心交换机' }).waitFor();
+
+  // 4) Save Current Table as Custom Template + Scenario Template Gallery!
+  await page.getByRole('button', { name: '另存为模板' }).click();
+  const saveTplDlg = page.getByRole('dialog');
+  await saveTplDlg.getByLabel('模板名称').fill('个人综合订阅模板');
+  await saveTplDlg.getByLabel('模板说明').fill('含多层级开销汇总与状态看板');
+  await saveTplDlg.getByRole('button', { name: '保存模板' }).click();
+  await saveTplDlg.waitFor({ state: 'hidden' });
+
+  await page.getByRole('button', { name: '新建多层级表格' }).click();
+  const tplGalleryDlg = page.getByRole('dialog');
+  await tplGalleryDlg.getByText('个人综合订阅模板').waitFor();
+  await tplGalleryDlg.getByRole('button', { name: /采购比价清单/ }).click();
+  await page.screenshot({ path: path.join(shots, '22-m2-template-gallery-dialog.png') });
+  await tplGalleryDlg.getByRole('button', { name: '创建表格' }).click();
+  await page.getByRole('heading', { name: '采购比价清单' }).waitFor();
+  await page.locator('tr.tbl-row').filter({ hasText: '人体工学办公椅选购' }).getByText('¥1,199').waitFor();
 
   // 7. Also verify Git Stash UI for Review #4 (dual ^2 staged snapshot) & #11 (missing empty .gitkeep) with real screenshots!
   const gitEnv = {

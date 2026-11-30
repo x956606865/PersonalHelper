@@ -63,6 +63,28 @@ export function countDescendantRows(rows: readonly TableRow[], rootId: string): 
   return Math.max(0, collectSubtreeIds(rows, rootId).size - 1);
 }
 
+/**
+ * TABLE-R21: Computes total removed rows and unselected descendant sub-rows when deleting `rowIds` in batch.
+ */
+export function countBatchDeleteImpact(
+  rows: readonly TableRow[],
+  rowIds: readonly string[],
+): { totalRemoved: number; extraDescendants: number } {
+  const existingSet = new Set(rows.map((r) => r.id));
+  const selectedValid = new Set(rowIds.filter((id) => existingSet.has(id)));
+  const allRemoved = new Set<string>();
+  for (const id of selectedValid) {
+    for (const subId of collectSubtreeIds(rows, id)) {
+      allRemoved.add(subId);
+    }
+  }
+  let extraDescendants = 0;
+  for (const id of allRemoved) {
+    if (!selectedValid.has(id)) extraDescendants += 1;
+  }
+  return { totalRemoved: allRemoved.size, extraDescendants };
+}
+
 function defaultView(name = '全部层级', kind: 'table' | 'board' = 'table', boardColumnId: string | null = null): TableView {
   return {
     id: newTableEntityId(),
@@ -709,6 +731,258 @@ function applyRowCommand(doc: TableDocument, command: TableCommand, now: string)
   return null;
 }
 
+function applyBatchCommand(doc: TableDocument, command: TableCommand, now: string): Result<TableDocument> | null {
+  if (command.kind === 'row.batchUpdateCells') {
+    const targetIds = new Set(command.rowIds);
+    if (command.columnId === 'title') {
+      const title = typeof command.value === 'string' ? command.value.slice(0, 300) : '';
+      return success({
+        ...doc,
+        rows: doc.rows.map((r) => (targetIds.has(r.id) ? { ...r, title, updatedAt: now } : r)),
+      });
+    }
+    const col = doc.columns.find((c) => c.id === command.columnId);
+    if (!col) return rejected('找不到要批量修改的列。');
+    const parsed = parseCellInput(col, command.value);
+    if (!parsed.ok) return parsed;
+    const normalized = parsed.value;
+    const shouldDelete = normalized === null || (Array.isArray(normalized) && normalized.length === 0);
+    return success({
+      ...doc,
+      rows: doc.rows.map((r) => {
+        if (!targetIds.has(r.id)) return r;
+        const cells = { ...r.cells };
+        if (shouldDelete) delete cells[col.id];
+        else cells[col.id] = normalized;
+        return { ...r, cells, updatedAt: now };
+      }),
+    });
+  }
+
+  if (command.kind === 'row.batchHierarchy') {
+    const selectedSet = new Set(command.rowIds);
+    const effectiveRoots = new Set(
+      doc.rows
+        .filter((r) => selectedSet.has(r.id) && (!r.parentId || !selectedSet.has(r.parentId)))
+        .map((r) => r.id),
+    );
+    if (effectiveRoots.size === 0) return success(doc);
+
+    if (command.direction === 'indent') {
+      const parentGroups = new Set<string | null>();
+      for (const r of doc.rows) {
+        if (effectiveRoots.has(r.id)) parentGroups.add(r.parentId);
+      }
+      const updates = new Map<string, { parentId: string | null; rank: string }>();
+      const uncollapseParents = new Set<string>();
+      const lastChildRankByParent = new Map<string, string | null>();
+
+      for (const parentId of parentGroups) {
+        const siblings = orderedSiblings(doc.rows, parentId);
+        let anchor: TableRow | null = null;
+        for (const sib of siblings) {
+          if (!effectiveRoots.has(sib.id)) {
+            anchor = sib;
+            continue;
+          }
+          if (!anchor) continue;
+          if (!lastChildRankByParent.has(anchor.id)) {
+            const existingChildren = orderedSiblings(doc.rows, anchor.id);
+            lastChildRankByParent.set(anchor.id, existingChildren[existingChildren.length - 1]?.rank ?? null);
+          }
+          const prevRank = lastChildRankByParent.get(anchor.id) ?? null;
+          const nextRank = rankBetween(prevRank, null);
+          lastChildRankByParent.set(anchor.id, nextRank);
+          updates.set(sib.id, { parentId: anchor.id, rank: nextRank });
+          uncollapseParents.add(anchor.id);
+        }
+      }
+
+      if (updates.size === 0) return success(doc);
+      let rows = doc.rows.map((r) => {
+        const upd = updates.get(r.id);
+        if (upd) return { ...r, parentId: upd.parentId, rank: upd.rank, updatedAt: now };
+        if (uncollapseParents.has(r.id) && r.collapsed) return { ...r, collapsed: false };
+        return r;
+      });
+      for (const pid of uncollapseParents) rows = rebalanceSiblingsIfLong(rows, pid);
+      return success({ ...doc, rows });
+    }
+
+    // direction === 'outdent'
+    const rowMap = new Map(doc.rows.map((r) => [r.id, r]));
+    const byCurrentParent = new Map<string, TableRow[]>();
+    for (const r of doc.rows) {
+      if (!effectiveRoots.has(r.id) || !r.parentId) continue;
+      const list = byCurrentParent.get(r.parentId) ?? [];
+      list.push(r);
+      byCurrentParent.set(r.parentId, list);
+    }
+    if (byCurrentParent.size === 0) return success(doc);
+
+    let workingRows = [...doc.rows];
+    const touchedGrandParents = new Set<string | null>();
+
+    for (const [parentId, rawChildren] of byCurrentParent.entries()) {
+      const parent = rowMap.get(parentId);
+      const grandParentId = parent?.parentId ?? null;
+      touchedGrandParents.add(grandParentId);
+      const sortedChildren = [...rawChildren].sort((a, b) =>
+        a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : a.id.localeCompare(b.id),
+      );
+      const auntSiblings = orderedSiblings(workingRows, grandParentId);
+      const parentIdx = parent ? auntSiblings.findIndex((s) => s.id === parent.id) : -1;
+      let left = parentIdx >= 0 ? auntSiblings[parentIdx]!.rank : (auntSiblings[auntSiblings.length - 1]?.rank ?? null);
+      const right = parentIdx >= 0 && parentIdx + 1 < auntSiblings.length ? auntSiblings[parentIdx + 1]!.rank : null;
+
+      const childRankUpdates = new Map<string, string>();
+      for (const child of sortedChildren) {
+        const nextRank = rankBetween(left, right);
+        childRankUpdates.set(child.id, nextRank);
+        left = nextRank;
+      }
+      workingRows = workingRows.map((r) =>
+        childRankUpdates.has(r.id)
+          ? { ...r, parentId: grandParentId, rank: childRankUpdates.get(r.id)!, updatedAt: now }
+          : r,
+      );
+    }
+
+    for (const gp of touchedGrandParents) workingRows = rebalanceSiblingsIfLong(workingRows, gp);
+    return success({ ...doc, rows: workingRows });
+  }
+
+  if (command.kind === 'row.batchDelete') {
+    const existingSet = new Set(doc.rows.map((r) => r.id));
+    const toRemove = new Set<string>();
+    for (const id of command.rowIds) {
+      if (!existingSet.has(id)) continue;
+      for (const subId of collectSubtreeIds(doc.rows, id)) {
+        toRemove.add(subId);
+      }
+    }
+    if (toRemove.size === 0) return rejected('找不到要删除的行。');
+    return success({
+      ...doc,
+      rows: doc.rows.filter((r) => !toRemove.has(r.id)),
+    });
+  }
+
+  if (command.kind === 'table.upserts') {
+    const addedCols = command.addedColumns ?? [];
+    if (doc.columns.length + addedCols.length > 60) {
+      return rejected('单张表最多添加 60 个自定义列。');
+    }
+    const existingColIds = new Set(doc.columns.map((c) => c.id));
+    const mergedCols: TableColumn[] = [
+      ...doc.columns.map((c) =>
+        command.columnOptionsPatch?.[c.id]
+          ? { ...c, options: command.columnOptionsPatch[c.id] }
+          : c,
+      ),
+      ...addedCols
+        .filter((c) => !existingColIds.has(c.id))
+        .map((c) =>
+          command.columnOptionsPatch?.[c.id]
+            ? { ...c, options: command.columnOptionsPatch[c.id] }
+            : c,
+        ),
+    ];
+    const colMap = new Map(mergedCols.map((c) => [c.id, c]));
+
+    const updatesByRowId = new Map(
+      (command.updatedRows ?? []).map((u) => [u.rowId, u]),
+    );
+    let workingRows = doc.rows.map((row) => {
+      const upd = updatesByRowId.get(row.id);
+      if (!upd) return row;
+      const nextCells = { ...row.cells };
+      if (upd.cellsPatch) {
+        for (const [colId, rawVal] of Object.entries(upd.cellsPatch)) {
+          const col = colMap.get(colId);
+          if (!col) continue;
+          const normalized = normalizeCellValue(col, rawVal);
+          if (normalized === null || (Array.isArray(normalized) && normalized.length === 0)) {
+            delete nextCells[col.id];
+          } else {
+            nextCells[col.id] = normalized;
+          }
+        }
+      }
+      return {
+        ...row,
+        ...(upd.title !== undefined ? { title: upd.title.slice(0, 300) } : {}),
+        cells: nextCells,
+        updatedAt: now,
+      };
+    });
+
+    const addedRows = command.addedRows ?? [];
+    if (workingRows.length + addedRows.length > 10_000) {
+      return rejected('单张表最多保存 10,000 行记录。');
+    }
+
+    if (addedRows.length > 0) {
+      const knownIds = new Set(workingRows.map((r) => r.id));
+      const lastRankByParent = new Map<string | null, string | null>();
+      const uncollapseParents = new Set<string>();
+      const touchedParents = new Set<string | null>();
+
+      for (const item of addedRows) {
+        if (knownIds.has(item.id)) continue;
+        const parentId = item.parentId && knownIds.has(item.parentId) ? item.parentId : null;
+        if (!lastRankByParent.has(parentId)) {
+          const sibs = orderedSiblings(workingRows, parentId);
+          lastRankByParent.set(parentId, sibs[sibs.length - 1]?.rank ?? null);
+        }
+        const rank = rankBetween(lastRankByParent.get(parentId) ?? null, null);
+        lastRankByParent.set(parentId, rank);
+        touchedParents.add(parentId);
+        if (parentId) uncollapseParents.add(parentId);
+
+        const cells: Record<string, CellValue> = {};
+        for (const col of mergedCols) {
+          if (col.id in item.cells) {
+            const normalized = normalizeCellValue(col, item.cells[col.id]);
+            if (normalized !== null && !(Array.isArray(normalized) && normalized.length === 0)) {
+              cells[col.id] = normalized;
+            }
+          } else if (col.type === 'checkbox') {
+            cells[col.id] = false;
+          }
+        }
+
+        const newRow: TableRow = {
+          id: item.id,
+          parentId,
+          rank,
+          title: item.title.slice(0, 300),
+          collapsed: false,
+          cells,
+          note: '',
+          createdAt: now,
+          updatedAt: now,
+        };
+        workingRows.push(newRow);
+        knownIds.add(newRow.id);
+      }
+
+      if (uncollapseParents.size > 0) {
+        workingRows = workingRows.map((r) =>
+          uncollapseParents.has(r.id) && r.collapsed ? { ...r, collapsed: false } : r,
+        );
+      }
+      for (const pid of touchedParents) {
+        workingRows = rebalanceSiblingsIfLong(workingRows, pid);
+      }
+    }
+
+    return success({ ...doc, columns: mergedCols, rows: workingRows });
+  }
+
+  return null;
+}
+
 export function toTableSummary(doc: TableDocument): TableSummary {
   return {
     id: doc.id,
@@ -745,7 +1019,8 @@ export function applyTableCommand(doc: TableDocument, command: TableCommand, now
   const outcome =
     applyColumnCommand(doc, command) ??
     applyViewCommand(doc, command) ??
-    applyRowCommand(doc, command, now);
+    applyRowCommand(doc, command, now) ??
+    applyBatchCommand(doc, command, now);
   if (!outcome) return rejected('未知的表格操作。');
   if (!outcome.ok) return outcome;
   const stamped: TableDocument = { ...outcome.value, updatedAt: now };

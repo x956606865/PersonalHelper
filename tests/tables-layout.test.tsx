@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { newTableEntityId } from '../src/contracts/tables';
 import { createStarterTable } from '../src/core/tables-commands';
 import { projectTableView } from '../src/core/tables-projection';
-import { TablesGrid } from '../src/renderer/pages/tables-grid';
+import { TablesGrid, TablesBatchBar } from '../src/renderer/pages/tables-grid';
 import { TablesBoard } from '../src/renderer/pages/tables-board';
 import { TablesDrawer } from '../src/renderer/pages/tables-drawer';
 import { TablesToolbar } from '../src/renderer/pages/tables-toolbar';
@@ -319,8 +319,52 @@ describe('Tables UI components: multi-level hierarchy, board, drawer, CSP, and n
       />,
     );
     assert.ok(selectHeaderMenuHtml.includes('管理选项与配色'), 'TABLE-R19: select column header menu includes option manager shortcut');
+    assert.ok(toolbarClosedHtml.includes('导入 CSV'), 'TABLE-R20: toolbar includes 导入 CSV trigger');
 
-    for (const html of [toolbarClosedHtml, toolbarOpenHtml, headerMenuHtml, selectHeaderMenuHtml]) {
+    // TABLE-R21: Multi-row selection checkboxes & floating batch action bar with zero inline styles
+    const checkedSet = new Set([doc.rows[0]!.id, doc.rows[1]!.id]);
+    const multiCheckedGridHtml = renderToStaticMarkup(
+      <TablesGrid
+        doc={doc}
+        view={mainView}
+        projection={projection}
+        selectedRowId={null}
+        checkedRowIds={checkedSet}
+        activeCell={null}
+        editingCell={null}
+        onFocusCell={() => {}}
+        onStartEdit={() => {}}
+        onStopEdit={() => {}}
+        onCommand={() => {}}
+        onOpenRow={() => {}}
+        onOpenLink={() => {}}
+      />,
+    );
+    assert.ok(multiCheckedGridHtml.includes('全选当前可见行'), 'TABLE-R21: renders header select-all checkbox');
+    assert.ok(multiCheckedGridHtml.includes('is-checked'), 'TABLE-R21: marks checked rows with full-row tint class');
+
+    const batchBarHtml = renderToStaticMarkup(
+      <TablesBatchBar
+        doc={doc}
+        checkedCount={2}
+        onClearSelection={() => {}}
+        onBatchUpdateCells={() => {}}
+        onBatchHierarchy={() => {}}
+        onBatchDelete={() => {}}
+      />,
+    );
+    assert.ok(batchBarHtml.includes('已选 2 行'), 'TABLE-R21: floating batch bar displays selected count');
+    assert.ok(batchBarHtml.includes('批量修改字段'), 'TABLE-R21: floating batch bar includes field selector');
+    assert.ok(batchBarHtml.includes('删除所选'), 'TABLE-R21: floating batch bar includes batch delete button');
+
+    for (const html of [
+      toolbarClosedHtml,
+      toolbarOpenHtml,
+      headerMenuHtml,
+      selectHeaderMenuHtml,
+      multiCheckedGridHtml,
+      batchBarHtml,
+    ]) {
       const frag = parseFragment(html);
       walkElements(frag.childNodes, (el) => {
         const inlineStyle = el.attrs.find((a) => a.name === 'style');

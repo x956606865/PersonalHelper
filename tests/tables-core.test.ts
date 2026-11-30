@@ -3,9 +3,27 @@ import { describe, it } from 'node:test';
 import { tableDocumentSchema, newTableEntityId } from '../src/contracts/tables';
 import { initialRanks, rankBetween } from '../src/core/tables-rank';
 import { COLUMN_SPECS, computeColumnRollup, formatCellPlainText, normalizeCellValue } from '../src/core/tables-columns';
-import { applyTableCommand, countDescendantRows, createBlankTable, createStarterTable } from '../src/core/tables-commands';
+import {
+  applyTableCommand,
+  countBatchDeleteImpact,
+  countDescendantRows,
+  createBlankTable,
+  createStarterTable,
+} from '../src/core/tables-commands';
 import { TableHistoryStack } from '../src/core/tables-history';
+import {
+  buildCsvAppendCommand,
+  buildGridPasteCommand,
+  createTableFromCsv,
+  parseDelimitedGrid,
+} from '../src/core/tables-import';
 import { exportTableAsCsv, exportTableAsMarkdown, projectTableView } from '../src/core/tables-projection';
+import {
+  BUILTIN_TABLE_TEMPLATES,
+  createTableFromBuiltinTemplate,
+  extractCustomTemplate,
+  instantiateCustomTemplate,
+} from '../src/core/tables-templates';
 
 const NOW = '2026-11-30T01:40:00.000Z';
 
@@ -337,5 +355,162 @@ describe('tables-projection tree, rollups, multi-level grouping, board, and expo
     const insertedIdx = nextCols.findIndex((c) => c.id === insertedId);
     const statusIdx = nextCols.findIndex((c) => c.id === statusCol.id);
     assert.ok(insertedIdx >= 0 && statusIdx === insertedIdx + 1, 'TABLE-R19: inserts new column directly before target column');
+  });
+
+  it('M2 (TABLE-R20): parses RFC 4180 CSV/TSV, infers column types & hierarchy on CSV table creation, and supports atomic CSV append & 2D grid paste', () => {
+    const rawCsv = [
+      '\uFEFF标题,层级,品类,到手价,是否下单,下单日期,备注说明',
+      '"人体工学椅选购, 2026",1,办公家具,,否,,总控行',
+      '"  Aeron 二手翻新",2,办公家具,"¥3,299",是,2026-12-01,"含 ""腰托""\n成色 95 新"',
+      '"  国产网布椅候选",2,办公家具,¥1299,否,2026/12/05,性价比备选',
+    ].join('\r\n');
+
+    const grid = parseDelimitedGrid(rawCsv, 'auto');
+    assert.equal(grid.length, 4);
+    assert.equal(grid[2]![0], '  Aeron 二手翻新');
+    assert.equal(grid[2]![6], '含 "腰托"\n成色 95 新', 'preserves escaped quotes and multiline cell');
+
+    const createdRes = createTableFromCsv({
+      name: 'CSV 导入测试表',
+      csvText: rawCsv,
+      hasHeader: true,
+      now: NOW,
+    });
+    assert.ok(createdRes.ok);
+    const importedDoc = createdRes.value;
+    assert.equal(importedDoc.rows.length, 3);
+    const rootChair = importedDoc.rows.find((r) => r.title === '人体工学椅选购, 2026')!;
+    const childAeron = importedDoc.rows.find((r) => r.title === 'Aeron 二手翻新')!;
+    assert.equal(rootChair.parentId, null);
+    assert.equal(childAeron.parentId, rootChair.id, 'restores parent-child hierarchy from 层级 column');
+    const priceCol = importedDoc.columns.find((c) => c.name === '到手价')!;
+    assert.equal(priceCol.type, 'number');
+    assert.equal(priceCol.numberFormat, 'currency');
+    assert.equal(childAeron.cells[priceCol.id], 3299);
+    const orderedCol = importedDoc.columns.find((c) => c.name === '是否下单')!;
+    assert.equal(orderedCol.type, 'checkbox');
+    assert.equal(childAeron.cells[orderedCol.id], true);
+    const dateCol = importedDoc.columns.find((c) => c.name === '下单日期')!;
+    assert.equal(dateCol.type, 'date');
+    assert.equal(importedDoc.rows.find((r) => r.title === '国产网布椅候选')!.cells[dateCol.id], '2026-12-05');
+
+    // Append CSV to existing table in one atomic undoable command
+    const appendPlan = buildCsvAppendCommand(
+      importedDoc,
+      '标题,品类,到手价,新渠道列\n升降桌架,数码外设,¥1899,官方自营',
+      { hasHeader: true },
+    );
+    assert.ok(appendPlan.ok);
+    assert.equal(appendPlan.value.addedRowCount, 1);
+    assert.equal(appendPlan.value.addedColumnCount, 1);
+    const afterAppend = applyTableCommand(importedDoc, appendPlan.value.command, NOW);
+    assert.ok(afterAppend.ok);
+    assert.equal(afterAppend.value.rows.length, 4);
+    assert.ok(afterAppend.value.columns.some((c) => c.name === '新渠道列'));
+
+    // 2D TSV paste starting on last row auto-appends overflow rows and auto-creates select options!
+    const proj = projectTableView(afterAppend.value, afterAppend.value.views[0]!, '');
+    const visibleRowIds = proj.flatRows.map((r) => r.row.id);
+    const catCol = afterAppend.value.columns.find((c) => c.name === '品类')!;
+    const fieldOrder = ['title' as const, catCol.id, priceCol.id];
+    const lastRowId = visibleRowIds[visibleRowIds.length - 1]!;
+    const pastePlan = buildGridPasteCommand(afterAppend.value, {
+      visibleRowIds,
+      fieldOrder,
+      start: { rowId: lastRowId, columnId: 'title' },
+      text: '升降桌双电机版\t全新分类标签\t2499\n理线槽配件\t全新分类标签\t129',
+    });
+    assert.ok(pastePlan.ok);
+    assert.equal(pastePlan.value.addedRowCount, 1, 'overflow paste row auto-appends 1 new row');
+    const afterPaste = applyTableCommand(afterAppend.value, pastePlan.value.command, NOW);
+    assert.ok(afterPaste.ok);
+    assert.equal(afterPaste.value.rows.length, 5);
+    const trayRow = afterPaste.value.rows.find((r) => r.title === '理线槽配件')!;
+    assert.equal(trayRow.cells[priceCol.id], 129);
+  });
+
+  it('M2 (TABLE-R21 & R22): supports multi-row batch update/indent/outdent/delete and built-in + custom templates', () => {
+    assert.equal(BUILTIN_TABLE_TEMPLATES.length, 6);
+    for (const tpl of BUILTIN_TABLE_TEMPLATES) {
+      const built = createTableFromBuiltinTemplate({
+        template: tpl.id,
+        name: `测试-${tpl.label}`,
+        now: NOW,
+      });
+      assert.ok(built.columns.length > 0 && built.views.length > 0);
+    }
+
+    let doc = createBlankTable({ name: '批量测试', now: NOW });
+    const statusCol = doc.columns.find((c) => c.name === '状态')!;
+    const doneOpt = statusCol.options!.find((o) => o.label === '已完成')!;
+    const r1 = doc.rows[0]!;
+    const add2 = applyTableCommand(doc, { kind: 'row.add', parentId: null, title: '第二项' }, NOW);
+    assert.ok(add2.ok);
+    doc = add2.value;
+    const add3 = applyTableCommand(doc, { kind: 'row.add', parentId: null, title: '第三项' }, NOW);
+    assert.ok(add3.ok);
+    doc = add3.value;
+    const r2 = doc.rows.find((r) => r.title === '第二项')!;
+    const r3 = doc.rows.find((r) => r.title === '第三项')!;
+
+    // Batch indent contiguous siblings [r2, r3] -> BOTH become direct children of r1 in [r2, r3] order!
+    const indentRes = applyTableCommand(
+      doc,
+      { kind: 'row.batchHierarchy', rowIds: [r2.id, r3.id], direction: 'indent' },
+      NOW,
+    );
+    assert.ok(indentRes.ok);
+    doc = indentRes.value;
+    assert.equal(doc.rows.find((r) => r.id === r2.id)!.parentId, r1.id);
+    assert.equal(doc.rows.find((r) => r.id === r3.id)!.parentId, r1.id);
+
+    // Batch update cell across [r2, r3]
+    const batchUpd = applyTableCommand(
+      doc,
+      { kind: 'row.batchUpdateCells', rowIds: [r2.id, r3.id], columnId: statusCol.id, value: doneOpt.id },
+      NOW,
+    );
+    assert.ok(batchUpd.ok);
+    doc = batchUpd.value;
+    assert.equal(doc.rows.find((r) => r.id === r2.id)!.cells[statusCol.id], doneOpt.id);
+    assert.equal(doc.rows.find((r) => r.id === r3.id)!.cells[statusCol.id], doneOpt.id);
+
+    // Impact calculation when selecting parent r1 alone (2 unselected descendants)
+    const impact = countBatchDeleteImpact(doc.rows, [r1.id]);
+    assert.deepEqual(impact, { totalRemoved: 3, extraDescendants: 2 });
+
+    // Batch outdent [r2, r3] -> both return to root level after r1
+    const outdentRes = applyTableCommand(
+      doc,
+      { kind: 'row.batchHierarchy', rowIds: [r2.id, r3.id], direction: 'outdent' },
+      NOW,
+    );
+    assert.ok(outdentRes.ok);
+    doc = outdentRes.value;
+    assert.equal(doc.rows.find((r) => r.id === r2.id)!.parentId, null);
+    assert.equal(doc.rows.find((r) => r.id === r3.id)!.parentId, null);
+
+    // Batch delete [r2, r3]
+    const batchDel = applyTableCommand(doc, { kind: 'row.batchDelete', rowIds: [r2.id, r3.id] }, NOW);
+    assert.ok(batchDel.ok);
+    assert.equal(batchDel.value.rows.length, 1);
+
+    // Custom template extraction & instantiation remaps IDs cleanly
+    const comparisonDoc = createTableFromBuiltinTemplate({
+      template: 'comparison',
+      name: '显示器比价',
+      now: NOW,
+    });
+    const savedTpl = extractCustomTemplate(comparisonDoc, {
+      name: '我的外设比价模板',
+      description: '含最低价父行汇总',
+      includeRows: true,
+      now: NOW,
+    });
+    const inst = instantiateCustomTemplate(savedTpl, { name: '键盘比价表', now: NOW });
+    assert.equal(inst.name, '键盘比价表');
+    assert.equal(inst.columns.length, comparisonDoc.columns.length);
+    assert.equal(inst.rows.length, comparisonDoc.rows.length);
+    assert.notEqual(inst.rows[0]!.id, comparisonDoc.rows[0]!.id, 'remaps row IDs on template instantiation');
   });
 });

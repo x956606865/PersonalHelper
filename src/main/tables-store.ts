@@ -5,12 +5,16 @@ import { z } from 'zod';
 import { success } from '../contracts/result';
 import type { Result } from '../contracts/result';
 import {
+  tableCustomTemplateSchema,
   tableDocumentSchema,
   tableSummarySchema,
 } from '../contracts/tables';
 import type {
   CreateTableInput,
+  SaveTableTemplateInput,
   TableCommand,
+  TableCustomTemplate,
+  TableCustomTemplateSummary,
   TableDocument,
   TableHistoryState,
   TableSummary,
@@ -18,12 +22,18 @@ import type {
 } from '../contracts/tables';
 import {
   applyTableCommand,
-  createBlankTable,
   createStarterTable,
   duplicateTableDocument,
   toTableSummary,
 } from '../core/tables-commands';
 import { TableHistoryStack } from '../core/tables-history';
+import { createTableFromCsv } from '../core/tables-import';
+import {
+  createTableFromBuiltinTemplate,
+  extractCustomTemplate,
+  instantiateCustomTemplate,
+  toCustomTemplateSummary,
+} from '../core/tables-templates';
 import { readJsonFile, writeJsonFile } from './json-file';
 
 export interface TablesStore {
@@ -37,11 +47,19 @@ export interface TablesStore {
   undo(tableId: string): Promise<Result<TableDocument>>;
   redo(tableId: string): Promise<Result<TableDocument>>;
   history(tableId: string): Promise<Result<TableHistoryState>>;
+  listTemplates(): Promise<TableCustomTemplateSummary[]>;
+  saveTemplate(input: SaveTableTemplateInput): Promise<Result<TableCustomTemplateSummary>>;
+  deleteTemplate(templateId: string): Promise<Result<null>>;
 }
 
 const indexFileSchema = z.strictObject({
   version: z.literal(1),
   items: z.array(tableSummarySchema),
+});
+
+const templatesFileSchema = z.strictObject({
+  version: z.literal(1),
+  items: z.array(tableCustomTemplateSchema),
 });
 
 function notFound(tableId: string): Result<never> {
@@ -58,14 +76,17 @@ function fileFailure(message: string): Result<never> {
  */
 export class FileTablesStore implements TablesStore {
   private readonly indexPath: string;
+  private readonly templatesPath: string;
   private initialized: Promise<void> | undefined;
   private queue: Promise<unknown> = Promise.resolve();
   private summaries: TableSummary[] = [];
+  private customTemplates: TableCustomTemplate[] = [];
   private readonly cache = new Map<string, TableDocument>();
   private readonly historyStack = new TableHistoryStack(50);
 
   constructor(private readonly directory: string) {
     this.indexPath = path.join(directory, 'index.json');
+    this.templatesPath = path.join(directory, 'templates.json');
   }
 
   private docPath(tableId: string): string {
@@ -78,6 +99,10 @@ export class FileTablesStore implements TablesStore {
 
   private async bootstrap(): Promise<void> {
     await mkdir(this.directory, { recursive: true });
+    if (existsSync(this.templatesPath)) {
+      const savedTemplates = await readJsonFile(this.templatesPath, templatesFileSchema);
+      this.customTemplates = savedTemplates?.items ?? [];
+    }
     if (!existsSync(this.indexPath)) {
       const now = new Date().toISOString();
       const starter = createStarterTable({ now });
@@ -131,21 +156,49 @@ export class FileTablesStore implements TablesStore {
   create(input: CreateTableInput): Promise<Result<TableDocument>> {
     return this.enqueue(async () => {
       const now = new Date().toISOString();
-      const doc = input.template === 'starter'
-        ? {
-            ...createStarterTable({ now }),
-            name: input.name.trim(),
-            ...(input.icon ? { icon: input.icon } : {}),
-            group: input.group ?? null,
-            projectId: input.projectId ?? null,
-          }
-        : createBlankTable({
-            name: input.name,
-            icon: input.icon,
-            group: input.group ?? null,
-            projectId: input.projectId ?? null,
-            now,
-          });
+      let doc: TableDocument;
+      if (input.csvImport) {
+        const csvRes = createTableFromCsv({
+          name: input.name,
+          csvText: input.csvImport.csvText,
+          hasHeader: input.csvImport.hasHeader,
+          icon: input.icon,
+          group: input.group ?? null,
+          projectId: input.projectId ?? null,
+          now,
+        });
+        if (!csvRes.ok) return csvRes;
+        doc = csvRes.value;
+      } else if (input.customTemplateId) {
+        const tpl = this.customTemplates.find((t) => t.id === input.customTemplateId);
+        if (!tpl) {
+          return {
+            ok: false,
+            error: {
+              code: 'NOT_FOUND',
+              writeOutcome: 'not_committed',
+              taskId: input.customTemplateId,
+              message: '找不到所选的自定义模板。',
+            },
+          };
+        }
+        doc = instantiateCustomTemplate(tpl, {
+          name: input.name,
+          icon: input.icon,
+          group: input.group ?? null,
+          projectId: input.projectId ?? null,
+          now,
+        });
+      } else {
+        doc = createTableFromBuiltinTemplate({
+          template: input.template ?? 'blank',
+          name: input.name,
+          icon: input.icon,
+          group: input.group,
+          projectId: input.projectId ?? null,
+          now,
+        });
+      }
       try {
         await writeJsonFile(this.docPath(doc.id), doc);
         this.cache.set(doc.id, doc);
@@ -310,5 +363,67 @@ export class FileTablesStore implements TablesStore {
     await this.queue;
     if (!this.summaries.some((item) => item.id === tableId)) return notFound(tableId);
     return success(this.historyStack.state(tableId));
+  }
+
+  async listTemplates(): Promise<TableCustomTemplateSummary[]> {
+    await this.ensureReady();
+    await this.queue;
+    return this.customTemplates.map(toCustomTemplateSummary);
+  }
+
+  saveTemplate(input: SaveTableTemplateInput): Promise<Result<TableCustomTemplateSummary>> {
+    return this.enqueue(async () => {
+      if (this.customTemplates.length >= 60) {
+        return {
+          ok: false,
+          error: {
+            code: 'VALIDATION_ERROR',
+            writeOutcome: 'not_committed',
+            message: '最多保存 60 个自定义模板，请先清理旧模板。',
+            issues: [{ field: 'name', message: '模板数量已达上限' }],
+          },
+        };
+      }
+      const source = await this.loadDocument(input.tableId);
+      if (!source) return notFound(input.tableId);
+      const tpl = extractCustomTemplate(source, {
+        name: input.name,
+        description: input.description ?? null,
+        includeRows: input.includeRows ?? false,
+        now: new Date().toISOString(),
+      });
+      const next = [...this.customTemplates, tpl];
+      try {
+        await writeJsonFile(this.templatesPath, { version: 1, items: next });
+        this.customTemplates = next;
+        return success(toCustomTemplateSummary(tpl));
+      } catch {
+        return fileFailure('无法保存自定义模板，请稍后重试。');
+      }
+    });
+  }
+
+  deleteTemplate(templateId: string): Promise<Result<null>> {
+    return this.enqueue(async () => {
+      if (!this.customTemplates.some((t) => t.id === templateId)) {
+        return {
+          ok: false,
+          error: {
+            code: 'NOT_FOUND',
+            writeOutcome: 'not_committed',
+            taskId: templateId,
+            message: '找不到要删除的模板。',
+          },
+        };
+      }
+      const next = this.customTemplates.filter((t) => t.id !== templateId);
+      try {
+        await writeJsonFile(this.templatesPath, { version: 1, items: next });
+        this.customTemplates = next;
+        return success(null);
+      } catch {
+        return fileFailure('无法删除自定义模板，请稍后重试。');
+      }
+    });
   }
 }

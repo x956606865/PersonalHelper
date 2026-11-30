@@ -1,19 +1,26 @@
 import { success } from '../contracts/result';
 import type { Result } from '../contracts/result';
-import type { TableDocument, TablesClient } from '../contracts/tables';
+import type { TableCustomTemplate, TableDocument, TablesClient } from '../contracts/tables';
 import {
   applyTableCommand,
-  createBlankTable,
   createStarterTable,
   duplicateTableDocument,
   toTableSummary,
 } from '../core/tables-commands';
 import { TableHistoryStack } from '../core/tables-history';
+import { createTableFromCsv } from '../core/tables-import';
+import {
+  createTableFromBuiltinTemplate,
+  extractCustomTemplate,
+  instantiateCustomTemplate,
+  toCustomTemplateSummary,
+} from '../core/tables-templates';
 
 export function createMockTablesClient(seed?: TableDocument[]): TablesClient {
   const now = () => new Date().toISOString();
   const docs = new Map<string, TableDocument>();
   const order: string[] = [];
+  const customTemplates: TableCustomTemplate[] = [];
   const listeners = new Set<() => void>();
   const historyStack = new TableHistoryStack(50);
 
@@ -37,15 +44,40 @@ export function createMockTablesClient(seed?: TableDocument[]): TablesClient {
       return doc ? success(structuredClone(doc)) : missing(tableId);
     },
     async create(input) {
-      const doc = input.template === 'starter'
-        ? { ...createStarterTable({ now: now() }), name: input.name.trim() }
-        : createBlankTable({
-            name: input.name,
-            icon: input.icon,
-            group: input.group ?? null,
-            projectId: input.projectId ?? null,
-            now: now(),
-          });
+      const ts = now();
+      let doc: TableDocument;
+      if (input.csvImport) {
+        const csvRes = createTableFromCsv({
+          name: input.name,
+          csvText: input.csvImport.csvText,
+          hasHeader: input.csvImport.hasHeader,
+          icon: input.icon,
+          group: input.group ?? null,
+          projectId: input.projectId ?? null,
+          now: ts,
+        });
+        if (!csvRes.ok) return csvRes;
+        doc = csvRes.value;
+      } else if (input.customTemplateId) {
+        const tpl = customTemplates.find((t) => t.id === input.customTemplateId);
+        if (!tpl) return missing(input.customTemplateId);
+        doc = instantiateCustomTemplate(tpl, {
+          name: input.name,
+          icon: input.icon,
+          group: input.group ?? null,
+          projectId: input.projectId ?? null,
+          now: ts,
+        });
+      } else {
+        doc = createTableFromBuiltinTemplate({
+          template: input.template ?? 'blank',
+          name: input.name,
+          icon: input.icon,
+          group: input.group,
+          projectId: input.projectId ?? null,
+          now: ts,
+        });
+      }
       docs.set(doc.id, doc);
       order.push(doc.id);
       notify();
@@ -139,6 +171,29 @@ export function createMockTablesClient(seed?: TableDocument[]): TablesClient {
     async history(tableId) {
       if (!docs.has(tableId)) return missing(tableId);
       return success(historyStack.state(tableId));
+    },
+    async listTemplates() {
+      return success(customTemplates.map(toCustomTemplateSummary));
+    },
+    async saveTemplate(input) {
+      const src = docs.get(input.tableId);
+      if (!src) return missing(input.tableId);
+      const tpl = extractCustomTemplate(src, {
+        name: input.name,
+        description: input.description ?? null,
+        includeRows: input.includeRows ?? false,
+        now: now(),
+      });
+      customTemplates.push(tpl);
+      notify();
+      return success(toCustomTemplateSummary(tpl));
+    },
+    async deleteTemplate(templateId) {
+      const idx = customTemplates.findIndex((t) => t.id === templateId);
+      if (idx < 0) return missing(templateId);
+      customTemplates.splice(idx, 1);
+      notify();
+      return success(null);
     },
     async copyText() {
       return success(null);

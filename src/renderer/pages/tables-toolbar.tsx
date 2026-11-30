@@ -49,6 +49,7 @@ export function TablesToolbar({
   onUndo,
   onRedo,
   onCopyText,
+  onOpenImportCsv,
 }: {
   doc: TableDocument;
   view: TableView;
@@ -62,6 +63,7 @@ export function TablesToolbar({
   onUndo?: () => void;
   onRedo?: () => void;
   onCopyText?: (text: string, successMessage: string) => void;
+  onOpenImportCsv?: () => void;
 }) {
   const [openPanel, setOpenPanel] = useState<ActivePanel>(null);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
@@ -267,6 +269,15 @@ export function TablesToolbar({
             </button>
           </div>
         )}
+
+        <button
+          type="button"
+          className="btn btn-ghost btn-xs subtle"
+          onClick={onOpenImportCsv}
+        >
+          <Icon name="upload" size={14} />
+          <span>导入 CSV</span>
+        </button>
 
         <div ref={exportWrapRef} className="tbl-export-wrap">
           <button

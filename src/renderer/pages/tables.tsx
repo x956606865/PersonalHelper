@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { newTableEntityId, tableIcons } from '../../contracts/tables';
 import type {
+  BuiltinTableTemplateId,
+  CreateTableInput,
   TableCommand,
+  TableCustomTemplateSummary,
   TableDocument,
   TableHistoryState,
   TableIcon,
@@ -9,8 +12,10 @@ import type {
   TableSummary,
   ViewKind,
 } from '../../contracts/tables';
-import { applyTableCommand, countDescendantRows } from '../../core/tables-commands';
+import { applyTableCommand, countBatchDeleteImpact, countDescendantRows } from '../../core/tables-commands';
+import { buildCsvAppendCommand, buildGridPasteCommand } from '../../core/tables-import';
 import { projectTableView } from '../../core/tables-projection';
+import { BUILTIN_TABLE_TEMPLATES } from '../../core/tables-templates';
 import type { Navigate } from '../app';
 import { Icon } from '../components/icon';
 import { Dialog, LoadError, Skeleton, useAction, useToast } from '../components/ui';
@@ -18,8 +23,9 @@ import { api, errorText } from '../lib/bridge';
 import { useLive } from '../lib/live';
 import { TablesBoard } from './tables-board';
 import { TablesDrawer } from './tables-drawer';
-import { TablesGrid } from './tables-grid';
+import { TablesBatchBar, TablesGrid } from './tables-grid';
 import type { GridCellCoord } from './tables-grid';
+import { ImportCsvDialog, SaveTemplateDialog } from './tables-import-dialog';
 import { TablesToolbar } from './tables-toolbar';
 import type { ColumnDialogOpenRequest } from './tables-toolbar';
 import './tables.css';
@@ -52,13 +58,22 @@ export function TablesPage({
   const [editingCell, setEditingCell] = useState<GridCellCoord | null>(null);
 
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
+  const [importCsvOpen, setImportCsvOpen] = useState(false);
+  const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
   const [editingMeta, setEditingMeta] = useState<TableSummary | null>(null);
   const [deletingTable, setDeletingTable] = useState<TableSummary | null>(null);
   const [addingViewOpen, setAddingViewOpen] = useState(false);
   const [columnDialogRequest, setColumnDialogRequest] = useState<ColumnDialogOpenRequest | null>(null);
+  const [checkedRowIds, setCheckedRowIds] = useState<Set<string>>(() => new Set());
+  const lastCheckedRowIdRef = useRef<string | null>(null);
   const [pendingCascadeDelete, setPendingCascadeDelete] = useState<{
     row: TableRow;
     descendantCount: number;
+  } | null>(null);
+  const [pendingBatchDelete, setPendingBatchDelete] = useState<{
+    rowIds: string[];
+    totalRemoved: number;
+    extraDescendants: number;
   } | null>(null);
   const [historyState, setHistoryState] = useState<TableHistoryState>({ canUndo: false, canRedo: false });
 
@@ -70,6 +85,7 @@ export function TablesPage({
   }, [requestedTableId]);
 
   const listState = useLive(() => tablesClient.list(), [tablesClient.subscribe], []);
+  const customTemplatesState = useLive(() => tablesClient.listTemplates(), [tablesClient.subscribe], []);
   const projectsState = useLive(
     () => api.projects.list({ status: 'active', category: null, limit: 200 }),
     [(l) => api.projects.subscribe(l)],
@@ -114,13 +130,31 @@ export function TablesPage({
     setDrawerRowId(null);
     setActiveCell(null);
     setEditingCell(null);
+    setCheckedRowIds(new Set());
+    lastCheckedRowIdRef.current = null;
     setPendingCascadeDelete(null);
+    setPendingBatchDelete(null);
     setHistoryState({ canUndo: false, canRedo: false });
     if (!effectiveTableId) {
       latestDocRef.current = null;
       setOptimisticDoc(null);
     }
   }, [effectiveTableId]);
+
+  useEffect(() => {
+    if (!doc) return;
+    const validIds = new Set(doc.rows.map((r) => r.id));
+    setCheckedRowIds((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (validIds.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [doc]);
 
   const activeView = useMemo(() => {
     if (!doc) return null;
@@ -170,7 +204,7 @@ export function TablesPage({
     setOptimisticDoc(local.value);
     setHistoryState({ canUndo: true, canRedo: false });
 
-    if (command.kind === 'row.delete') {
+    if (command.kind === 'row.delete' || command.kind === 'row.batchDelete') {
       const remainingIds = new Set(local.value.rows.map((r) => r.id));
       setDrawerRowId((cur) => (cur && !remainingIds.has(cur) ? null : cur));
       setActiveCell((cur) => (cur && !remainingIds.has(cur.rowId) ? null : cur));
@@ -339,6 +373,61 @@ export function TablesPage({
 
   const activeSummary = summaries.find((s) => s.id === effectiveTableId) ?? null;
   const linkedProjectName = doc?.projectId ? projectMap.get(doc.projectId) : undefined;
+  const customTemplates = customTemplatesState.data ?? [];
+
+  const handleToggleCheckRow = useCallback(
+    (rowId: string, checked: boolean, shiftKey: boolean) => {
+      const visibleOrder = projection?.flatRows.map((r) => r.row.id) ?? [];
+      const anchorId = lastCheckedRowIdRef.current;
+      lastCheckedRowIdRef.current = rowId;
+      setCheckedRowIds((prev) => {
+        const next = new Set(prev);
+        if (shiftKey && anchorId) {
+          const a = visibleOrder.indexOf(anchorId);
+          const b = visibleOrder.indexOf(rowId);
+          if (a >= 0 && b >= 0) {
+            const [start, end] = a <= b ? [a, b] : [b, a];
+            for (let i = start; i <= end; i++) {
+              const id = visibleOrder[i]!;
+              if (checked) next.add(id);
+              else next.delete(id);
+            }
+            return next;
+          }
+        }
+        if (checked) next.add(rowId);
+        else next.delete(rowId);
+        return next;
+      });
+    },
+    [projection?.flatRows],
+  );
+
+  const handleToggleCheckAllVisible = useCallback((visibleIds: readonly string[], checked: boolean) => {
+    setCheckedRowIds((prev) => {
+      const next = new Set(prev);
+      for (const id of visibleIds) {
+        if (checked) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleRequestBatchDelete = useCallback(() => {
+    const current = latestDocRef.current;
+    if (!current || checkedRowIds.size === 0) return;
+    const rowIds = [...checkedRowIds];
+    const impact = countBatchDeleteImpact(current.rows, rowIds);
+    if (impact.totalRemoved === 0) return;
+    if (impact.extraDescendants > 0) {
+      setPendingBatchDelete({ rowIds, ...impact });
+      return;
+    }
+    setCheckedRowIds(new Set());
+    executeCommand({ kind: 'row.batchDelete', rowIds });
+    toast('info', `已批量删除 ${impact.totalRemoved} 项（可按 ⌘Z 撤销）`);
+  }, [checkedRowIds, executeCommand, toast]);
 
   return (
     <div className="page flush tbl-page">
@@ -497,6 +586,13 @@ export function TablesPage({
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm subtle"
+                        onClick={() => setSaveTemplateOpen(true)}
+                      >
+                        <Icon name="stamp" size={14} />另存为模板
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm subtle"
                         disabled={Boolean(pending.dup)}
                         onClick={() =>
                           void run('dup', () => tablesClient.duplicate(doc.id), {
@@ -587,6 +683,7 @@ export function TablesPage({
                   else toast('error', errorText(r.error));
                 });
               }}
+              onOpenImportCsv={() => setImportCsvOpen(true)}
             />
 
             <div className="tbl-workspace">
@@ -600,38 +697,88 @@ export function TablesPage({
                     onOpenRow={(rowId) => setDrawerRowId(rowId)}
                   />
                 ) : (
-                  <TablesGrid
-                    doc={doc}
-                    view={activeView}
-                    projection={projection}
-                    selectedRowId={drawerRowId}
-                    activeCell={activeCell}
-                    editingCell={editingCell}
-                    onFocusCell={(coord) => {
-                      setEditingCell(null);
-                      setActiveCell(coord);
-                    }}
-                    onStartEdit={(coord) => {
-                      setActiveCell(coord);
-                      setEditingCell(coord);
-                    }}
-                    onStopEdit={() => setEditingCell(null)}
-                    onCommand={dispatchCommand}
-                    onOpenRow={(rowId) => setDrawerRowId(rowId)}
-                    onOpenLink={(url) => void tablesClient.openLink(url)}
-                    onCopyText={(text) => {
-                      void tablesClient.copyText(text).then((r) => {
-                        if (r.ok) toast('success', '已复制单元格内容');
-                        else toast('error', errorText(r.error));
-                      });
-                    }}
-                    onOpenColumnManager={(focusColumnId) =>
-                      setColumnDialogRequest((cur) => ({
-                        focusColumnId,
-                        seq: (cur?.seq ?? 0) + 1,
-                      }))
-                    }
-                  />
+                  <>
+                    <TablesGrid
+                      doc={doc}
+                      view={activeView}
+                      projection={projection}
+                      selectedRowId={drawerRowId}
+                      checkedRowIds={checkedRowIds}
+                      activeCell={activeCell}
+                      editingCell={editingCell}
+                      onFocusCell={(coord) => {
+                        setEditingCell(null);
+                        setActiveCell(coord);
+                      }}
+                      onStartEdit={(coord) => {
+                        setActiveCell(coord);
+                        setEditingCell(coord);
+                      }}
+                      onStopEdit={() => setEditingCell(null)}
+                      onCommand={dispatchCommand}
+                      onOpenRow={(rowId) => setDrawerRowId(rowId)}
+                      onOpenLink={(url) => void tablesClient.openLink(url)}
+                      onCopyText={(text) => {
+                        void tablesClient.copyText(text).then((r) => {
+                          if (r.ok) toast('success', '已复制单元格内容');
+                          else toast('error', errorText(r.error));
+                        });
+                      }}
+                      onOpenColumnManager={(focusColumnId) =>
+                        setColumnDialogRequest((cur) => ({
+                          focusColumnId,
+                          seq: (cur?.seq ?? 0) + 1,
+                        }))
+                      }
+                      onToggleCheckRow={handleToggleCheckRow}
+                      onToggleCheckAllVisible={handleToggleCheckAllVisible}
+                      onGridPasteText={(visibleRowIds, fieldOrder, start, text) => {
+                        const current = latestDocRef.current;
+                        if (!current) return;
+                        const plan = buildGridPasteCommand(current, {
+                          visibleRowIds,
+                          fieldOrder,
+                          start,
+                          text,
+                        });
+                        if (!plan.ok) {
+                          toast('error', errorText(plan.error));
+                          return;
+                        }
+                        executeCommand(plan.value.command);
+                        toast(
+                          'success',
+                          plan.value.addedRowCount > 0
+                            ? `已粘贴写入 ${plan.value.updatedCellCount} 项并自动新增 ${plan.value.addedRowCount} 行（可按 ⌘Z 撤销）`
+                            : `已粘贴写入 ${plan.value.updatedCellCount} 个单元格（可按 ⌘Z 撤销）`,
+                        );
+                      }}
+                    />
+
+                    {checkedRowIds.size > 0 && (
+                      <TablesBatchBar
+                        doc={doc}
+                        checkedCount={checkedRowIds.size}
+                        onClearSelection={() => setCheckedRowIds(new Set())}
+                        onBatchUpdateCells={(columnId, value) =>
+                          executeCommand({
+                            kind: 'row.batchUpdateCells',
+                            rowIds: [...checkedRowIds],
+                            columnId,
+                            value,
+                          })
+                        }
+                        onBatchHierarchy={(direction) =>
+                          executeCommand({
+                            kind: 'row.batchHierarchy',
+                            rowIds: [...checkedRowIds],
+                            direction,
+                          })
+                        }
+                        onBatchDelete={handleRequestBatchDelete}
+                      />
+                    )}
+                  </>
                 )}
               </div>
 
@@ -654,6 +801,12 @@ export function TablesPage({
         <TableMetaDialog
           mode="create"
           projects={projectsState.data?.items ?? []}
+          customTemplates={customTemplates}
+          onDeleteCustomTemplate={(templateId) => {
+            void run('delTpl', () => tablesClient.deleteTemplate(templateId), {
+              success: '已删除自定义模板',
+            });
+          }}
           onClose={() => setCreateDialogOpen(false)}
           onSubmit={(values) => {
             void run('createTable', () => tablesClient.create(values), { success: '已创建表格' }).then((created) => {
@@ -664,6 +817,94 @@ export function TablesPage({
               }
             });
           }}
+        />
+      )}
+
+      {importCsvOpen && doc && (
+        <ImportCsvDialog
+          currentTableName={doc.name}
+          onClose={() => setImportCsvOpen(false)}
+          onAppendToCurrent={(csvText, hasHeader) => {
+            const current = latestDocRef.current;
+            if (!current) return;
+            const plan = buildCsvAppendCommand(current, csvText, { hasHeader });
+            if (!plan.ok) {
+              toast('error', errorText(plan.error));
+              return;
+            }
+            executeCommand(plan.value.command);
+            setImportCsvOpen(false);
+            toast(
+              'success',
+              plan.value.addedColumnCount > 0
+                ? `已追加 ${plan.value.addedRowCount} 行并新增 ${plan.value.addedColumnCount} 列（可按 ⌘Z 撤销）`
+                : `已追加 ${plan.value.addedRowCount} 行（可按 ⌘Z 撤销）`,
+            );
+          }}
+          onCreateNewTable={({ name, csvText, hasHeader }) => {
+            void run(
+              'importCsvTable',
+              () => tablesClient.create({ name, csvImport: { csvText, hasHeader } }),
+              { success: '已从 CSV 创建新表格' },
+            ).then((created) => {
+              if (created) {
+                setSelectedTableId(created.id);
+                setActiveViewId(created.views[0]?.id ?? null);
+                setImportCsvOpen(false);
+              }
+            });
+          }}
+        />
+      )}
+
+      {saveTemplateOpen && doc && (
+        <SaveTemplateDialog
+          tableName={doc.name}
+          rowCount={doc.rows.length}
+          onClose={() => setSaveTemplateOpen(false)}
+          onSave={(values) => {
+            void run(
+              'saveTpl',
+              () =>
+                tablesClient.saveTemplate({
+                  tableId: doc.id,
+                  name: values.name,
+                  description: values.description,
+                  includeRows: values.includeRows,
+                }),
+              { success: '已将当前表另存为模板' },
+            ).then((saved) => {
+              if (saved) setSaveTemplateOpen(false);
+            });
+          }}
+        />
+      )}
+
+      {pendingBatchDelete && (
+        <Dialog
+          title={`批量删除所选行及其子项？`}
+          description={`所选 ${pendingBatchDelete.rowIds.length} 行下还包含 ${pendingBatchDelete.extraDescendants} 个未单独勾选的后代子条目，确认后将一并删除共 ${pendingBatchDelete.totalRemoved} 项（可按 ⌘Z 撤销）。`}
+          onClose={() => setPendingBatchDelete(null)}
+          footer={
+            <>
+              <button type="button" className="btn btn-secondary" onClick={() => setPendingBatchDelete(null)}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => {
+                  const { rowIds, totalRemoved } = pendingBatchDelete;
+                  setPendingBatchDelete(null);
+                  setCheckedRowIds(new Set());
+                  executeCommand({ kind: 'row.batchDelete', rowIds });
+                  toast('info', `已批量级联删除 ${totalRemoved} 项（可按 ⌘Z 撤销）`);
+                }}
+              >
+                确认删除（共 {pendingBatchDelete.totalRemoved} 项）
+              </button>
+            </>
+          }
         />
       )}
 
@@ -789,26 +1030,28 @@ function TableMetaDialog({
   mode,
   initial,
   projects,
+  customTemplates = [],
+  onDeleteCustomTemplate,
   onClose,
   onSubmit,
 }: {
   mode: 'create' | 'edit';
   initial?: TableSummary;
   projects: ReadonlyArray<{ id: string; name: string }>;
+  customTemplates?: readonly TableCustomTemplateSummary[];
+  onDeleteCustomTemplate?: (templateId: string) => void;
   onClose: () => void;
-  onSubmit: (values: {
-    name: string;
-    icon: TableIcon;
-    group: string | null;
-    projectId: string | null;
-    template?: 'blank' | 'starter';
-  }) => void;
+  onSubmit: (values: CreateTableInput) => void;
 }) {
   const [name, setName] = useState(initial?.name ?? '');
+  const [nameTouched, setNameTouched] = useState(Boolean(initial?.name));
   const [icon, setIcon] = useState<TableIcon>(initial?.icon ?? 'table');
   const [group, setGroup] = useState(initial?.group ?? '');
+  const [groupTouched, setGroupTouched] = useState(Boolean(initial?.group));
   const [projectId, setProjectId] = useState(initial?.projectId ?? '');
-  const [template, setTemplate] = useState<'blank' | 'starter'>('blank');
+  const [selectedSource, setSelectedSource] = useState<
+    { kind: 'builtin'; id: BuiltinTableTemplateId } | { kind: 'custom'; id: string }
+  >({ kind: 'builtin', id: 'blank' });
 
   const submit = () => {
     const trimmed = name.trim();
@@ -818,7 +1061,11 @@ function TableMetaDialog({
       icon,
       group: group.trim() || null,
       projectId: projectId || null,
-      ...(mode === 'create' ? { template } : {}),
+      ...(mode === 'create'
+        ? selectedSource.kind === 'custom'
+          ? { customTemplateId: selectedSource.id }
+          : { template: selectedSource.id }
+        : {}),
     });
   };
 
@@ -826,6 +1073,7 @@ function TableMetaDialog({
     <Dialog
       title={mode === 'create' ? '新建多层级表格' : '表格设置'}
       description="表格默认独立保存于个人空间，也可以按需关联到某个进行中的项目。"
+      wide={mode === 'create'}
       onClose={onClose}
       footer={
         <>
@@ -837,6 +1085,85 @@ function TableMetaDialog({
       }
     >
       <div className="tbl-form-stack">
+        {mode === 'create' && (
+          <div className="field">
+            <span className="field-label">场景模板库</span>
+            <div className="tbl-tpl-grid" role="group" aria-label="选择场景模板">
+              {BUILTIN_TABLE_TEMPLATES.map((tpl) => {
+                const active = selectedSource.kind === 'builtin' && selectedSource.id === tpl.id;
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    aria-pressed={active}
+                    className={`tbl-tpl-card${active ? ' is-active' : ''}`}
+                    onClick={() => {
+                      setSelectedSource({ kind: 'builtin', id: tpl.id });
+                      setIcon(tpl.icon);
+                      if (!groupTouched) setGroup(tpl.defaultGroup ?? '');
+                      if (!nameTouched && tpl.id !== 'blank') setName(tpl.suggestedName);
+                    }}
+                  >
+                    <div className="tbl-tpl-card-head">
+                      <span className="tbl-tpl-icon">
+                        <Icon name={tpl.icon} size={14} />
+                      </span>
+                      <span className="tbl-tpl-name">{tpl.label}</span>
+                    </div>
+                    <span className="tbl-tpl-desc">{tpl.summary}</span>
+                  </button>
+                );
+              })}
+
+              {customTemplates.map((tpl) => {
+                const active = selectedSource.kind === 'custom' && selectedSource.id === tpl.id;
+                return (
+                  <div
+                    key={tpl.id}
+                    className={`tbl-tpl-card is-custom${active ? ' is-active' : ''}`}
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={active}
+                      className="tbl-tpl-custom-main"
+                      onClick={() => {
+                        setSelectedSource({ kind: 'custom', id: tpl.id });
+                        setIcon(tpl.icon);
+                        if (!nameTouched) setName(tpl.name.replace(/\s*模板$/, '') || tpl.name);
+                      }}
+                    >
+                      <div className="tbl-tpl-card-head">
+                        <span className="tbl-tpl-icon">
+                          <Icon name={tpl.icon} size={14} />
+                        </span>
+                        <span className="tbl-tpl-name ellipsis">{tpl.name}</span>
+                        <span className="badge">自定义</span>
+                      </div>
+                      <span className="tbl-tpl-desc">
+                        {tpl.description || `${tpl.columnCount} 个字段${tpl.rowCount > 0 ? ` · ${tpl.rowCount} 行示例` : ''}`}
+                      </span>
+                    </button>
+                    {onDeleteCustomTemplate && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-icon btn-xs danger-text tbl-tpl-del"
+                        aria-label={`删除模板 ${tpl.name}`}
+                        title="删除此自定义模板"
+                        onClick={() => {
+                          if (active) setSelectedSource({ kind: 'builtin', id: 'blank' });
+                          onDeleteCustomTemplate(tpl.id);
+                        }}
+                      >
+                        <Icon name="trash" size={12} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         <label className="field">
           <span className="field-label">表格名称</span>
           <input
@@ -844,7 +1171,10 @@ function TableMetaDialog({
             className="input full"
             placeholder="例如：家庭物品清单 / 年度订阅账单 / 读书笔记"
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => {
+              setNameTouched(true);
+              setName(e.target.value);
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                 e.preventDefault();
@@ -880,7 +1210,10 @@ function TableMetaDialog({
               className="input full"
               placeholder="例如：个人日常 / 采购清单"
               value={group}
-              onChange={(e) => setGroup(e.target.value)}
+              onChange={(e) => {
+                setGroupTouched(true);
+                setGroup(e.target.value);
+              }}
             />
           </label>
 
@@ -898,28 +1231,6 @@ function TableMetaDialog({
             </select>
           </label>
         </div>
-
-        {mode === 'create' && (
-          <div className="field">
-            <span className="field-label">初始模板</span>
-            <div className="segmented" role="group" aria-label="选择初始模板">
-              <button
-                type="button"
-                aria-pressed={template === 'blank'}
-                onClick={() => setTemplate('blank')}
-              >
-                精简空白表
-              </button>
-              <button
-                type="button"
-                aria-pressed={template === 'starter'}
-                onClick={() => setTemplate('starter')}
-              >
-                带多层级示例数据
-              </button>
-            </div>
-          </div>
-        )}
       </div>
     </Dialog>
   );

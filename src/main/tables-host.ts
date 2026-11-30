@@ -3,6 +3,7 @@ import type { Result } from '../contracts/result';
 import type {
   ApplyTableCommandInput,
   CreateTableInput,
+  SaveTableTemplateInput,
   UpdateTableMetaInput,
 } from '../contracts/tables';
 import { validateTablesInput } from '../contracts/tables-wire';
@@ -92,6 +93,19 @@ export class TablesHost {
       case 'tables.history': {
         const { tableId } = validated.value as { tableId: string };
         return this.store.history(tableId);
+      }
+      case 'tables.listTemplates':
+        return success(await this.store.listTemplates());
+      case 'tables.saveTemplate': {
+        const res = await this.store.saveTemplate(validated.value as SaveTableTemplateInput);
+        if (res.ok) this.onChanged();
+        return res;
+      }
+      case 'tables.deleteTemplate': {
+        const { templateId } = validated.value as { templateId: string };
+        const res = await this.store.deleteTemplate(templateId);
+        if (res.ok) this.onChanged();
+        return res;
       }
       case 'tables.copyText': {
         const { text } = validated.value as { text: string };

@@ -6,6 +6,9 @@
   - `draggable={true}` 配合 `onDragStart`、`onDragOver`（必须调用 `e.preventDefault()` 以允许放置）、`onDragEnd`、`onDrop` 为 React 标准拖放事件处理模型；同参考本仓库 `src/renderer/pages/dashboard.tsx` 的卡片拖放写法。
 - **Playwright Electron 拖放自动化**（Context7 `/microsoft/playwright`）：
   - `locator.dragTo(target, { targetPosition })` 自动执行 hover -> mousedown -> mousemove -> mouseup；若页面依赖精细的 `dragover` 坐标判定（如行内上/中/下三段区分同级前插、设为子项、同级后插），需注意触发至少两次 `mousemove` 或指定 `targetPosition` 坐标以确保 `dragover` 稳定派发。
+- **React 剪贴板粘贴与受控勾选**（Context7 `/reactjs/react.dev`）：
+  - 容器 `onPaste` 事件提供 `e.clipboardData.getData('text/plain')`；在 `TablesGrid` 上监听 `onPaste` 时，若 `e.target` 为 `<input>` / `<textarea>` / `<select>` / `[contenteditable]`（如正在内联编辑单个单元格），必须直接放行给浏览器原生文本粘贴；仅在网格非编辑焦点态下调用 `e.preventDefault()` 执行多行列 TSV 区域粘贴。
+  - 浮动右键菜单的滚动关闭监听需记录挂载时刻滚动基准 `(originLeft, originTop)`，仅当滚动偏移超过阈值（`> 12px`）时关闭，避免横向滚入视口后的排队 `scroll` 事件或 macOS 触控板惯性微动误关菜单。
 
 ## 2. UI 与安全硬性红线
 

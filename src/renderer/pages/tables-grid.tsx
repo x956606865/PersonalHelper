@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, MouseEvent as ReactMouseEvent } from 'react';
 import { newTableEntityId } from '../../contracts/tables';
 import type {
+  CellValue,
   FieldTarget,
   TableColumn,
   TableCommand,
@@ -50,6 +51,7 @@ export function TablesGrid({
   view,
   projection,
   selectedRowId,
+  checkedRowIds,
   activeCell,
   editingCell,
   dragPreview,
@@ -64,11 +66,15 @@ export function TablesGrid({
   onOpenLink,
   onCopyText,
   onOpenColumnManager,
+  onToggleCheckRow,
+  onToggleCheckAllVisible,
+  onGridPasteText,
 }: {
   doc: TableDocument;
   view: TableView;
   projection: TableProjection;
   selectedRowId: string | null;
+  checkedRowIds?: ReadonlySet<string>;
   activeCell: GridCellCoord | null;
   editingCell: GridCellCoord | null;
   dragPreview?: RowDragPreviewState | null;
@@ -83,6 +89,14 @@ export function TablesGrid({
   onOpenLink: (url: string) => void;
   onCopyText?: (text: string) => void;
   onOpenColumnManager?: (focusColumnId: string | null) => void;
+  onToggleCheckRow?: (rowId: string, checked: boolean, shiftKey: boolean) => void;
+  onToggleCheckAllVisible?: (visibleRowIds: readonly string[], checked: boolean) => void;
+  onGridPasteText?: (
+    visibleRowIds: readonly string[],
+    fieldOrder: readonly FieldTarget[],
+    start: GridCellCoord,
+    text: string,
+  ) => void;
 }) {
   const [liveWidths, setLiveWidths] = useState<Record<string, number>>({});
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
@@ -531,6 +545,7 @@ export function TablesGrid({
 
   const renderDataRow = (item: ProjectedRow) => {
     const { row, depth, hasChildren, childCount, rollups } = item;
+    const isRowChecked = Boolean(checkedRowIds?.has(row.id));
     const isRowSelected = selectedRowId === row.id || activeCell?.rowId === row.id;
     const titleFocused = activeCell?.rowId === row.id && activeCell.columnId === 'title';
     const titleEditing = editingCell?.rowId === row.id && editingCell.columnId === 'title';
@@ -552,7 +567,7 @@ export function TablesGrid({
       <Fragment key={row.id}>
         <tr
           data-row-id={row.id}
-          className={`tbl-row${isRowSelected ? ' is-selected' : ''}${hasChildren ? ' is-parent' : ''}${isDraggingRow ? ' is-dragging' : ''}${isDropParent ? ' is-drop-parent' : ''}${justMovedRowId === row.id ? ' is-just-moved' : ''}`}
+          className={`tbl-row${isRowSelected ? ' is-selected' : ''}${isRowChecked ? ' is-checked' : ''}${hasChildren ? ' is-parent' : ''}${isDraggingRow ? ' is-dragging' : ''}${isDropParent ? ' is-drop-parent' : ''}${justMovedRowId === row.id ? ' is-just-moved' : ''}`}
           onDragOver={(e) => {
             if (!dragRowId || draggedSubtreeIds.has(row.id)) return;
             e.preventDefault();
@@ -602,6 +617,21 @@ export function TablesGrid({
               </span>
             )}
             <div className={`tbl-title-cell tbl-depth-${Math.min(depth, 8)}`}>
+            <button
+              type="button"
+              role="checkbox"
+              className={`tbl-row-check${isRowChecked ? ' checked' : ''}`}
+              aria-label={`选择 ${row.title || '未命名条目'}`}
+              title="勾选此行（按住 Shift 点击可范围连选）"
+              aria-checked={isRowChecked}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleCheckRow?.(row.id, !isRowChecked, e.shiftKey);
+              }}
+              onDoubleClick={(e) => e.stopPropagation()}
+            >
+              {isRowChecked && <Icon name="check" size={12} />}
+            </button>
             {canDragRows && (
               <span
                 role="button"
@@ -892,14 +922,47 @@ export function TablesGrid({
     );
   };
 
+  const visibleRowIds = useMemo(
+    () => visibleRowsInOrder.map((r) => r.row.id),
+    [visibleRowsInOrder],
+  );
+  const checkedVisibleCount = useMemo(() => {
+    if (!checkedRowIds || checkedRowIds.size === 0) return 0;
+    return visibleRowIds.filter((id) => checkedRowIds.has(id)).length;
+  }, [checkedRowIds, visibleRowIds]);
+  const allVisibleChecked = visibleRowIds.length > 0 && checkedVisibleCount === visibleRowIds.length;
+  const someVisibleChecked = checkedVisibleCount > 0 && !allVisibleChecked;
+  const anyRowChecked = Boolean(checkedRowIds && checkedRowIds.size > 0);
+
   return (
     <div
       ref={gridRef}
       tabIndex={0}
-      className={`tbl-grid-surface ${scopeClass}`}
+      className={`tbl-grid-surface ${scopeClass}${anyRowChecked ? ' has-checked-rows' : ''}`}
       role="region"
       aria-label={`${doc.name} 数据表`}
       onKeyDown={handleGridKeyDown}
+      onPaste={(e) => {
+        if (editingCell) return;
+        const target = e.target as HTMLElement | null;
+        if (
+          target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable)
+        ) {
+          return;
+        }
+        const start =
+          activeCell ??
+          (visibleRowsInOrder[0] ? { rowId: visibleRowsInOrder[0].row.id, columnId: 'title' as const } : null);
+        if (!start || !onGridPasteText) return;
+        const text = e.clipboardData.getData('text/plain');
+        if (!text) return;
+        e.preventDefault();
+        onGridPasteText(visibleRowIds, fieldOrder, start, text);
+      }}
     >
       <style>{widthRules}</style>
       <div ref={scrollRef} className="tbl-scroll-area">
@@ -918,28 +981,49 @@ export function TablesGrid({
                 }
                 onContextMenu={(e) => openHeaderContextMenu(e, 'title')}
               >
-                <button
-                  type="button"
-                  className="tbl-th-btn"
-                  title="点击按标题排序，右键打开标题列菜单"
-                  onClick={() => {
-                    const current = view.sorts.find((s) => s.columnId === 'title');
-                    const nextSorts = !current
-                      ? [{ id: 'title', columnId: 'title' as const, direction: 'asc' as const }]
-                      : current.direction === 'asc'
-                        ? [{ id: 'title', columnId: 'title' as const, direction: 'desc' as const }]
-                        : [];
-                    onCommand({ kind: 'view.update', viewId: view.id, sorts: nextSorts });
-                  }}
-                >
-                  <Icon name="type" size={14} className="muted" />
-                  <span className="ellipsis">标题 / 层级</span>
-                  {view.sorts.find((s) => s.columnId === 'title') && (
-                    <span className="tbl-sort-pill">
-                      {view.sorts.find((s) => s.columnId === 'title')?.direction === 'asc' ? '↑' : '↓'}
-                    </span>
-                  )}
-                </button>
+                <div className="tbl-th-title-wrap">
+                  <button
+                    type="button"
+                    role="checkbox"
+                    className={`tbl-row-check is-head${allVisibleChecked ? ' checked' : someVisibleChecked ? ' mixed' : ''}`}
+                    aria-label="全选当前可见行"
+                    title="全选 / 取消全选当前可见行"
+                    aria-checked={allVisibleChecked ? true : someVisibleChecked ? 'mixed' : false}
+                    disabled={visibleRowIds.length === 0}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleCheckAllVisible?.(visibleRowIds, !allVisibleChecked);
+                    }}
+                  >
+                    {allVisibleChecked ? (
+                      <Icon name="check" size={12} />
+                    ) : someVisibleChecked ? (
+                      <Icon name="minus" size={12} />
+                    ) : null}
+                  </button>
+                  <button
+                    type="button"
+                    className="tbl-th-btn"
+                    title="点击按标题排序，右键打开标题列菜单"
+                    onClick={() => {
+                      const current = view.sorts.find((s) => s.columnId === 'title');
+                      const nextSorts = !current
+                        ? [{ id: 'title', columnId: 'title' as const, direction: 'asc' as const }]
+                        : current.direction === 'asc'
+                          ? [{ id: 'title', columnId: 'title' as const, direction: 'desc' as const }]
+                          : [];
+                      onCommand({ kind: 'view.update', viewId: view.id, sorts: nextSorts });
+                    }}
+                  >
+                    <Icon name="type" size={14} className="muted" />
+                    <span className="ellipsis">标题 / 层级</span>
+                    {view.sorts.find((s) => s.columnId === 'title') && (
+                      <span className="tbl-sort-pill">
+                        {view.sorts.find((s) => s.columnId === 'title')?.direction === 'asc' ? '↑' : '↓'}
+                      </span>
+                    )}
+                  </button>
+                </div>
                 <span
                   role="separator"
                   aria-orientation="vertical"
@@ -1107,6 +1191,155 @@ export function TablesGrid({
           onOpenColumnManager={onOpenColumnManager}
         />
       )}
+    </div>
+  );
+}
+
+/**
+ * TABLE-R21: Floating bottom batch action bar shown when one or more rows are checked.
+ */
+export function TablesBatchBar({
+  doc,
+  checkedCount,
+  onClearSelection,
+  onBatchUpdateCells,
+  onBatchHierarchy,
+  onBatchDelete,
+}: {
+  doc: TableDocument;
+  checkedCount: number;
+  onClearSelection: () => void;
+  onBatchUpdateCells: (columnId: FieldTarget, value: CellValue) => void;
+  onBatchHierarchy: (direction: 'indent' | 'outdent') => void;
+  onBatchDelete: () => void;
+}) {
+  const [selectedField, setSelectedField] = useState<FieldTarget>(() => doc.columns[0]?.id ?? 'title');
+  const [rawVal, setRawVal] = useState('');
+
+  const resolvedField: FieldTarget =
+    selectedField === 'title' || doc.columns.some((c) => c.id === selectedField)
+      ? selectedField
+      : (doc.columns[0]?.id ?? 'title');
+  const col = resolvedField === 'title' ? null : doc.columns.find((c) => c.id === resolvedField) ?? null;
+
+  const applyBatchValue = () => {
+    let val: CellValue;
+    if (!col) {
+      val = rawVal;
+    } else if (col.type === 'checkbox') {
+      val = (rawVal || 'true') === 'true';
+    } else if (col.type === 'select') {
+      val = rawVal || null;
+    } else if (col.type === 'multiSelect') {
+      val = rawVal ? [rawVal] : [];
+    } else {
+      val = rawVal;
+    }
+    onBatchUpdateCells(resolvedField, val);
+  };
+
+  return (
+    <div className="tbl-batch-bar" role="toolbar" aria-label="批量行操作">
+      <span className="tbl-batch-count num">已选 {checkedCount} 行</span>
+      <button type="button" className="btn btn-ghost btn-xs subtle" onClick={onClearSelection}>
+        取消选择
+      </button>
+
+      <span className="tbl-batch-divider" aria-hidden="true" />
+
+      <div className="tbl-batch-edit">
+        <select
+          className="select compact-select"
+          aria-label="批量修改字段"
+          value={resolvedField}
+          onChange={(e) => {
+            const nextField = e.target.value as FieldTarget;
+            setSelectedField(nextField);
+            const nextCol = doc.columns.find((c) => c.id === nextField);
+            setRawVal(nextCol?.type === 'checkbox' ? 'true' : '');
+          }}
+        >
+          {doc.columns.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+          <option value="title">标题</option>
+        </select>
+
+        {col?.type === 'checkbox' ? (
+          <select
+            className="select compact-select"
+            aria-label="批量字段值"
+            value={rawVal || 'true'}
+            onChange={(e) => setRawVal(e.target.value)}
+          >
+            <option value="true">设为已勾选</option>
+            <option value="false">设为未勾选</option>
+          </select>
+        ) : col?.type === 'select' || col?.type === 'multiSelect' ? (
+          <select
+            className="select compact-select"
+            aria-label="批量字段值"
+            value={rawVal}
+            onChange={(e) => setRawVal(e.target.value)}
+          >
+            <option value="">清空标签</option>
+            {(col.options ?? []).map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <input
+            type={col?.type === 'date' ? 'date' : 'text'}
+            className="input tbl-batch-input"
+            aria-label="批量字段值"
+            placeholder={col?.type === 'number' ? '数值（留空清空）' : '新值（留空清空）'}
+            value={rawVal}
+            onChange={(e) => setRawVal(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                applyBatchValue();
+              }
+            }}
+          />
+        )}
+
+        <button type="button" className="btn btn-secondary btn-xs" onClick={applyBatchValue}>
+          批量应用
+        </button>
+      </div>
+
+      <span className="tbl-batch-divider" aria-hidden="true" />
+
+      <button
+        type="button"
+        className="btn btn-ghost btn-xs"
+        onClick={() => onBatchHierarchy('indent')}
+      >
+        <Icon name="indent" size={14} />
+        <span>缩进</span>
+      </button>
+      <button
+        type="button"
+        className="btn btn-ghost btn-xs"
+        onClick={() => onBatchHierarchy('outdent')}
+      >
+        <Icon name="outdent" size={14} />
+        <span>升级</span>
+      </button>
+
+      <button
+        type="button"
+        className="btn btn-ghost btn-xs danger-text"
+        onClick={onBatchDelete}
+      >
+        <Icon name="trash" size={14} />
+        <span>删除所选</span>
+      </button>
     </div>
   );
 }

@@ -5,6 +5,16 @@ import type { Result } from './result';
 export const tableIcons = ['table', 'listChecks', 'book', 'sparkles', 'folder', 'calendar', 'flag', 'box'] as const;
 export type TableIcon = typeof tableIcons[number];
 
+export const builtinTableTemplates = [
+  'blank',
+  'comparison',
+  'reading',
+  'subscriptions',
+  'breakdown',
+  'starter',
+] as const;
+export type BuiltinTableTemplateId = typeof builtinTableTemplates[number];
+
 export const tagColors = ['sakura', 'amber', 'emerald', 'sky', 'violet', 'slate', 'coral', 'teal'] as const;
 export type TagColor = typeof tagColors[number];
 
@@ -128,9 +138,48 @@ export const createTableInputSchema = z.strictObject({
   icon: z.enum(tableIcons).optional(),
   group: z.string().trim().min(1).max(40).nullable().optional(),
   projectId: taskIdSchema.nullable().optional(),
-  template: z.enum(['blank', 'starter']).optional(),
+  template: z.enum(builtinTableTemplates).optional(),
+  customTemplateId: taskIdSchema.optional(),
+  csvImport: z
+    .strictObject({
+      csvText: z.string().min(1).max(2_000_000),
+      hasHeader: z.boolean().optional(),
+    })
+    .optional(),
 });
 export type CreateTableInput = z.infer<typeof createTableInputSchema>;
+
+export const tableCustomTemplateSummarySchema = z.strictObject({
+  id: taskIdSchema,
+  name: z.string().trim().min(1).max(60),
+  description: z.string().trim().max(160).nullable(),
+  icon: z.enum(tableIcons),
+  columnCount: z.number().int().min(0),
+  rowCount: z.number().int().min(0),
+  createdAt: z.string().min(1).max(64),
+});
+export type TableCustomTemplateSummary = z.infer<typeof tableCustomTemplateSummarySchema>;
+
+export const tableCustomTemplateSchema = z.strictObject({
+  version: z.literal(1),
+  id: taskIdSchema,
+  name: z.string().trim().min(1).max(60),
+  description: z.string().trim().max(160).nullable(),
+  icon: z.enum(tableIcons),
+  columns: z.array(tableColumnSchema).max(60),
+  views: z.array(tableViewSchema).min(1).max(24),
+  rows: z.array(tableRowSchema).max(1000),
+  createdAt: z.string().min(1).max(64),
+});
+export type TableCustomTemplate = z.infer<typeof tableCustomTemplateSchema>;
+
+export const saveTableTemplateInputSchema = z.strictObject({
+  tableId: taskIdSchema,
+  name: z.string().trim().min(1).max(60),
+  description: z.string().trim().max(160).nullable().optional(),
+  includeRows: z.boolean().optional(),
+});
+export type SaveTableTemplateInput = z.infer<typeof saveTableTemplateInputSchema>;
 
 export const updateTableMetaInputSchema = z.strictObject({
   tableId: taskIdSchema,
@@ -250,6 +299,47 @@ export const tableCommandSchema = z.discriminatedUnion('kind', [
     kind: z.literal('row.delete'),
     rowId: taskIdSchema,
   }),
+  z.strictObject({
+    kind: z.literal('row.batchUpdateCells'),
+    rowIds: z.array(taskIdSchema).min(1).max(10000),
+    columnId: fieldTargetSchema,
+    value: cellValueSchema,
+  }),
+  z.strictObject({
+    kind: z.literal('row.batchHierarchy'),
+    rowIds: z.array(taskIdSchema).min(1).max(10000),
+    direction: z.enum(['indent', 'outdent']),
+  }),
+  z.strictObject({
+    kind: z.literal('row.batchDelete'),
+    rowIds: z.array(taskIdSchema).min(1).max(10000),
+  }),
+  z.strictObject({
+    kind: z.literal('table.upserts'),
+    addedColumns: z.array(tableColumnSchema).max(60).optional(),
+    columnOptionsPatch: z.record(taskIdSchema, z.array(selectOptionSchema).max(80)).optional(),
+    updatedRows: z
+      .array(
+        z.strictObject({
+          rowId: taskIdSchema,
+          title: z.string().max(300).optional(),
+          cellsPatch: z.record(taskIdSchema, cellValueSchema).optional(),
+        }),
+      )
+      .max(5000)
+      .optional(),
+    addedRows: z
+      .array(
+        z.strictObject({
+          id: taskIdSchema,
+          parentId: taskIdSchema.nullable(),
+          title: z.string().max(300),
+          cells: z.record(taskIdSchema, cellValueSchema),
+        }),
+      )
+      .max(5000)
+      .optional(),
+  }),
 ]);
 export type TableCommand = z.infer<typeof tableCommandSchema>;
 
@@ -278,6 +368,9 @@ export interface TablesClient {
   undo(tableId: string): Promise<Result<TableDocument>>;
   redo(tableId: string): Promise<Result<TableDocument>>;
   history(tableId: string): Promise<Result<TableHistoryState>>;
+  listTemplates(): Promise<Result<TableCustomTemplateSummary[]>>;
+  saveTemplate(input: SaveTableTemplateInput): Promise<Result<TableCustomTemplateSummary>>;
+  deleteTemplate(templateId: string): Promise<Result<null>>;
   copyText(text: string): Promise<Result<null>>;
   openLink(url: string): Promise<Result<null>>;
   subscribe(listener: () => void): () => void;
