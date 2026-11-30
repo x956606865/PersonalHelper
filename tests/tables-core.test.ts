@@ -11,6 +11,7 @@ import {
   createBlankTable,
   createStarterTable,
 } from '../src/core/tables-commands';
+import { evaluateFormulaForRow, rewriteFormulaColumnRename, validateFormulaSyntax } from '../src/core/tables-formula';
 import { TableHistoryStack } from '../src/core/tables-history';
 import {
   buildCsvAppendCommand,
@@ -542,5 +543,152 @@ describe('tables-projection tree, rollups, multi-level grouping, board, and expo
     assert.equal(dupViewRes.value.views.length, sortedTitleRes.value.views.length + 1);
     assert.equal(dupViewRes.value.views[1]!.name, `${view0.name} 副本`);
     assert.equal(dupViewRes.value.views[1]!.sorts.length, 1);
+  });
+
+  it('supports M3 boardRowScope (root/leaf/all), rating & progress columns, and zero-eval formulas with rollup & rename sync (TABLE-R23..R25)', () => {
+    let doc = createStarterTable({ id: newTableEntityId(), now: NOW });
+    const boardView = doc.views.find((v) => v.kind === 'board')!;
+    const rootSubs = doc.rows.find((r) => r.title === '数字订阅与云服务总览')!;
+    const icloud = doc.rows.find((r) => r.title === 'iCloud+ 2TB 家庭共享')!;
+    const costCol = doc.columns.find((c) => c.name === '年度开销')!;
+    const dateCol = doc.columns.find((c) => c.name === '下次续费 / 节点')!;
+
+    // 1) TABLE-R23: Board scope 'root' vs 'leaf' vs 'all' (even when parent is collapsed in table view!)
+    const collapsedRes = applyTableCommand(doc, { kind: 'row.toggleCollapsed', rowId: rootSubs.id }, NOW);
+    assert.ok(collapsedRes.ok);
+    doc = collapsedRes.value;
+
+    const rootBoardProj = projectTableView(doc, boardView, '');
+    const rootCardIds = rootBoardProj.boardLanes.flatMap((l) => l.rows.map((r) => r.row.id));
+    assert.equal(rootCardIds.length, 3, 'default root scope shows only the 3 top-level rows');
+
+    const leafScopeRes = applyTableCommand(
+      doc,
+      { kind: 'view.update', viewId: boardView.id, boardRowScope: 'leaf' },
+      NOW,
+    );
+    assert.ok(leafScopeRes.ok);
+    doc = leafScopeRes.value;
+    const leafBoardView = doc.views.find((v) => v.id === boardView.id)!;
+    const leafProj = projectTableView(doc, leafBoardView, '');
+    const leafCards = leafProj.boardLanes.flatMap((l) => l.rows);
+    // Starter table has 2 parent rows (3 + 2 children) + 1 standalone leaf book row = 6 leaf rows
+    assert.equal(leafCards.length, 6, 'leaf scope shows all 6 leaf items even when parent is collapsed');
+    const icloudCard = leafCards.find((c) => c.row.id === icloud.id)!;
+    assert.deepEqual(icloudCard.ancestorPath, ['数字订阅与云服务总览'], 'leaf card carries parent ancestor path');
+    const leafMd = exportTableAsMarkdown(doc, leafProj);
+    assert.ok(leafMd.includes('iCloud+ 2TB 家庭共享') && !leafMd.includes('数字订阅与云服务总览'), 'board Markdown export matches leaf scope');
+    const leafCsv = exportTableAsCsv(doc, leafProj);
+    assert.ok(leafCsv.includes('1Password 个人版') && !leafCsv.includes('书桌人体工学升级清单'), 'board CSV export matches leaf scope');
+
+    const allScopeRes = applyTableCommand(
+      doc,
+      { kind: 'view.update', viewId: boardView.id, boardRowScope: 'all' },
+      NOW,
+    );
+    assert.ok(allScopeRes.ok);
+    const allProj = projectTableView(allScopeRes.value, allScopeRes.value.views.find((v) => v.id === boardView.id)!, '');
+    assert.equal(allProj.boardLanes.flatMap((l) => l.rows).length, doc.rows.length, 'all scope shows all 8 rows');
+
+    // 2) TABLE-R24: Rating (1..5 stars) + Progress numberFormat
+    const ratingId = newTableEntityId();
+    const progressId = newTableEntityId();
+    for (const cmd of [
+      { kind: 'column.add' as const, id: ratingId, name: '推荐指数', type: 'rating' as const },
+      { kind: 'column.add' as const, id: progressId, name: '归档进度', type: 'number' as const, numberFormat: 'progress' as const },
+      { kind: 'row.updateCell' as const, rowId: icloud.id, columnId: ratingId, value: 5 },
+      {
+        kind: 'row.updateCell' as const,
+        rowId: doc.rows.find((r) => r.title === '1Password 个人版')!.id,
+        columnId: ratingId,
+        value: 4,
+      },
+      { kind: 'row.updateCell' as const, rowId: icloud.id, columnId: progressId, value: 75 },
+    ]) {
+      const r = applyTableCommand(doc, cmd, NOW);
+      assert.ok(r.ok);
+      doc = r.value;
+    }
+    const badRating = applyTableCommand(doc, { kind: 'row.updateCell', rowId: icloud.id, columnId: ratingId, value: 9 }, NOW);
+    assert.equal(badRating.ok, false, 'rejects out-of-range rating > 5');
+
+    // 3) TABLE-R25: Zero-eval formula column (arithmetic, round, daysUntil, empty-parent rollup & rename sync)
+    const monthlyColId = newTableEntityId();
+    const daysColId = newTableEntityId();
+    for (const cmd of [
+      {
+        kind: 'column.add' as const,
+        id: monthlyColId,
+        name: '折合月均',
+        type: 'formula' as const,
+        numberFormat: 'currency' as const,
+        formula: 'round({年度开销} / 12, 2)',
+      },
+      {
+        kind: 'column.add' as const,
+        id: daysColId,
+        name: '距续费天数',
+        type: 'formula' as const,
+        numberFormat: 'plain' as const,
+        formula: 'daysUntil({下次续费 / 节点})',
+      },
+    ]) {
+      const r = applyTableCommand(doc, cmd, NOW);
+      assert.ok(r.ok);
+      doc = r.value;
+    }
+
+    assert.equal(validateFormulaSyntax('round({年度开销} / 12, 2)', doc.columns).ok, true);
+    assert.equal(validateFormulaSyntax('{年度开销} + ', doc.columns).ok, false, 'detects incomplete expression');
+
+    const directEval = evaluateFormulaForRow('daysUntil({下次续费 / 节点})', icloud, doc.columns, {
+      todayIso: '2026-12-01',
+    });
+    assert.deepEqual(directEval, { ok: true, value: 14 }, '2026-12-15 minus 2026-12-01 = 14 days');
+
+    // Parent row has empty own 年度开销 -> formula returns null on parent so parent displays child rollup (¥1,272 / 12 = ¥106)!
+    const parentEval = evaluateFormulaForRow('round({年度开销} / 12, 2)', rootSubs, doc.columns);
+    assert.deepEqual(parentEval, { ok: true, value: null }, 'all-empty referenced cells yield null so parent rollup wins');
+
+    // Uncollapse rootSubs and verify projection rollups for rating & formula!
+    const uncolRes = applyTableCommand(doc, { kind: 'row.toggleCollapsed', rowId: rootSubs.id }, NOW);
+    assert.ok(uncolRes.ok);
+    doc = uncolRes.value;
+    const mainProj = projectTableView(doc, doc.views[0]!, '', { todayIso: '2026-12-01' });
+    const projRootSubs = mainProj.flatRows.find((r) => r.row.id === rootSubs.id)!;
+    assert.equal(projRootSubs.rollups[ratingId], '★ 4.5', 'averages 5 and 4 stars as ★ 4.5');
+    assert.equal(projRootSubs.rollups[monthlyColId], '¥106', 'sums child monthly formula values (68 + 21.5 + 16.5 = ¥106)');
+    const projIcloud = mainProj.flatRows.find((r) => r.row.id === icloud.id)!;
+    assert.equal(projIcloud.row.cells[monthlyColId], 68, '816 / 12 = 68');
+    assert.equal(projIcloud.row.cells[daysColId], 14, 'daysUntil evaluated with deterministic todayIso');
+
+    // Cycle protection between two formula columns
+    const cycA = newTableEntityId();
+    const cycB = newTableEntityId();
+    const cycCols = [
+      ...doc.columns,
+      { id: cycA, name: '公式甲', type: 'formula' as const, width: 140, rollup: 'none' as const, formula: '{公式乙} + 1' },
+      { id: cycB, name: '公式乙', type: 'formula' as const, width: 140, rollup: 'none' as const, formula: '{公式甲} + 1' },
+    ];
+    const cycRes = evaluateFormulaForRow('{公式乙} + 1', icloud, cycCols);
+    assert.equal(cycRes.ok, false, 'detects cyclic formula references cleanly without stack overflow');
+
+    // Renaming referenced column automatically updates formula references!
+    assert.equal(
+      rewriteFormulaColumnRename('round({年度开销} / 12, 2)', '年度开销', '年费总计'),
+      'round({年费总计} / 12, 2)',
+    );
+    const renameRes = applyTableCommand(
+      doc,
+      { kind: 'column.update', columnId: costCol.id, name: '年费总计' },
+      NOW,
+    );
+    assert.ok(renameRes.ok);
+    assert.equal(
+      renameRes.value.columns.find((c) => c.id === monthlyColId)!.formula,
+      'round({年费总计} / 12, 2)',
+      'column.update rename rewrites formula column references',
+    );
+    assert.ok(dateCol);
   });
 });

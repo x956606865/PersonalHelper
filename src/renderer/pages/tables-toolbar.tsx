@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { columnTypes, newTableEntityId, numberFormats, tagColors } from '../../contracts/tables';
+import { boardRowScopes, columnTypes, newTableEntityId, numberFormats, tagColors } from '../../contracts/tables';
 import type {
+  BoardRowScope,
   ColumnType,
   FieldTarget,
   FilterOperator,
@@ -23,6 +24,7 @@ import {
   ROLLUP_MODE_LABELS,
   TITLE_FILTER_OPERATORS,
 } from '../../core/tables-columns';
+import { validateFormulaSyntax } from '../../core/tables-formula';
 import { exportTableAsCsv, exportTableAsMarkdown } from '../../core/tables-projection';
 import type { TableProjection } from '../../core/tables-projection';
 import { Icon } from '../components/icon';
@@ -205,20 +207,38 @@ export function TablesToolbar({
             {view.groupBy.length > 0 && <span className="tbl-pill-count num">{view.groupBy.length}</span>}
           </button>
         ) : (
-          <label className="tbl-inline-label">
-            <span className="caption muted">分栏字段</span>
-            <select
-              className="select compact-select"
-              aria-label="看板分栏字段"
-              value={projection.boardColumn?.id ?? ''}
-              onChange={(e) =>
-                onCommand({ kind: 'view.update', viewId: view.id, boardColumnId: e.target.value || null })
-              }
-            >
-              {selectColumns.length === 0 && <option value="">无单选列</option>}
-              {selectColumns.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
-          </label>
+          <>
+            <label className="tbl-inline-label">
+              <span className="caption muted">分栏</span>
+              <select
+                className="select compact-select"
+                aria-label="看板分栏字段"
+                value={projection.boardColumn?.id ?? ''}
+                onChange={(e) =>
+                  onCommand({ kind: 'view.update', viewId: view.id, boardColumnId: e.target.value || null })
+                }
+              >
+                {selectColumns.length === 0 && <option value="">无单选列</option>}
+                {selectColumns.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </label>
+
+            <div className="segmented tbl-mini-seg" role="group" aria-label="看板卡片层级粒度">
+              {boardRowScopes.map((scope: BoardRowScope) => {
+                const active = (view.boardRowScope ?? 'root') === scope;
+                return (
+                  <button
+                    key={scope}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onCommand({ kind: 'view.update', viewId: view.id, boardRowScope: scope })}
+                  >
+                    {scope === 'root' ? '仅顶层' : scope === 'leaf' ? '末级子项' : '平铺全部'}
+                  </button>
+                );
+              })}
+            </div>
+          </>
         )}
 
         <button
@@ -230,122 +250,122 @@ export function TablesToolbar({
           <span>字段与汇总</span>
         </button>
 
-        <div className="grow" />
-
-        {view.kind === 'table' && hasParentRows && (
-          <div className="tbl-tree-bulk">
-            <button
-              type="button"
-              className="btn btn-ghost btn-xs subtle"
-              onClick={() => onCommand({ kind: 'row.setAllCollapsed', collapsed: false })}
-            >
-              展开层级
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost btn-xs subtle"
-              onClick={() => onCommand({ kind: 'row.setAllCollapsed', collapsed: true })}
-            >
-              折叠层级
-            </button>
-          </div>
-        )}
-
-        {historyState && (
-          <div className="tbl-history-btns" role="group" aria-label="撤销与重做">
-            <button
-              type="button"
-              className="btn btn-ghost btn-icon btn-xs subtle"
-              aria-label="撤销上一步"
-              title="撤销（⌘Z）"
-              disabled={!historyState.canUndo}
-              onClick={onUndo}
-            >
-              <Icon name="undo" size={14} />
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost btn-icon btn-xs subtle"
-              aria-label="重做下一步"
-              title="重做（⇧⌘Z）"
-              disabled={!historyState.canRedo}
-              onClick={onRedo}
-            >
-              <Icon name="redo" size={14} />
-            </button>
-          </div>
-        )}
-
-        <button
-          type="button"
-          className="btn btn-ghost btn-xs subtle"
-          onClick={onOpenImportCsv}
-        >
-          <Icon name="upload" size={14} />
-          <span>导入 CSV</span>
-        </button>
-
-        <div ref={exportWrapRef} className="tbl-export-wrap">
-          <button
-            type="button"
-            className={`btn btn-ghost btn-xs subtle tbl-export-trigger${isExportOpen ? ' is-active' : ''}`}
-            aria-haspopup="menu"
-            aria-expanded={isExportOpen}
-            onClick={() => setExportMenuOpen((open) => !open)}
-          >
-            <Icon name="download" size={14} />
-            <span>导出</span>
-            <Icon name={isExportOpen ? 'chevronUp' : 'chevronDown'} size={12} />
-          </button>
-
-          {isExportOpen && (
-            <div
-              role="menu"
-              aria-label="导出当前视图"
-              className="tbl-export-menu"
-              onKeyDown={handleExportMenuKeyDown}
-            >
-              <div className="tbl-ctx-heading">导出当前视图</div>
+        <div className="tbl-toolbar-right">
+          {view.kind === 'table' && hasParentRows && (
+            <div className="tbl-tree-bulk">
               <button
                 type="button"
-                role="menuitem"
-                className="tbl-ctx-item"
-                onClick={() => {
-                  setExportMenuOpen(false);
-                  copyMarkdown();
-                }}
+                className="btn btn-ghost btn-xs subtle"
+                onClick={() => onCommand({ kind: 'row.setAllCollapsed', collapsed: false })}
               >
-                <Icon name="copy" size={14} />
-                <span className="grow">复制 Markdown 表格</span>
-                <span className="tbl-ctx-kbd">.md</span>
+                展开层级
               </button>
               <button
                 type="button"
-                role="menuitem"
-                className="tbl-ctx-item"
-                onClick={() => {
-                  setExportMenuOpen(false);
-                  downloadCsv();
-                }}
+                className="btn btn-ghost btn-xs subtle"
+                onClick={() => onCommand({ kind: 'row.setAllCollapsed', collapsed: true })}
               >
-                <Icon name="download" size={14} />
-                <span className="grow">导出 CSV 文件</span>
-                <span className="tbl-ctx-kbd">.csv</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="tbl-ctx-item"
-                onClick={() => {
-                  setExportMenuOpen(false);
-                  copyCsvText();
-                }}
-              >
-                <Icon name="file" size={14} />
-                <span className="grow">复制 CSV 文本</span>
+                折叠层级
               </button>
             </div>
           )}
+
+          {historyState && (
+            <div className="tbl-history-btns" role="group" aria-label="撤销与重做">
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon btn-xs subtle"
+                aria-label="撤销上一步"
+                title="撤销（⌘Z）"
+                disabled={!historyState.canUndo}
+                onClick={onUndo}
+              >
+                <Icon name="undo" size={14} />
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon btn-xs subtle"
+                aria-label="重做下一步"
+                title="重做（⇧⌘Z）"
+                disabled={!historyState.canRedo}
+                onClick={onRedo}
+              >
+                <Icon name="redo" size={14} />
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            className="btn btn-ghost btn-xs subtle"
+            onClick={onOpenImportCsv}
+          >
+            <Icon name="upload" size={14} />
+            <span>导入 CSV</span>
+          </button>
+
+          <div ref={exportWrapRef} className="tbl-export-wrap">
+            <button
+              type="button"
+              className={`btn btn-ghost btn-xs subtle tbl-export-trigger${isExportOpen ? ' is-active' : ''}`}
+              aria-haspopup="menu"
+              aria-expanded={isExportOpen}
+              onClick={() => setExportMenuOpen((open) => !open)}
+            >
+              <Icon name="download" size={14} />
+              <span>导出</span>
+              <Icon name={isExportOpen ? 'chevronUp' : 'chevronDown'} size={12} />
+            </button>
+
+            {isExportOpen && (
+              <div
+                role="menu"
+                aria-label="导出当前视图"
+                className="tbl-export-menu"
+                onKeyDown={handleExportMenuKeyDown}
+              >
+                <div className="tbl-ctx-heading">导出当前视图</div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="tbl-ctx-item"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    copyMarkdown();
+                  }}
+                >
+                  <Icon name="copy" size={14} />
+                  <span className="grow">复制 Markdown 表格</span>
+                  <span className="tbl-ctx-kbd">.md</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="tbl-ctx-item"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    downloadCsv();
+                  }}
+                >
+                  <Icon name="download" size={14} />
+                  <span className="grow">导出 CSV 文件</span>
+                  <span className="tbl-ctx-kbd">.csv</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="tbl-ctx-item"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    copyCsvText();
+                  }}
+                >
+                  <Icon name="file" size={14} />
+                  <span className="grow">复制 CSV 文本</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -698,6 +718,8 @@ const COLUMN_TYPE_BADGES: Record<ColumnType, string> = {
   checkbox: '✓',
   date: '日期',
   url: '链接',
+  rating: '★',
+  formula: 'fx',
 };
 
 function ColumnsManagerDialog({
@@ -785,7 +807,9 @@ function ColumnsManagerDialog({
                     ? '¥'
                     : col.numberFormat === 'percent'
                       ? '%'
-                      : '#'
+                      : col.numberFormat === 'progress'
+                        ? '进度'
+                        : '#'
                   : COLUMN_TYPE_BADGES[col.type];
               return (
                 <div
@@ -858,6 +882,7 @@ function ColumnsManagerDialog({
             <ColumnDetailInspector
               key={activeCol.id}
               column={activeCol}
+              allColumns={doc.columns}
               isFirst={activeColIdx === 0}
               isLast={activeColIdx === doc.columns.length - 1}
               visible={!hiddenSet.has(activeCol.id)}
@@ -886,6 +911,7 @@ const TAG_COLOR_NAMES: Record<TagColor, string> = {
 
 function ColumnDetailInspector({
   column,
+  allColumns,
   isFirst,
   isLast,
   visible,
@@ -893,6 +919,7 @@ function ColumnDetailInspector({
   onCommand,
 }: {
   column: TableColumn;
+  allColumns: readonly TableColumn[];
   isFirst: boolean;
   isLast: boolean;
   visible: boolean;
@@ -900,6 +927,7 @@ function ColumnDetailInspector({
   onCommand: (cmd: TableCommand) => void;
 }) {
   const [nameDraft, setNameDraft] = useState(column.name);
+  const [formulaDraft, setFormulaDraft] = useState(column.formula ?? '');
   const [newOptLabel, setNewOptLabel] = useState('');
   const spec = COLUMN_SPECS[column.type];
   const hasOptions = column.type === 'select' || column.type === 'multiSelect';
@@ -908,6 +936,20 @@ function ColumnDetailInspector({
   useEffect(() => {
     setNameDraft(column.name);
   }, [column.name]);
+
+  useEffect(() => {
+    setFormulaDraft(column.formula ?? '');
+  }, [column.formula]);
+
+  const formulaCheck =
+    column.type === 'formula' ? validateFormulaSyntax(formulaDraft, allColumns, column.id) : { ok: true as const };
+  const commitFormula = (raw: string = formulaDraft) => {
+    const trimmed = raw.trim();
+    if (!validateFormulaSyntax(trimmed, allColumns, column.id).ok) return;
+    if (trimmed !== (column.formula ?? '')) {
+      onCommand({ kind: 'column.update', columnId: column.id, formula: trimmed });
+    }
+  };
 
   const commitName = () => {
     const trimmed = nameDraft.trim();
@@ -1026,11 +1068,11 @@ function ColumnDetailInspector({
         </label>
       </div>
 
-      {column.type === 'number' && (
+      {(column.type === 'number' || column.type === 'formula') && (
         <div className="field">
           <span className="field-label">数字显示格式</span>
           <div className="segmented" role="group" aria-label={`${column.name} 数字格式`}>
-            {numberFormats.map((fmt) => (
+            {numberFormats.map((fmt: NumberFormat) => (
               <button
                 key={fmt}
                 type="button"
@@ -1043,10 +1085,83 @@ function ColumnDetailInspector({
                   })
                 }
               >
-                {fmt === 'currency' ? '金额 (¥)' : fmt === 'percent' ? '百分比 (%)' : '普通数值'}
+                {fmt === 'currency'
+                  ? '金额 (¥)'
+                  : fmt === 'percent'
+                    ? '百分比 (%)'
+                    : fmt === 'progress'
+                      ? '进度条 (%)'
+                      : '普通数值'}
               </button>
             ))}
           </div>
+        </div>
+      )}
+
+      {column.type === 'formula' && (
+        <div className="tbl-col-options-card tbl-formula-card" role="region" aria-label={`${column.name} 公式配置`}>
+          <div className="tbl-col-options-head">
+            <span className="field-label">同行计算公式（零脚本安全表达式）</span>
+            <button
+              type="button"
+              className="btn btn-primary btn-xs"
+              disabled={!formulaCheck.ok || formulaDraft.trim() === (column.formula ?? '').trim()}
+              onClick={() => commitFormula(formulaDraft)}
+            >
+              保存公式
+            </button>
+          </div>
+          <input
+            type="text"
+            className="input full tbl-formula-input"
+            aria-label={`${column.name} 公式表达式`}
+            placeholder="例如：round({年度开销} / 12, 2) 或 daysUntil({下次续费 / 节点})"
+            value={formulaDraft}
+            onChange={(e) => setFormulaDraft(e.target.value)}
+            onBlur={() => commitFormula(formulaDraft)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                commitFormula(formulaDraft);
+              }
+            }}
+          />
+          <div className="tbl-formula-chips">
+            {allColumns
+              .filter((c) => c.id !== column.id)
+              .map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  className="tbl-formula-chip"
+                  onClick={() => setFormulaDraft((cur) => `${cur}{${c.name}}`)}
+                >
+                  +{`{${c.name}}`}
+                </button>
+              ))}
+            <button
+              type="button"
+              className="tbl-formula-chip is-fn"
+              onClick={() => setFormulaDraft((cur) => (cur ? `round(${cur}, 2)` : 'round(, 2)'))}
+            >
+              round(x, 2)
+            </button>
+            <button
+              type="button"
+              className="tbl-formula-chip is-fn"
+              onClick={() => {
+                const firstDate = allColumns.find((c) => c.type === 'date');
+                setFormulaDraft(firstDate ? `daysUntil({${firstDate.name}})` : 'daysUntil({日期列})');
+              }}
+            >
+              daysUntil()
+            </button>
+          </div>
+          <p className={`caption ${formulaCheck.ok ? 'muted' : 'danger-text'}`}>
+            {formulaCheck.ok
+              ? '点击上方胶囊可插入同行字段；父行在自身字段为空时将自动展示子项汇总。'
+              : formulaCheck.error}
+          </p>
         </div>
       )}
 

@@ -9,6 +9,11 @@
 - **React 剪贴板粘贴与受控勾选**（Context7 `/reactjs/react.dev`）：
   - 容器 `onPaste` 事件提供 `e.clipboardData.getData('text/plain')`；在 `TablesGrid` 上监听 `onPaste` 时，若 `e.target` 为 `<input>` / `<textarea>` / `<select>` / `[contenteditable]`（如正在内联编辑单个单元格），必须直接放行给浏览器原生文本粘贴；仅在网格非编辑焦点态下调用 `e.preventDefault()` 执行多行列 TSV 区域粘贴。
   - 浮动右键菜单的滚动关闭监听需记录挂载时刻滚动基准 `(originLeft, originTop)`，仅当滚动偏移超过阈值（`> 12px`）时关闭，避免横向滚入视口后的排队 `scroll` 事件或 macOS 触控板惯性微动误关菜单。
+- **Zod 4 `z.strictObject` 可选字段向后兼容**（Context7 `/websites/zod_dev`）：
+  - 在已落盘 JSON 文档（`userData/tables/*.json`）上扩展新字段（如 `TableView.boardRowScope`、`TableColumn.formula`）时，在 `z.strictObject(...)` 内使用 `.optional()` 并在业务层以 `view.boardRowScope ?? 'root'` 读取默认值，可保证既有磁盘文件零迁移直接通过严格校验，同时拒绝未知脏字段。
+- **同行无 `eval` 公式与树形父行汇总协同**：
+  - 公式列在 `projectTableView` 入口统一求值注入投影行快照，从而零侵入复用既有的列排序、筛选、分组、父行/表尾 Rollup 与导出管线；
+  - 当行内所有被 `{列名}` 引用的源单元格均为空（如仅作分类容器的父行）时，求值器必须返回 `null` 而非 `0`，以使父行自动让位展示子项 `汇总` 且避免稀释 `avg` 均值。
 
 ## 2. UI 与安全硬性红线
 

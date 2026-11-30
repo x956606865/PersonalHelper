@@ -7,7 +7,13 @@ import type {
   TableCommand,
   TagColor,
 } from '../../contracts/tables';
-import { formatNumberValue, nextTagColor, resolveOptionMap } from '../../core/tables-columns';
+import {
+  formatNumberValue,
+  nextTagColor,
+  progressStepIndex,
+  resolveOptionMap,
+} from '../../core/tables-columns';
+import { validateFormulaSyntax } from '../../core/tables-formula';
 import { Icon } from '../components/icon';
 
 export function TagPill({ label, color, onRemove }: { label: string; color: TagColor | null; onRemove?: () => void }) {
@@ -32,17 +38,39 @@ export function TagPill({ label, color, onRemove }: { label: string; color: TagC
   );
 }
 
+function ProgressCapsule({
+  value,
+  rollupPrefix,
+}: {
+  value: number;
+  rollupPrefix?: string;
+}) {
+  const step = progressStepIndex(value);
+  const isDone = value >= 100;
+  return (
+    <div className="tbl-progress-cell">
+      {rollupPrefix && <span className="tbl-num-rollup-tag">{rollupPrefix}</span>}
+      <div className={`tbl-progress-track${isDone ? ' is-done' : ''}`} aria-hidden="true">
+        <span className={`tbl-progress-fill tbl-prog-${step}`} />
+      </div>
+      <span className="num tbl-progress-text">{formatNumberValue(value, 'progress')}</span>
+    </div>
+  );
+}
+
 export function CellDisplay({
   column,
   value,
   rollupText,
   onToggleCheckbox,
+  onSetRating,
   onOpenLink,
 }: {
   column: TableColumn;
   value: CellValue | undefined;
   rollupText?: string;
   onToggleCheckbox: (next: boolean) => void;
+  onSetRating?: (next: number | null) => void;
   onOpenLink: (url: string) => void;
 }) {
   if (column.type === 'checkbox') {
@@ -67,13 +95,70 @@ export function CellDisplay({
     );
   }
 
+  if (column.type === 'rating') {
+    const current = typeof value === 'number' && value >= 1 ? Math.min(5, Math.round(value)) : 0;
+    if (current === 0 && rollupText) {
+      return (
+        <div className="tbl-cell-inline tbl-rating-rollup" title="子项平均评分（按数字键 1-5 可单独设置父行评分）">
+          <span className="tbl-num-rollup-tag">汇总</span>
+          <span className="tbl-rating-rollup-val num">{rollupText}</span>
+        </div>
+      );
+    }
+    return (
+      <div className="tbl-cell-inline">
+        <div className="tbl-rating-stars" role="group" aria-label={column.name}>
+          {[1, 2, 3, 4, 5].map((star) => {
+            const lit = current >= star;
+            return (
+              <button
+                key={star}
+                type="button"
+                className={`tbl-star-btn${lit ? ' is-lit' : ''}`}
+                aria-label={`${column.name} ${star} 星`}
+                aria-pressed={lit}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSetRating?.(current === star ? null : star);
+                }}
+                onDoubleClick={(e) => e.stopPropagation()}
+              >
+                <Icon name="star" size={14} />
+              </button>
+            );
+          })}
+        </div>
+        {rollupText && <span className="tbl-rollup-sub num" title="子项汇总">{rollupText}</span>}
+      </div>
+    );
+  }
+
   const isEmpty =
     value === null ||
     value === undefined ||
     (typeof value === 'string' && value.trim() === '') ||
     (Array.isArray(value) && value.length === 0);
 
-  if (column.type === 'number') {
+  if (column.type === 'number' || column.type === 'formula') {
+    if (column.numberFormat === 'progress') {
+      if (!isEmpty && typeof value === 'number') {
+        return <ProgressCapsule value={value} />;
+      }
+      if (rollupText) {
+        const parsedPct = Number(rollupText.replace('%', '').trim());
+        if (Number.isFinite(parsedPct)) {
+          return <ProgressCapsule value={parsedPct} rollupPrefix="汇总" />;
+        }
+      }
+      return (
+        <div className="tbl-cell-inline tbl-cell-num">
+          <span className="tbl-cell-placeholder">
+            {column.type === 'formula' && !column.formula?.trim() ? '未设公式' : '—'}
+          </span>
+        </div>
+      );
+    }
+
     if (!isEmpty && typeof value === 'number') {
       return (
         <div className="tbl-cell-inline tbl-cell-num">
@@ -92,7 +177,9 @@ export function CellDisplay({
     }
     return (
       <div className="tbl-cell-inline tbl-cell-num">
-        <span className="tbl-cell-placeholder">—</span>
+        <span className="tbl-cell-placeholder">
+          {column.type === 'formula' && !column.formula?.trim() ? '未设公式' : '—'}
+        </span>
       </div>
     );
   }
@@ -174,6 +261,7 @@ export function CellDisplay({
 export function CellInlineEditor({
   rowId,
   column,
+  allColumns,
   value,
   onCommand,
   onDone,
@@ -182,6 +270,7 @@ export function CellInlineEditor({
 }: {
   rowId: string;
   column: TableColumn;
+  allColumns?: readonly TableColumn[];
   value: CellValue | undefined;
   onCommand: (cmd: TableCommand) => void;
   onDone: () => void;
@@ -197,6 +286,17 @@ export function CellInlineEditor({
         onCommand={onCommand}
         onDone={onDone}
         onStepTab={onStepTab}
+      />
+    );
+  }
+
+  if (column.type === 'formula') {
+    return (
+      <FormulaCellPopoverEditor
+        column={column}
+        allColumns={allColumns ?? [column]}
+        onCommand={onCommand}
+        onDone={onDone}
       />
     );
   }
@@ -224,6 +324,125 @@ export function CellInlineEditor({
       onDone={onDone}
       onStepTab={onStepTab}
     />
+  );
+}
+
+function FormulaCellPopoverEditor({
+  column,
+  allColumns,
+  onCommand,
+  onDone,
+}: {
+  column: TableColumn;
+  allColumns: readonly TableColumn[];
+  onCommand: (cmd: TableCommand) => void;
+  onDone: () => void;
+}) {
+  const initial = column.formula ?? '';
+  const [draft, setDraft] = useState(initial);
+  const [alignRight, setAlignRight] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const check = validateFormulaSyntax(draft, allColumns, column.id);
+
+  useLayoutEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const cell = el.parentElement;
+    const scroller = el.closest('.tbl-scroll-area');
+    if (cell && scroller) {
+      const cellRect = cell.getBoundingClientRect();
+      const scrollerRect = scroller.getBoundingClientRect();
+      if (cellRect.left + 320 > scrollerRect.right - 12 && cellRect.right - 320 >= scrollerRect.left) {
+        setAlignRight(true);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const onDocPointer = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) onDone();
+    };
+    document.addEventListener('mousedown', onDocPointer);
+    return () => document.removeEventListener('mousedown', onDocPointer);
+  }, [onDone]);
+
+  const saveFormula = () => {
+    if (!check.ok) return;
+    if (draft.trim() !== initial.trim()) {
+      onCommand({ kind: 'column.update', columnId: column.id, formula: draft.trim() });
+    }
+    onDone();
+  };
+
+  const otherCols = allColumns.filter((c) => c.id !== column.id);
+
+  return (
+    <div
+      ref={wrapRef}
+      className={`tbl-text-popover tbl-formula-popover${alignRight ? ' is-align-right' : ''}`}
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onContextMenu={(e) => e.stopPropagation()}
+    >
+      <div className="tbl-formula-pop-head">
+        <span className="tbl-th-type">fx</span>
+        <span className="caption muted">同行计算公式（全列生效）</span>
+      </div>
+      <input
+        ref={inputRef}
+        autoFocus
+        type="text"
+        className="input full tbl-formula-input"
+        aria-label={`编辑 ${column.name} 公式`}
+        placeholder="如 round({年度开销} / 12, 2) 或 daysUntil({下次续费})"
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            e.stopPropagation();
+            saveFormula();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            onDone();
+          }
+        }}
+      />
+      {otherCols.length > 0 && (
+        <div className="tbl-formula-chips">
+          {otherCols.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              className="tbl-formula-chip"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setDraft((cur) => `${cur}{${c.name}}`);
+                inputRef.current?.focus();
+              }}
+            >
+              +{`{${c.name}}`}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="tbl-text-popover-foot">
+        <span className={`tbl-text-popover-hint${!check.ok ? ' danger-text' : ''}`}>
+          {check.ok ? '支持 + - * /、round()、daysUntil()' : check.error}
+        </span>
+        <button
+          type="button"
+          className="btn btn-primary btn-xs"
+          disabled={!check.ok}
+          onClick={saveFormula}
+        >
+          应用公式
+        </button>
+      </div>
+    </div>
   );
 }
 

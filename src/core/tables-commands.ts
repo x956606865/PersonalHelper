@@ -14,6 +14,7 @@ import type {
 import { success, validate } from '../contracts/result';
 import type { Result } from '../contracts/result';
 import { COLUMN_SPECS, convertColumnValues, nextTagColor, normalizeCellValue, parseCellInput } from './tables-columns';
+import { rewriteFormulaColumnRename } from './tables-formula';
 import { initialRanks, rankBetween } from './tables-rank';
 
 function rejected(message: string): Result<never> {
@@ -357,9 +358,12 @@ function applyColumnCommand(doc: TableDocument, command: TableCommand): Result<T
       id: command.id ?? newTableEntityId(),
       name: command.name.trim(),
       type: command.type,
-      width: command.type === 'checkbox' ? 136 : 148,
+      width: command.type === 'checkbox' || command.type === 'rating' ? 136 : 148,
       rollup: spec.defaultRollup,
-      ...(command.type === 'number' ? { numberFormat: command.numberFormat ?? 'plain' } : {}),
+      ...(command.type === 'number' || command.type === 'formula'
+        ? { numberFormat: command.numberFormat ?? 'plain' }
+        : {}),
+      ...(command.type === 'formula' ? { formula: command.formula ?? '' } : {}),
       ...(command.type === 'select' || command.type === 'multiSelect' ? { options: [] } : {}),
     };
     const columns = [...doc.columns];
@@ -377,15 +381,19 @@ function applyColumnCommand(doc: TableDocument, command: TableCommand): Result<T
     const existing = doc.columns.find((c) => c.id === command.columnId);
     if (!existing) return rejected('找不到要修改的列。');
     const nextType = command.type ?? existing.type;
+    const nextName = command.name?.trim() ?? existing.name;
     const spec = COLUMN_SPECS[nextType];
     const nextRollup = command.rollup ?? (nextType === existing.type ? existing.rollup : spec.defaultRollup);
     const baseUpdatedCol: TableColumn = {
       id: existing.id,
-      name: command.name?.trim() ?? existing.name,
+      name: nextName,
       type: nextType,
       width: existing.width,
       rollup: spec.supportedRollups.includes(nextRollup) ? nextRollup : spec.defaultRollup,
-      ...(nextType === 'number' ? { numberFormat: command.numberFormat ?? existing.numberFormat ?? 'plain' } : {}),
+      ...(nextType === 'number' || nextType === 'formula'
+        ? { numberFormat: command.numberFormat ?? existing.numberFormat ?? 'plain' }
+        : {}),
+      ...(nextType === 'formula' ? { formula: command.formula ?? existing.formula ?? '' } : {}),
       ...(nextType === 'select' || nextType === 'multiSelect'
         ? { options: command.options ?? existing.options ?? [] }
         : {}),
@@ -432,9 +440,17 @@ function applyColumnCommand(doc: TableDocument, command: TableCommand): Result<T
         }))
       : doc.views;
 
+    const updatedColumns = doc.columns.map((c) => {
+      if (c.id === existing.id) return converted.column;
+      if (nextName !== existing.name && c.type === 'formula' && c.formula) {
+        return { ...c, formula: rewriteFormulaColumnRename(c.formula, existing.name, nextName) };
+      }
+      return c;
+    });
+
     return success({
       ...doc,
-      columns: doc.columns.map((c) => (c.id === existing.id ? converted.column : c)),
+      columns: updatedColumns,
       views: sanitizedViews,
       rows: sanitizedRows,
     });
@@ -532,6 +548,7 @@ function applyViewCommand(doc: TableDocument, command: TableCommand): Result<Tab
     const view: TableView = {
       ...defaultView(command.name.trim(), command.viewKind, boardCol),
       id: command.id ?? newTableEntityId(),
+      ...(command.boardRowScope ? { boardRowScope: command.boardRowScope } : {}),
     };
     return success({ ...doc, views: [...doc.views, view] });
   }
@@ -542,6 +559,7 @@ function applyViewCommand(doc: TableDocument, command: TableCommand): Result<Tab
     const views = doc.views.map((view) => {
       if (view.id !== command.viewId) return view;
       const nextKind = command.viewKind ?? view.kind;
+      const nextBoardScope = command.boardRowScope ?? view.boardRowScope;
       return {
         ...view,
         name: command.name?.trim() ?? view.name,
@@ -552,6 +570,7 @@ function applyViewCommand(doc: TableDocument, command: TableCommand): Result<Tab
           : nextKind === 'board' && !view.boardColumnId
             ? (doc.columns.find((c) => c.type === 'select')?.id ?? null)
             : view.boardColumnId,
+        ...(nextBoardScope !== undefined ? { boardRowScope: nextBoardScope } : {}),
         filters: command.filters ?? view.filters,
         sorts: command.sorts ?? view.sorts,
         hiddenColumnIds: command.hiddenColumnIds

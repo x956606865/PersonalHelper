@@ -47,6 +47,7 @@ const NUMBER_FORMAT_LABELS: Record<NumberFormat, string> = {
   plain: '普通数值',
   currency: '金额 (¥)',
   percent: '百分比 (%)',
+  progress: '进度条 (%)',
 };
 
 function localTodayIso(): string {
@@ -256,6 +257,23 @@ export function TableCellContextMenu({
           label: '复制单元格内容',
           icon: 'copy',
           onSelect: () => onCopyText?.(checked ? '是' : '否'),
+        },
+      );
+    } else if (col.type === 'formula') {
+      cellEntries.push(
+        {
+          key: 'edit-formula',
+          label: `配置「${col.name}」计算公式…`,
+          icon: 'sparkles',
+          shortcut: '↵',
+          onSelect: () => onStartEdit({ rowId: row.id, columnId: col.id }),
+        },
+        {
+          key: 'copy-formula',
+          label: '复制计算结果',
+          icon: 'copy',
+          disabled: empty,
+          onSelect: () => onCopyText?.(plain),
         },
       );
     } else {
@@ -901,7 +919,7 @@ export function TableHeaderContextMenu({
           </div>
         )}
 
-        {col.type === 'number' && (
+        {(col.type === 'number' || col.type === 'formula') && (
           <>
             <button
               type="button"
@@ -941,6 +959,21 @@ export function TableHeaderContextMenu({
               </div>
             )}
           </>
+        )}
+
+        {col.type === 'formula' && (
+          <button
+            type="button"
+            role="menuitem"
+            className="tbl-ctx-item"
+            onClick={() => {
+              flushAndClose();
+              onOpenColumnManager?.(col.id);
+            }}
+          >
+            <Icon name="sparkles" size={14} />
+            <span className="grow">配置计算公式…</span>
+          </button>
         )}
 
         <button

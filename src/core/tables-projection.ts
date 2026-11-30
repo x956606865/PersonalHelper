@@ -1,4 +1,5 @@
 import type {
+  BoardRowScope,
   CellValue,
   SelectOption,
   TableColumn,
@@ -17,10 +18,12 @@ import {
   matchesFieldFilter,
   resolveOptionMap,
 } from './tables-columns';
+import { evaluateFormulaForRow } from './tables-formula';
 
 export interface ProjectedRow {
   row: TableRow;
   depth: number;
+  ancestorPath: string[];
   hasChildren: boolean;
   childCount: number;
   descendantCount: number;
@@ -59,6 +62,7 @@ export interface ProjectedBoardLane {
 
 export interface TableProjection {
   viewKind: ViewKind;
+  boardRowScope: BoardRowScope;
   visibleColumns: TableColumn[];
   flatRows: ProjectedRow[];
   groups: ProjectedGroup[];
@@ -160,16 +164,41 @@ function resolveGroupBucket(col: TableColumn, row: TableRow): { key: string; lab
   return { key: text, label: text, color: null };
 }
 
-export function projectTableView(doc: TableDocument, view: TableView, searchQuery: string): TableProjection {
+export function projectTableView(
+  doc: TableDocument,
+  view: TableView,
+  searchQuery: string,
+  opts?: { todayIso?: string },
+): TableProjection {
   const columnMap = new Map(doc.columns.map((c) => [c.id, c]));
   const hiddenSet = new Set(view.hiddenColumnIds);
   const visibleColumns = doc.columns.filter((c) => !hiddenSet.has(c.id));
   const needle = searchQuery.trim().toLowerCase();
   const hasFilterOrSearch = needle.length > 0 || view.filters.length > 0;
 
-  const rowMap = new Map(doc.rows.map((r) => [r.id, r]));
+  const formulaCols = doc.columns.filter((c) => c.type === 'formula');
+  const effectiveRows: TableRow[] =
+    formulaCols.length === 0
+      ? doc.rows
+      : doc.rows.map((r) => {
+          const nextCells = { ...r.cells };
+          for (const fc of formulaCols) {
+            const evalRes = evaluateFormulaForRow(fc.formula ?? '', r, doc.columns, {
+              todayIso: opts?.todayIso,
+              visited: new Set([fc.id]),
+            });
+            if (evalRes.ok && evalRes.value !== null) {
+              nextCells[fc.id] = evalRes.value;
+            } else {
+              delete nextCells[fc.id];
+            }
+          }
+          return { ...r, cells: nextCells };
+        });
+
+  const rowMap = new Map(effectiveRows.map((r) => [r.id, r]));
   const childrenMap = new Map<string | null, TableRow[]>();
-  for (const row of doc.rows) {
+  for (const row of effectiveRows) {
     const parentId = row.parentId && rowMap.has(row.parentId) && row.parentId !== row.id ? row.parentId : null;
     const list = childrenMap.get(parentId) ?? [];
     list.push(row);
@@ -211,7 +240,7 @@ export function projectTableView(doc: TableDocument, view: TableView, searchQuer
   // Match evaluation (keep ancestors visible when a descendant matches)
   const directMatch = new Set<string>();
   const visibleRowIds = new Set<string>();
-  for (const row of doc.rows) {
+  for (const row of effectiveRows) {
     if (rowMatchesQueryAndFilters(row, view, needle, doc.columns, columnMap)) {
       directMatch.add(row.id);
       visibleRowIds.add(row.id);
@@ -248,37 +277,64 @@ export function projectTableView(doc: TableDocument, view: TableView, searchQuer
     }
   }
 
-  // DFS flatten respecting collapse for display rows only
+  // DFS flatten respecting collapse for table display rows, plus uncollapsed tree list for board leaf/all scopes (TABLE-R23)
   const flatRows: ProjectedRow[] = [];
+  const allProjectedRows: ProjectedRow[] = [];
   const emitted = new Set<string>();
+  const emittedAll = new Set<string>();
 
-  function walk(parentId: string | null, depth: number) {
+  function buildProjectedItem(
+    row: TableRow,
+    depth: number,
+    index: number,
+    ancestorPath: string[],
+  ): ProjectedRow {
+    const allDirect = childrenMap.get(row.id) ?? [];
+    const descendants = descendantsByRow.get(row.id) ?? [];
+    return {
+      row,
+      depth,
+      ancestorPath,
+      hasChildren: allDirect.length > 0,
+      childCount: allDirect.length,
+      descendantCount: descendants.length,
+      canIndent: index > 0 && view.sorts.length === 0,
+      canOutdent: depth > 0,
+      matchedDirectly: directMatch.has(row.id),
+      rollups: rollupsByRow.get(row.id) ?? {},
+    };
+  }
+
+  function walk(parentId: string | null, depth: number, ancestorPath: string[]) {
     const siblings = (childrenMap.get(parentId) ?? []).filter((r) => visibleRowIds.has(r.id));
     siblings.forEach((row, index) => {
       if (emitted.has(row.id)) return;
       emitted.add(row.id);
       const allDirect = childrenMap.get(row.id) ?? [];
       const visibleChildren = allDirect.filter((c) => visibleRowIds.has(c.id));
-      const descendants = descendantsByRow.get(row.id) ?? [];
-      flatRows.push({
-        row,
-        depth,
-        hasChildren: allDirect.length > 0,
-        childCount: allDirect.length,
-        descendantCount: descendants.length,
-        canIndent: index > 0 && view.sorts.length === 0,
-        canOutdent: depth > 0,
-        matchedDirectly: directMatch.has(row.id),
-        rollups: rollupsByRow.get(row.id) ?? {},
-      });
+      flatRows.push(buildProjectedItem(row, depth, index, ancestorPath));
       const expanded = hasFilterOrSearch ? visibleChildren.length > 0 : !row.collapsed;
       if (expanded && visibleChildren.length > 0) {
-        walk(row.id, Math.min(depth + 1, 8));
+        walk(row.id, Math.min(depth + 1, 8), [...ancestorPath, row.title || '未命名条目']);
       }
     });
   }
 
-  walk(null, 0);
+  function walkAllUncollapsed(parentId: string | null, depth: number, ancestorPath: string[]) {
+    const siblings = (childrenMap.get(parentId) ?? []).filter((r) => visibleRowIds.has(r.id));
+    siblings.forEach((row, index) => {
+      if (emittedAll.has(row.id)) return;
+      emittedAll.add(row.id);
+      const visibleChildren = (childrenMap.get(row.id) ?? []).filter((c) => visibleRowIds.has(c.id));
+      allProjectedRows.push(buildProjectedItem(row, depth, index, ancestorPath));
+      if (visibleChildren.length > 0) {
+        walkAllUncollapsed(row.id, Math.min(depth + 1, 8), [...ancestorPath, row.title || '未命名条目']);
+      }
+    });
+  }
+
+  walk(null, 0, []);
+  walkAllUncollapsed(null, 0, []);
 
   // Grouping (1 or 2 levels): display rows follow collapse state, while summaries aggregate full matched subtrees (#8)
   const groupCols = view.groupBy.map((id) => columnMap.get(id)).filter((c): c is TableColumn => Boolean(c)).slice(0, 2);
@@ -364,7 +420,8 @@ export function projectTableView(doc: TableDocument, view: TableView, searchQuer
     }
   }
 
-  // Board projection
+  // Board projection (TABLE-R23: supports 'root' | 'leaf' | 'all' row scopes)
+  const boardRowScope: BoardRowScope = view.boardRowScope ?? 'root';
   const boardColumn =
     (view.boardColumnId ? columnMap.get(view.boardColumnId) : undefined) ??
     doc.columns.find((c) => c.type === 'select') ??
@@ -372,7 +429,12 @@ export function projectTableView(doc: TableDocument, view: TableView, searchQuer
 
   const boardLanes: ProjectedBoardLane[] = [];
   if (boardColumn && boardColumn.type === 'select') {
-    const cardCandidates = flatRows.filter((item) => item.depth === 0);
+    const cardCandidates =
+      boardRowScope === 'leaf'
+        ? allProjectedRows.filter((item) => !item.hasChildren && item.matchedDirectly)
+        : boardRowScope === 'all'
+          ? allProjectedRows.filter((item) => item.matchedDirectly)
+          : allProjectedRows.filter((item) => item.depth === 0);
     const byOption = new Map<string | null, ProjectedRow[]>();
     for (const opt of boardColumn.options ?? []) byOption.set(opt.id, []);
     byOption.set(null, []);
@@ -402,18 +464,19 @@ export function projectTableView(doc: TableDocument, view: TableView, searchQuer
     }
   }
 
-  const matchedRows = doc.rows.filter((r) => directMatch.has(r.id));
+  const matchedRows = effectiveRows.filter((r) => directMatch.has(r.id));
   const footerSummaries = computeSummariesForRows(matchedRows, doc.columns, parentIdsWithChildren);
 
   return {
     viewKind: view.kind,
+    boardRowScope,
     visibleColumns,
     flatRows,
     groups,
     boardColumn,
     boardLanes,
     footerSummaries,
-    totalRowCount: doc.rows.length,
+    totalRowCount: effectiveRows.length,
     matchedRowCount: directMatch.size,
   };
 }

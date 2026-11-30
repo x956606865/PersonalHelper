@@ -140,7 +140,7 @@ export function TablesBoard({
 
               <div className="tbl-board-cards">
                 {lane.rows.map((item) => {
-                  const { row, hasChildren, childCount, rollups } = item;
+                  const { row, ancestorPath, hasChildren, childCount, rollups } = item;
                   const active = selectedRowId === row.id;
                   const isDragging = dragCardId === row.id;
                   const cardDropSide =
@@ -204,6 +204,11 @@ export function TablesBoard({
                         <span aria-hidden="true" className="tbl-board-drop-line is-after">
                           <span className="tbl-drop-seam-dot" />
                         </span>
+                      )}
+                      {ancestorPath.length > 0 && (
+                        <div className="tbl-board-crumb ellipsis" title={ancestorPath.join(' / ')}>
+                          {ancestorPath.join(' / ')}
+                        </div>
                       )}
                       <div className="tbl-board-card-top">
                         <span className="tbl-board-grip" aria-hidden="true">

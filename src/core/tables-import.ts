@@ -275,6 +275,13 @@ function coerceTextIntoColumn(
       return trimmed.slice(0, 4000);
     case 'text':
       return rawText.slice(0, 4000);
+    case 'rating': {
+      if (/^★+$/.test(trimmed)) return Math.min(5, trimmed.length);
+      const n = Number(trimmed);
+      return Number.isFinite(n) && n >= 1 ? Math.min(5, Math.round(n)) : null;
+    }
+    case 'formula':
+      return null;
   }
 }
 

@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 import { parseFragment, type DefaultTreeAdapterMap } from 'parse5';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { newTableEntityId } from '../src/contracts/tables';
-import { createStarterTable } from '../src/core/tables-commands';
+import { applyTableCommand, createStarterTable } from '../src/core/tables-commands';
 import { projectTableView } from '../src/core/tables-projection';
 import { TablesGrid, TablesBatchBar } from '../src/renderer/pages/tables-grid';
 import { TableViewContextMenu } from '../src/renderer/pages/tables-context-menu';
@@ -418,6 +418,76 @@ describe('Tables UI components: multi-level hierarchy, board, drawer, CSP, and n
     assert.ok(textEditingGridHtml.includes('tbl-text-popover-area'), 'Text cell opens multiline textarea popover');
     assert.ok(textEditingGridHtml.includes('展开长文编辑'), 'Text cell popover offers full-size reader/writer dialog');
 
+    // TABLE-R23..R25: Board scope switcher + parent breadcrumb, 5-star rating, zero-inline-style progress bar & formula column
+    let m3Doc = doc;
+    const ratingColId = newTableEntityId();
+    const progColId = newTableEntityId();
+    const fxColId = newTableEntityId();
+    for (const cmd of [
+      { kind: 'column.add' as const, id: ratingColId, name: '推荐度', type: 'rating' as const },
+      { kind: 'column.add' as const, id: progColId, name: '完成度', type: 'number' as const, numberFormat: 'progress' as const },
+      {
+        kind: 'column.add' as const,
+        id: fxColId,
+        name: '月均成本',
+        type: 'formula' as const,
+        numberFormat: 'currency' as const,
+        formula: 'round({年度开销} / 12, 2)',
+      },
+      { kind: 'row.updateCell' as const, rowId: icloudRow.id, columnId: ratingColId, value: 4 },
+      { kind: 'row.updateCell' as const, rowId: icloudRow.id, columnId: progColId, value: 65 },
+    ]) {
+      const r = applyTableCommand(m3Doc, cmd, '2026-11-30T10:00:00.000Z');
+      assert.ok(r.ok);
+      m3Doc = r.value;
+    }
+    const m3GridProj = projectTableView(m3Doc, m3Doc.views[0]!, '');
+    const m3GridHtml = renderToStaticMarkup(
+      <TablesGrid
+        doc={m3Doc}
+        view={m3Doc.views[0]!}
+        projection={m3GridProj}
+        selectedRowId={null}
+        activeCell={null}
+        editingCell={null}
+        onFocusCell={() => {}}
+        onStartEdit={() => {}}
+        onStopEdit={() => {}}
+        onCommand={() => {}}
+        onOpenRow={() => {}}
+        onOpenLink={() => {}}
+      />,
+    );
+    assert.ok(m3GridHtml.includes('tbl-rating-stars'), 'TABLE-R24: renders interactive 5-star rating group');
+    assert.ok(m3GridHtml.includes('tbl-progress-track') && m3GridHtml.includes('tbl-prog-13'), 'TABLE-R24: renders quantized capsule progress bar (65% -> step 13)');
+    assert.ok(m3GridHtml.includes('¥68'), 'TABLE-R25: renders evaluated formula result in grid');
+
+    const m3BoardView = { ...m3Doc.views.find((v) => v.kind === 'board')!, boardRowScope: 'leaf' as const };
+    const m3BoardProj = projectTableView(m3Doc, m3BoardView, '');
+    const m3BoardToolbarHtml = renderToStaticMarkup(
+      <TablesToolbar
+        doc={m3Doc}
+        view={m3BoardView}
+        projection={m3BoardProj}
+        searchQuery=""
+        onSearchChange={() => {}}
+        onCommand={() => {}}
+      />,
+    );
+    assert.ok(m3BoardToolbarHtml.includes('看板卡片层级粒度'), 'TABLE-R23: board toolbar renders row scope segmented switcher');
+    assert.ok(m3BoardToolbarHtml.includes('末级子项'), 'TABLE-R23: board toolbar includes leaf scope option');
+
+    const m3BoardHtml = renderToStaticMarkup(
+      <TablesBoard
+        doc={m3Doc}
+        projection={m3BoardProj}
+        selectedRowId={null}
+        onCommand={() => {}}
+        onOpenRow={() => {}}
+      />,
+    );
+    assert.ok(m3BoardHtml.includes('tbl-board-crumb'), 'TABLE-R23: leaf board cards display parent ancestor breadcrumb');
+
     for (const html of [
       toolbarClosedHtml,
       toolbarOpenHtml,
@@ -428,6 +498,9 @@ describe('Tables UI components: multi-level hierarchy, board, drawer, CSP, and n
       viewMenuHtml,
       colDialogHtml,
       textEditingGridHtml,
+      m3GridHtml,
+      m3BoardToolbarHtml,
+      m3BoardHtml,
     ]) {
       const frag = parseFragment(html);
       walkElements(frag.childNodes, (el) => {

@@ -18,11 +18,24 @@ export type BuiltinTableTemplateId = typeof builtinTableTemplates[number];
 export const tagColors = ['sakura', 'amber', 'emerald', 'sky', 'violet', 'slate', 'coral', 'teal'] as const;
 export type TagColor = typeof tagColors[number];
 
-export const columnTypes = ['text', 'number', 'select', 'multiSelect', 'checkbox', 'date', 'url'] as const;
+export const columnTypes = [
+  'text',
+  'number',
+  'select',
+  'multiSelect',
+  'checkbox',
+  'date',
+  'url',
+  'rating',
+  'formula',
+] as const;
 export type ColumnType = typeof columnTypes[number];
 
-export const numberFormats = ['plain', 'currency', 'percent'] as const;
+export const numberFormats = ['plain', 'currency', 'percent', 'progress'] as const;
 export type NumberFormat = typeof numberFormats[number];
+
+export const boardRowScopes = ['root', 'leaf', 'all'] as const;
+export type BoardRowScope = typeof boardRowScopes[number];
 
 export const rollupModes = ['none', 'count', 'filled', 'checkedPercent', 'sum', 'avg', 'min', 'max'] as const;
 export type RollupMode = typeof rollupModes[number];
@@ -49,6 +62,7 @@ export const tableColumnSchema = z.strictObject({
   width: z.number().int().min(96).max(560),
   rollup: z.enum(rollupModes),
   numberFormat: z.enum(numberFormats).optional(),
+  formula: z.string().max(400).optional(),
   options: z.array(selectOptionSchema).max(80).optional(),
 });
 export type TableColumn = z.infer<typeof tableColumnSchema>;
@@ -99,6 +113,7 @@ export const tableViewSchema = z.strictObject({
   kind: z.enum(viewKinds),
   groupBy: z.array(taskIdSchema).max(2),
   boardColumnId: taskIdSchema.nullable(),
+  boardRowScope: z.enum(boardRowScopes).optional(),
   filters: z.array(viewFilterSchema).max(16),
   sorts: z.array(viewSortSchema).max(6),
   hiddenColumnIds: z.array(taskIdSchema).max(60),
@@ -197,6 +212,7 @@ export const tableCommandSchema = z.discriminatedUnion('kind', [
     name: z.string().trim().min(1).max(60),
     type: z.enum(columnTypes),
     numberFormat: z.enum(numberFormats).optional(),
+    formula: z.string().max(400).optional(),
     beforeColumnId: taskIdSchema.nullable().optional(),
   }),
   z.strictObject({
@@ -206,6 +222,7 @@ export const tableCommandSchema = z.discriminatedUnion('kind', [
     type: z.enum(columnTypes).optional(),
     rollup: z.enum(rollupModes).optional(),
     numberFormat: z.enum(numberFormats).optional(),
+    formula: z.string().max(400).optional(),
     options: z.array(selectOptionSchema).max(80).optional(),
   }),
   z.strictObject({
@@ -237,6 +254,7 @@ export const tableCommandSchema = z.discriminatedUnion('kind', [
     name: z.string().trim().min(1).max(50),
     viewKind: z.enum(viewKinds),
     boardColumnId: taskIdSchema.nullable().optional(),
+    boardRowScope: z.enum(boardRowScopes).optional(),
   }),
   z.strictObject({
     kind: z.literal('view.update'),
@@ -245,6 +263,7 @@ export const tableCommandSchema = z.discriminatedUnion('kind', [
     viewKind: z.enum(viewKinds).optional(),
     groupBy: z.array(taskIdSchema).max(2).optional(),
     boardColumnId: taskIdSchema.nullable().optional(),
+    boardRowScope: z.enum(boardRowScopes).optional(),
     filters: z.array(viewFilterSchema).max(16).optional(),
     sorts: z.array(viewSortSchema).max(6).optional(),
     hiddenColumnIds: z.array(taskIdSchema).max(60).optional(),

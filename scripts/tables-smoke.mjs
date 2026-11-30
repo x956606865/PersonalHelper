@@ -628,6 +628,77 @@ try {
   await icloudCheckRow.locator('td.tbl-col-tail').click();
   assert.equal(await page.locator('td.tbl-td.is-focused').count(), 0, 'Clicking blank tail area clears cell focus');
 
+  // 6e. Tables V2 M3 (TABLE-R23..R25): Rating stars, zero-inline-style progress bar, formula column & board leaf/all row scopes!
+  await page.getByRole('button', { name: '字段与汇总' }).click();
+  const m3Dlg = page.getByRole('dialog');
+
+  // Add '推荐指数' (rating)
+  await m3Dlg.getByLabel('新字段名称').fill('推荐指数');
+  await m3Dlg.getByLabel('新字段类型').selectOption('rating');
+  await m3Dlg.getByRole('button', { name: '新增字段' }).click();
+
+  // Add '配置进度' (number -> progress + avg rollup)
+  await m3Dlg.getByLabel('新字段名称').fill('配置进度');
+  await m3Dlg.getByLabel('新字段类型').selectOption('number');
+  await m3Dlg.getByRole('button', { name: '新增字段' }).click();
+  await m3Dlg.getByRole('group', { name: '配置进度 数字格式' }).getByRole('button', { name: '进度条 (%)' }).click();
+  await m3Dlg.getByLabel('配置进度 汇总方式').selectOption('avg');
+
+  // Add '折合月均' (formula -> currency + round({年度开销} / 12, 2))
+  await m3Dlg.getByLabel('新字段名称').fill('折合月均');
+  await m3Dlg.getByLabel('新字段类型').selectOption('formula');
+  await m3Dlg.getByRole('button', { name: '新增字段' }).click();
+  await m3Dlg.getByRole('group', { name: '折合月均 数字格式' }).getByRole('button', { name: '金额 (¥)' }).click();
+  await m3Dlg.getByLabel('折合月均 公式表达式').fill('round({年度开销} / 12, 2)');
+  await m3Dlg.getByRole('button', { name: '保存公式' }).click();
+  await page.screenshot({ path: path.join(shots, '28-m3-formula-column-inspector.png') });
+  await m3Dlg.getByRole('button', { name: '完成', exact: true }).click();
+
+  // Click stars directly in grid & fill progress percentages, then scroll right to view all 3 new M3 columns!
+  const onePwdRow = page.locator('tr.tbl-row').filter({ hasText: '1Password 个人版' });
+  await icloudCheckRow.getByRole('button', { name: '推荐指数 5 星' }).scrollIntoViewIfNeeded();
+  await icloudCheckRow.getByRole('button', { name: '推荐指数 5 星' }).click();
+  await onePwdRow.getByRole('button', { name: '推荐指数 4 星' }).click();
+  await page.locator('tr.tbl-row').filter({ hasText: '数字订阅与云服务总览' }).getByText('★ 4.5').waitFor();
+
+  const progColId = await page.locator('th.tbl-th').filter({ hasText: '配置进度' }).getAttribute('data-col-id');
+  await icloudCheckRow.locator(`td[data-cell-col="${progColId}"]`).dblclick();
+  await page.getByLabel('编辑 配置进度').fill('80');
+  await page.getByLabel('编辑 配置进度').press('Enter');
+  await onePwdRow.locator(`td[data-cell-col="${progColId}"]`).dblclick();
+  await page.getByLabel('编辑 配置进度').fill('100');
+  await page.getByLabel('编辑 配置进度').press('Enter');
+
+  // Verify formula column evaluated values & parent rollup ('¥68', '¥21.5', parent '¥106')
+  await page.locator('th.tbl-th').filter({ hasText: '折合月均' }).scrollIntoViewIfNeeded();
+  await icloudCheckRow.getByText('¥68').waitFor();
+  await onePwdRow.getByText('¥21.5').waitFor();
+  await page.locator('tr.tbl-row').filter({ hasText: '数字订阅与云服务总览' }).getByText('¥106').waitFor();
+  await page.locator('.tbl-col-tail').first().click();
+  await checkNoCspViolations();
+  await page.screenshot({ path: path.join(shots, '27-m3-rating-progress-formula-grid.png') });
+
+  // TABLE-R23: Switch to Kanban board view -> switch scope to '末级子项' -> verify parent crumbs & export sync!
+  await page.getByRole('tab', { name: '状态看板' }).click();
+  const scopeGroup = page.getByRole('group', { name: '看板卡片层级粒度' });
+  await scopeGroup.waitFor();
+  await scopeGroup.getByRole('button', { name: '末级子项' }).click();
+  await page.locator('.tbl-board-card').filter({ hasText: 'iCloud+ 2TB 家庭共享' }).locator('.tbl-board-crumb').filter({ hasText: '数字订阅与云服务总览' }).waitFor();
+  assert.equal(
+    await page.locator('.tbl-board-card-title').filter({ hasText: '数字订阅与云服务总览' }).count(),
+    0,
+    'TABLE-R23: parent container card hidden in leaf scope',
+  );
+  await page.getByRole('button', { name: '导出' }).click();
+  await page.getByRole('menu', { name: '导出当前视图' }).getByRole('menuitem', { name: /复制 Markdown 表格/ }).click();
+  await page.getByText('已复制 Markdown 表格到剪贴板').waitFor();
+  const leafBoardMd = await app.evaluate(({ clipboard }) => clipboard.readText());
+  assert.ok(
+    leafBoardMd.includes('1Password 个人版') && !leafBoardMd.includes('| 数字订阅与云服务总览 |'),
+    'TABLE-R23: board Markdown export matches leaf scope',
+  );
+  await page.screenshot({ path: path.join(shots, '29-m3-board-leaf-scope.png') });
+
   // 7. Also verify Git Stash UI for Review #4 (dual ^2 staged snapshot) & #11 (missing empty .gitkeep) with real screenshots!
   const gitEnv = {
     ...process.env,

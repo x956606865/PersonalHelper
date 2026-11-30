@@ -455,6 +455,21 @@ export function TablesGrid({
       return;
     }
 
+    if (!e.metaKey && !e.ctrlKey && !e.altKey && activeCell.columnId !== 'title') {
+      const col = cols.find((c) => c.id === activeCell.columnId);
+      if (col?.type === 'rating' && ['0', '1', '2', '3', '4', '5'].includes(e.key)) {
+        e.preventDefault();
+        const num = Number(e.key);
+        onCommand({
+          kind: 'row.updateCell',
+          rowId: currentItem.row.id,
+          columnId: col.id,
+          value: num === 0 ? null : num,
+        });
+        return;
+      }
+    }
+
     if (e.key === ' ' && activeCell.columnId !== 'title') {
       const col = cols.find((c) => c.id === activeCell.columnId);
       if (col?.type === 'checkbox') {
@@ -759,7 +774,7 @@ export function TablesGrid({
                 if (isEditing) return;
                 setContextMenu(null);
                 gridRef.current?.focus({ preventScroll: true });
-                if (isFocused && col.type !== 'checkbox') {
+                if (isFocused && col.type !== 'checkbox' && col.type !== 'rating') {
                   onStartEdit({ rowId: row.id, columnId: col.id });
                 } else {
                   onFocusCell({ rowId: row.id, columnId: col.id });
@@ -769,7 +784,9 @@ export function TablesGrid({
                 }
               }}
               onDoubleClick={() => {
-                if (!isEditing && col.type !== 'checkbox') onStartEdit({ rowId: row.id, columnId: col.id });
+                if (!isEditing && col.type !== 'checkbox' && col.type !== 'rating') {
+                  onStartEdit({ rowId: row.id, columnId: col.id });
+                }
               }}
               onContextMenu={(e) => openCellContextMenu(e, row.id, col.id)}
             >
@@ -779,6 +796,7 @@ export function TablesGrid({
                 <CellInlineEditor
                   rowId={row.id}
                   column={col}
+                  allColumns={doc.columns}
                   value={row.cells[col.id]}
                   onCommand={onCommand}
                   onDone={() => {
@@ -802,6 +820,11 @@ export function TablesGrid({
                   value={row.cells[col.id]}
                   rollupText={hasChildren ? rollups[col.id] : undefined}
                   onToggleCheckbox={(next) => {
+                    onFocusCell({ rowId: row.id, columnId: col.id });
+                    gridRef.current?.focus({ preventScroll: true });
+                    onCommand({ kind: 'row.updateCell', rowId: row.id, columnId: col.id, value: next });
+                  }}
+                  onSetRating={(next) => {
                     onFocusCell({ rowId: row.id, columnId: col.id });
                     gridRef.current?.focus({ preventScroll: true });
                     onCommand({ kind: 'row.updateCell', rowId: row.id, columnId: col.id, value: next });
@@ -1153,7 +1176,7 @@ export function TablesGrid({
                   <td
                     key={col.id}
                     data-col-track={col.id}
-                    className={`tbl-td ${colCls} tbl-summary-cell${col.type === 'number' ? ' is-num' : ''} num${effectiveDragColId === col.id ? ' is-col-dragging' : ''}${colSeamCls ? ' has-col-seam' : ''}`}
+                    className={`tbl-td ${colCls} tbl-summary-cell${(col.type === 'number' || col.type === 'formula') && col.numberFormat !== 'progress' ? ' is-num' : ''} num${effectiveDragColId === col.id ? ' is-col-dragging' : ''}${colSeamCls ? ' has-col-seam' : ''}`}
                   >
                     {colSeamCls && <span aria-hidden="true" className={`tbl-col-drop-seam-track ${colSeamCls}`} />}
                     {summary ? (
@@ -1235,14 +1258,15 @@ export function TablesBatchBar({
   onBatchHierarchy: (direction: 'indent' | 'outdent') => void;
   onBatchDelete: () => void;
 }) {
-  const [selectedField, setSelectedField] = useState<FieldTarget>(() => doc.columns[0]?.id ?? 'title');
+  const editableCols = doc.columns.filter((c) => c.type !== 'formula');
+  const [selectedField, setSelectedField] = useState<FieldTarget>(() => editableCols[0]?.id ?? 'title');
   const [rawVal, setRawVal] = useState('');
 
   const resolvedField: FieldTarget =
-    selectedField === 'title' || doc.columns.some((c) => c.id === selectedField)
+    selectedField === 'title' || editableCols.some((c) => c.id === selectedField)
       ? selectedField
-      : (doc.columns[0]?.id ?? 'title');
-  const col = resolvedField === 'title' ? null : doc.columns.find((c) => c.id === resolvedField) ?? null;
+      : (editableCols[0]?.id ?? 'title');
+  const col = resolvedField === 'title' ? null : editableCols.find((c) => c.id === resolvedField) ?? null;
 
   const applyBatchValue = () => {
     let val: CellValue;
@@ -1254,6 +1278,8 @@ export function TablesBatchBar({
       val = rawVal || null;
     } else if (col.type === 'multiSelect') {
       val = rawVal ? [rawVal] : [];
+    } else if (col.type === 'rating') {
+      val = rawVal ? Number(rawVal) : null;
     } else {
       val = rawVal;
     }
@@ -1277,11 +1303,11 @@ export function TablesBatchBar({
           onChange={(e) => {
             const nextField = e.target.value as FieldTarget;
             setSelectedField(nextField);
-            const nextCol = doc.columns.find((c) => c.id === nextField);
+            const nextCol = editableCols.find((c) => c.id === nextField);
             setRawVal(nextCol?.type === 'checkbox' ? 'true' : '');
           }}
         >
-          {doc.columns.map((c) => (
+          {editableCols.map((c) => (
             <option key={c.id} value={c.id}>
               {c.name}
             </option>
@@ -1298,6 +1324,20 @@ export function TablesBatchBar({
           >
             <option value="true">设为已勾选</option>
             <option value="false">设为未勾选</option>
+          </select>
+        ) : col?.type === 'rating' ? (
+          <select
+            className="select compact-select"
+            aria-label="批量字段值"
+            value={rawVal}
+            onChange={(e) => setRawVal(e.target.value)}
+          >
+            <option value="">清空评分</option>
+            {[5, 4, 3, 2, 1].map((n) => (
+              <option key={n} value={String(n)}>
+                {'★'.repeat(n)} ({n} 星)
+              </option>
+            ))}
           </select>
         ) : col?.type === 'select' || col?.type === 'multiSelect' ? (
           <select
@@ -1400,12 +1440,21 @@ function ColumnHeaderCell({
   const colCls = `tbl-col-${safeCssToken(column.id)}`;
   const typeBadge: Record<TableColumn['type'], string> = {
     text: 'Aa',
-    number: column.numberFormat === 'currency' ? '¥' : column.numberFormat === 'percent' ? '%' : '#',
+    number:
+      column.numberFormat === 'currency'
+        ? '¥'
+        : column.numberFormat === 'percent'
+          ? '%'
+          : column.numberFormat === 'progress'
+            ? '进度'
+            : '#',
     select: '单选',
     multiSelect: '多选',
     checkbox: '✓',
     date: '日期',
     url: '链接',
+    rating: '★',
+    formula: 'fx',
   };
   return (
     <th

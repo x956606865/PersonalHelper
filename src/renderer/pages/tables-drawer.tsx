@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { TableColumn, TableCommand, TableDocument, TableRow } from '../../contracts/tables';
+import { evaluateFormulaForRow } from '../../core/tables-formula';
 import { Icon } from '../components/icon';
 import { Dialog } from '../components/ui';
 import { CellDisplay, CellInlineEditor } from './tables-cell';
@@ -135,6 +136,7 @@ export function TablesDrawer({
                 key={col.id}
                 row={row}
                 column={col}
+                allColumns={doc.columns}
                 editing={editingColId === col.id}
                 onStartEdit={() => setEditingColId(col.id)}
                 onStopEdit={() => setEditingColId(null)}
@@ -271,6 +273,7 @@ export function TablesDrawer({
 function DrawerFieldRow({
   row,
   column,
+  allColumns,
   editing,
   onStartEdit,
   onStopEdit,
@@ -280,6 +283,7 @@ function DrawerFieldRow({
 }: {
   row: TableRow;
   column: TableColumn;
+  allColumns: readonly TableColumn[];
   editing: boolean;
   onStartEdit: () => void;
   onStopEdit: () => void;
@@ -287,20 +291,31 @@ function DrawerFieldRow({
   onOpenLink: (url: string) => void;
   onOpenLongText?: (draft: string) => void;
 }) {
+  const displayValue =
+    column.type === 'formula'
+      ? (() => {
+          const res = evaluateFormulaForRow(column.formula ?? '', row, allColumns, {
+            visited: new Set([column.id]),
+          });
+          return res.ok ? res.value : null;
+        })()
+      : row.cells[column.id];
+
   return (
     <div className="tbl-drawer-field">
       <span className="tbl-drawer-field-name ellipsis" title={column.name}>{column.name}</span>
       <div
         className="tbl-drawer-field-val"
         onClick={() => {
-          if (!editing && column.type !== 'checkbox') onStartEdit();
+          if (!editing && column.type !== 'checkbox' && column.type !== 'rating') onStartEdit();
         }}
       >
         {editing ? (
           <CellInlineEditor
             rowId={row.id}
             column={column}
-            value={row.cells[column.id]}
+            allColumns={allColumns}
+            value={displayValue}
             onCommand={onCommand}
             onDone={onStopEdit}
             onOpenLongText={onOpenLongText}
@@ -308,8 +323,11 @@ function DrawerFieldRow({
         ) : (
           <CellDisplay
             column={column}
-            value={row.cells[column.id]}
+            value={displayValue}
             onToggleCheckbox={(next) =>
+              onCommand({ kind: 'row.updateCell', rowId: row.id, columnId: column.id, value: next })
+            }
+            onSetRating={(next) =>
               onCommand({ kind: 'row.updateCell', rowId: row.id, columnId: column.id, value: next })
             }
             onOpenLink={onOpenLink}

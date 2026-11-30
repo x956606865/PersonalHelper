@@ -2,7 +2,7 @@
 
 - Workstream ID：`FTR-2026-11-30-tables-v2`
 - 创建日期：2026-11-30
-- 当前进度：M1（已完成） · M2（已完成） · M3（待开始） · M4（待开始）
+- 当前进度：M1（已完成） · M2（已完成） · M3（已完成） · M4（待开始）
 
 ## 背景（为什么要做）
 
@@ -53,8 +53,22 @@
 - `src/main/tables-store.ts`、`src/main/tables-host.ts`、`src/client/tables-client.ts`、`src/mocks/tables.ts`：`userData/tables/templates.json` 原子存储与 CSV/模板建表。
 - `src/renderer/pages/tables*.tsx`、`tables.css`：工具栏「导入 CSV」弹窗、网格 `⌘V` 区域粘贴、多行连选（含 `Shift` 范围选）+ 底部浮动批量操作栏、6 类内置模板 + 自定义模板卡片选择器与「另存为模板」弹窗。
 
-### M3～M4 预告范围（在各自阶段启动前细化）
-- **M3（看板层级粒度与轻量进阶列）**：`TableView.boardRowScope`（`root` / `leaf` / `all`）、`rating` 星级列、百分比胶囊进度条、`src/core/tables-formula.ts` 安全四则与日期差求值器。
+### M3 范围（看板层级粒度、星级评分列、胶囊进度条与轻量公式列）
+- `docs/modules/tables.md`：补充 `TABLE-R23`～`TABLE-R25` 需求条目，同步扩展 `TABLE-R3` 列类型清单。
+- `src/contracts/tables.ts`：
+  - 新增看板卡片层级粒度枚举 `boardRowScopes = ['root', 'leaf', 'all']`（`TableView.boardRowScope` 可选以完全向后兼容既有 JSON 表文件，缺省等价 `'root'`）；
+  - 扩展 `columnTypes` 增加 `'rating'`（1～5 星评分）与 `'formula'`（同行轻量公式）；
+  - 扩展 `numberFormats` 增加 `'progress'`（0～100% 胶囊进度条展示，供 `number` 与数值型 `formula` 列共用）；
+  - 扩展 `TableColumn`、`column.add`、`column.update` 支持可选 `formula?: string`。
+- `src/core/tables-formula.ts`（新增）：零 `eval` / 零 `new Function` 的纯函数词法扫描与递归下降求值器，支持 `{列名}` 引用、`+ - * /` 与括号优先级、`round` / `min` / `max` / `abs` / `ifEmpty`、`daysUntil({日期列})` 与 `daysBetween({开始日期}, {结束日期})`、全空引用自动返回 `null`（不污染父行 `汇总` 与 `avg`）、除零安全返回 `null`、跨公式列循环依赖检测以及重命名列时的公式引用自动同步。
+- `src/core/tables-columns.ts`、`src/core/tables-commands.ts`、`src/core/tables-projection.ts`、`src/core/tables-import.ts`：
+  - 注册 `rating` 与 `formula` 列规格、星级格式化与 `avg` Rollup、投影前置同行公式求值、`ancestorPath` 与 `boardRowScope` 三档看板卡片筛选及 Markdown/CSV 同步导出。
+- `src/renderer/pages/tables-toolbar.tsx`、`tables-board.tsx`、`tables-cell.tsx`、`tables-grid.tsx`、`tables-context-menu.tsx`、`tables.css`：
+  - 看板工具栏提供「仅顶层 / 末级子项 / 平铺全部」分段切换，子项卡片展示父级路径面包屑；
+  - 单元格提供 1～5 星直点评分与数字键 `1`～`5` 快捷打分、零内联样式 20 档圆角胶囊进度条（`progress` 格式与父行复选进度胶囊）；
+  - 「字段与汇总」检视器、表头右键菜单与公式单元格提供公式表达式编辑、一键插入 `{字段}` 胶囊与实时语法校验提示。
+
+### M4 预告范围（在阶段启动前细化）
 - **M4（工作台联动与大表虚拟滚动）**：`projects.tsx` 展示关联表格入口、表格行派发至 `tasks` 模块、`tables-grid.tsx` 视口行虚拟裁剪。
 
 ---
@@ -97,11 +111,21 @@
 - **回归风险点与缓解**：① `⌘V` 粘贴监听自动避让 `<input>` / `<textarea>` / `<select>` / `[contenteditable]` 原生编辑；② `Shift + 点击` 连选在调度 `setCheckedRowIds` 前提前捕获不可变锚点 `anchorId`，避免 React 19 批处理期间 `ref` 覆盖导致区间退化；③ 批量删除自动调用 `countBatchDeleteImpact` 检测未勾选后代子行并弹出确认提示，且所有批量写入/粘贴/CSV 追加均支持单步 `⌘Z` 撤销。
 - **验证记录**：`tsc --noEmit` 0 错误；`node scripts/test-contracts.mjs` **493/493 通过**；打包版 `node scripts/tables-smoke.mjs` 全量通过并逐张核验 `20-m2-multi-select-batch-bar.png`、`21-m2-csv-import-dialog.png`、`22-m2-template-gallery-dialog.png`（0 CSP 违规，0 单边色条）。
 
-### M3：看板层级粒度、评分列、进度条与轻量公式列（待开始）
+### M3：看板层级粒度、评分列、进度条与轻量公式列（已完成）
 
-1. 为看板视图增加 `仅顶层 / 仅末级子项 / 平铺全部` 粒度切换并同步更新导出口径。
-2. 在 `COLUMN_SPECS` 注册 `rating`（1～5 星）列与百分比/完成率胶囊进度条显示选项。
-3. 实现零 `eval` 的轻量递归下降算术与日期差求值器（支持 `{列名}` 四则运算与 `daysUntil({日期列})`），接入父行与分组 Rollup。
+1. **需求细化与失败单测先行**
+   - 在 `docs/modules/tables.md` 补充 `TABLE-R23`～`TABLE-R25`，在 `tests/tables-core.test.ts` 与 `tests/tables-layout.test.tsx` 先补齐 `boardRowScope`（`root` / `leaf` / `all`）看板过滤与导出、`rating` 1～5 星校验与均值汇总、`progress` 胶囊进度条渲染及 `tables-formula.ts` 四则/日期差/空值透传/防环/改名同步的失败单测。
+2. **契约、安全公式求值器与核心投影实现**
+   - 新增 `src/core/tables-formula.ts`，扩展 `tables.ts`、`tables-columns.ts`、`tables-commands.ts`、`tables-projection.ts`、`tables-import.ts`，在投影入口统一完成同行公式求值并接入排序、筛选、分组、父行/表尾 Rollup 及看板三档粒度。
+3. **前端看板粒度、星级评分、胶囊进度条与公式编辑 UI 实现**
+   - 在看板工具栏与卡片中接入粒度切换及父路径面包屑；实现零内联样式的交互式 5 星评分组件与 20 档量化胶囊进度条；在字段检视器、列头右键菜单与公式格弹窗接入公式编辑与一键插入字段胶囊。
+4. **全量编译、打包与 M3 端到端真实截图验收**
+   - 运行 `tsc --noEmit`、`node scripts/test-contracts.mjs`、`node scripts/build.mjs`、`node scripts/package.mjs` 与扩展后的 `node scripts/tables-smoke.mjs`，亲自核验 M3 新增截图。
+
+#### M3 实施结果
+- **改动影响面**：新增 `src/core/tables-formula.ts`（纯词法扫描与递归下降求值器，零 `eval` / 零 `new Function`，支持 `{列名}`、`+ - * / ()`、`round` / `min` / `max` / `abs` / `ifEmpty`、`daysUntil` / `daysBetween`、循环依赖阻断与列改名引用同步）；扩展 `src/contracts/tables.ts`（`rating` / `formula` 列类型、`progress` 数字格式、可选 `boardRowScope` 与 `formula`）、`src/core/tables-columns.ts`、`src/core/tables-commands.ts`、`src/core/tables-projection.ts`、`src/core/tables-import.ts` 及前端 `tables-cell.tsx`、`tables-grid.tsx`、`tables-drawer.tsx`、`tables-toolbar.tsx`、`tables-board.tsx`、`tables-context-menu.tsx`、`tables.css`。零数据库变更，零外部新增依赖。
+- **回归风险点与缓解**：① `TableView.boardRowScope` 与 `TableColumn.formula` 在 `z.strictObject` 中均设为 `.optional()`，老版本已落盘 JSON 文件无需任何迁移即可直接解析；② 看板 `leaf` 与 `all` 粒度使用独立的非折叠树前序遍历（`walkAllUncollapsed`），避免表格视图折叠父行导致看板子项卡片消失；③ 公式行内引用全为空时返回 `null`，保证父行自动让位展示子项 `汇总` 而不被 `0` 覆盖或稀释 `avg`；④ 工具栏右侧操作区统一收拢进 `.tbl-toolbar-right` 并收敛搜索框宽度，确保看板增加粒度分段开关后仍稳定单行展示且导出浮层永不被左侧目录遮挡。
+- **验证记录**：`tsc --noEmit` 0 错误；`node scripts/test-contracts.mjs` **498/498 通过**；打包版 `node scripts/tables-smoke.mjs` 全量跑通并逐张核验 `18-m1-export-dropdown-menu.png`、`27-m3-rating-progress-formula-grid.png`、`28-m3-formula-column-inspector.png`、`29-m3-board-leaf-scope.png`（0 CSP 违规，0 单边色条）。
 
 ### M4：跨模块工作台联动与大表虚拟滚动（待开始）
 
@@ -124,10 +148,10 @@
 - [x] 多行连选与浮动批量操作栏
 - [x] 内置日常场景模板与另存为模板
 
-### M3（待开始）
-- [ ] 看板层级粒度切换（顶层 / 末级子项 / 平铺全部）
-- [ ] 星级评分列（`rating`）与胶囊进度条渲染
-- [ ] 轻量同行四则运算与日期差公式列（`formula`）
+### M3（已完成）
+- [x] 看板层级粒度切换（顶层 / 末级子项 / 平铺全部）与导出同步
+- [x] 星级评分列（`rating`）与零内联样式胶囊进度条（`progress`）渲染
+- [x] 轻量同行四则运算与日期差公式列（`formula`）及公式配置器
 
 ### M4（待开始）
 - [ ] 项目页关联表格入口与表格行一键转今日待办
@@ -158,3 +182,4 @@
 - 2026-11-30：继续收拢工具栏导出入口并下放列配置到表头右键菜单（`TABLE-R12` 更新 + `TABLE-R19`）——① 将工具栏原本并排的「复制 MD」「CSV」收拢为统一的「导出」下拉菜单（含复制 Markdown、导出 `.csv` 文件与复制 CSV 文本）；② 支持在任意列标题 `<th>` 右键直接修改列名、字段类型、数字格式、父行/底部汇总方式、唤起单选/多选选项与配色管理、升/降序排序、按列分组、在左/右侧插入新列（扩展 `column.add.beforeColumnId` 原子插入）、左右移列、隐藏/恢复隐藏列及删除列。
 - 2026-11-30：启动 M2（`TABLE-R20`～`TABLE-R22`）——① 为避免渲染端乐观 `applyTableCommand` 与主进程 `FileTablesStore.apply` 在批量粘贴/CSV 追加时各自生成不同随机 UUID 导致状态抖动，设计确定性原子命令 `table.upserts`：在客户端由 `tables-import.ts` 预计算新增列、新增单选/多选选项、更新行与追加行的确定性 ID，再由纯函数 `applyTableCommand` 统一校验防环、赋 `rank` 并单步入历史栈；② CSV 导入在渲染端经 `<input type="file">` 读取文本后校验传入（上限 2 MB，不向主进程传递任何本机路径）；③ 自定义模板独立持久化于 `userData/tables/templates.json`，不触碰 SQLite 数据库。
 - 2026-11-30：完成 M2 后的 6 项交互打磨与标题列排序 Bug 修复——① 移除视图栏独立「删除此视图」按钮，新增视图标签右键菜单（重命名、表格/看板类型互转、`view.duplicate` 复制视图、删除视图）；② 工具栏「筛选 / 排序 / 多级分组」精简为纯图标 + `data-hint` 悬停提示（保留「字段与汇总」文字），并将「字段与汇总」重构为清爽的左列目录 + 右侧单字段精细检视器双栏布局；③ 修复点击「标题 / 层级」列头把 `'title'` 误填进 `ViewSort.id` 导致 `Invalid uuid` 校验报错的问题，收拢为 `buildColumnSortList` 纯函数（详见 `BUGFIX_title_sort_invalid_uuid.md`）；④ 文本列（`text`）升级为自动防右侧越界的多行 `<textarea>` 浮层 + 一键展开 780px 宽屏长文阅读/撰写弹窗（`LongTextEditorDialog`），同时优化详情抽屉多行标题与备注沉浸编辑；⑤ 增加点击空白区域或非编辑态 `Escape` 取消单元格选中框；⑥ 统一数字列叶子数值、父行自动汇总（`汇总 ¥...`）与表尾汇总的右侧数字轴线对齐。
+- 2026-11-30：启动 M3（`TABLE-R23`～`TABLE-R25`）——① `TableView.boardRowScope` 采用可选枚举 `'root' | 'leaf' | 'all'`（缺省等价 `'root'`），无需迁移既有 JSON 文件即可平滑兼容；`leaf` 与 `all` 模式按树前序收集全部匹配条目而不受表格视图折叠态影响，并为子项卡片附带父级面包屑；② 胶囊进度条严格遵守 CSP 零内联 `style` 与禁单边色条规范，采用 20 档量化 CSS 类（`.tbl-prog-0`～`.tbl-prog-20`）绘制完整四边圆角胶囊轨道；③ `tables-formula.ts` 采用纯递归下降解析器（零 `eval`），当行内所有被引用字段均为空时返回 `null` 以确保父行自动显示子项 `汇总` 且不稀释 `avg` 均值，并在列重命名时自动同步改写公式中的 `{列名}` 引用。

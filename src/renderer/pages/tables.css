@@ -257,10 +257,18 @@
   padding: 8px 14px;
 }
 
-.tbl-search .input {
+.tbl-toolbar .search.tbl-search .input {
   height: 28px;
-  width: 132px;
+  width: 148px;
+  min-width: 0;
   font-size: 12.5px;
+}
+
+.tbl-toolbar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
 }
 
 .tbl-search svg {
@@ -1124,6 +1132,17 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
+}
+
+.tbl-board-crumb {
+  width: fit-content;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: var(--radius-4xl);
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 1.35;
 }
 
 .tbl-board-card-title {
@@ -2611,4 +2630,159 @@
 .tbl-col-options-card .tbl-color-dot {
   width: 14px;
   height: 14px;
+}
+
+/* M3: Interactive 5-Star Rating, Zero-Inline-Style Capsule Progress Bar & Formula Chips */
+.tbl-rating-stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.tbl-star-btn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: color-mix(in oklch, var(--muted-foreground) 38%, transparent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform var(--dur-fast), color var(--dur-fast);
+}
+
+.tbl-star-btn:hover {
+  color: light-dark(oklch(0.72 0.16 78), oklch(0.82 0.15 80));
+  transform: scale(1.1);
+}
+
+.tbl-star-btn.is-lit {
+  color: light-dark(oklch(0.7 0.17 75), oklch(0.82 0.16 80));
+}
+
+.tbl-star-btn.is-lit svg {
+  fill: currentColor;
+}
+
+.tbl-rating-rollup {
+  gap: 6px;
+}
+
+.tbl-rating-rollup-val {
+  color: light-dark(oklch(0.55 0.15 72), oklch(0.84 0.14 80));
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+.tbl-progress-cell {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+}
+
+.tbl-progress-track {
+  flex: 1 1 56px;
+  max-width: 84px;
+  height: 8px;
+  padding: 1px;
+  border-radius: 999px;
+  background: var(--secondary);
+  overflow: hidden;
+  display: block;
+}
+
+.tbl-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--primary);
+  transition: width var(--dur-fast);
+}
+
+.tbl-progress-track.is-done .tbl-progress-fill {
+  background: light-dark(oklch(0.62 0.16 155), oklch(0.68 0.15 155));
+}
+
+.tbl-prog-0 { width: 0%; }
+.tbl-prog-1 { width: 5%; }
+.tbl-prog-2 { width: 10%; }
+.tbl-prog-3 { width: 15%; }
+.tbl-prog-4 { width: 20%; }
+.tbl-prog-5 { width: 25%; }
+.tbl-prog-6 { width: 30%; }
+.tbl-prog-7 { width: 35%; }
+.tbl-prog-8 { width: 40%; }
+.tbl-prog-9 { width: 45%; }
+.tbl-prog-10 { width: 50%; }
+.tbl-prog-11 { width: 55%; }
+.tbl-prog-12 { width: 60%; }
+.tbl-prog-13 { width: 65%; }
+.tbl-prog-14 { width: 70%; }
+.tbl-prog-15 { width: 75%; }
+.tbl-prog-16 { width: 80%; }
+.tbl-prog-17 { width: 85%; }
+.tbl-prog-18 { width: 90%; }
+.tbl-prog-19 { width: 95%; }
+.tbl-prog-20 { width: 100%; }
+
+.tbl-progress-text {
+  font-size: 12px;
+  font-weight: 500;
+  min-width: 34px;
+  text-align: right;
+  color: var(--foreground);
+}
+
+.tbl-formula-pop-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tbl-formula-input {
+  height: 30px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.tbl-formula-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.tbl-formula-chip {
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-4xl);
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background-color var(--dur-fast), border-color var(--dur-fast);
+}
+
+.tbl-formula-chip:hover {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  border-color: var(--primary);
+}
+
+.tbl-formula-chip.is-fn {
+  background: var(--secondary);
+  color: var(--muted-foreground);
+}
+
+.tbl-text-popover-hint.danger-text,
+.tbl-formula-card .danger-text {
+  color: var(--destructive);
 }

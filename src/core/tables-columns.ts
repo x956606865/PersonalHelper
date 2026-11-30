@@ -87,6 +87,18 @@ export const COLUMN_SPECS: Record<ColumnType, ColumnTypeSpec> = {
     supportedRollups: ['none', 'count', 'filled'],
     operators: ['contains', 'isEmpty', 'isNotEmpty'],
   },
+  rating: {
+    label: '评分',
+    defaultRollup: 'avg',
+    supportedRollups: ['none', 'avg', 'max', 'min', 'count', 'filled'],
+    operators: ['eq', 'neq', 'gt', 'lt', 'isEmpty', 'isNotEmpty'],
+  },
+  formula: {
+    label: '公式',
+    defaultRollup: 'sum',
+    supportedRollups: ['none', 'sum', 'avg', 'min', 'max', 'count', 'filled'],
+    operators: ['eq', 'neq', 'gt', 'lt', 'isEmpty', 'isNotEmpty'],
+  },
 };
 
 export const TITLE_FILTER_OPERATORS: readonly FilterOperator[] = [
@@ -178,6 +190,31 @@ export function parseCellInput(column: TableColumn, raw: unknown): Result<CellVa
       const normalized = column.type === 'url' ? str.trim() : str;
       return success(normalized.length > 0 ? normalized.slice(0, 4000) : null);
     }
+    case 'rating': {
+      if (typeof raw === 'number') {
+        if (!Number.isFinite(raw) || raw < 0 || raw > 5) {
+          return invalidCell(column.id, `「${column.name}」评分范围需在 1～5 星之间。`);
+        }
+        const rounded = Math.round(raw);
+        return success(rounded === 0 ? null : rounded);
+      }
+      if (typeof raw === 'string') {
+        const trimmed = raw.trim();
+        if (!trimmed) return success(null);
+        if (/^★+$/.test(trimmed) && trimmed.length <= 5) {
+          return success(trimmed.length);
+        }
+        const n = Number(trimmed);
+        if (!Number.isFinite(n) || n < 0 || n > 5) {
+          return invalidCell(column.id, `「${column.name}」评分范围需在 1～5 星之间。`);
+        }
+        const rounded = Math.round(n);
+        return success(rounded === 0 ? null : rounded);
+      }
+      return invalidCell(column.id, `「${column.name}」评分范围需在 1～5 星之间。`);
+    }
+    case 'formula':
+      return success(null);
   }
 }
 
@@ -282,6 +319,15 @@ export function convertColumnValues(
         }
         break;
       }
+      case 'rating': {
+        const candidate = tokens[0]?.text ?? '';
+        nextVal = normalizeCellValue(toCol, candidate);
+        break;
+      }
+      case 'formula': {
+        nextVal = null;
+        break;
+      }
     }
 
     const nextCells = { ...row.cells };
@@ -338,7 +384,32 @@ export function normalizeCellValue(column: TableColumn, raw: unknown): CellValue
       const trimmed = column.type === 'url' ? raw.trim() : raw;
       return trimmed.length > 0 ? trimmed.slice(0, 4000) : null;
     }
+    case 'rating': {
+      if (typeof raw === 'number' && Number.isFinite(raw)) {
+        const clamped = Math.round(raw);
+        return clamped >= 1 ? Math.min(5, clamped) : null;
+      }
+      if (typeof raw === 'string') {
+        const trimmed = raw.trim();
+        if (!trimmed) return null;
+        if (/^★+$/.test(trimmed)) return Math.min(5, trimmed.length);
+        const parsed = Number(trimmed);
+        if (Number.isFinite(parsed)) {
+          const clamped = Math.round(parsed);
+          return clamped >= 1 ? Math.min(5, clamped) : null;
+        }
+      }
+      return null;
+    }
+    case 'formula':
+      return null;
   }
+}
+
+export function progressStepIndex(num: number): number {
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  if (num >= 100) return 20;
+  return Math.max(1, Math.min(19, Math.round(num / 5)));
 }
 
 export function formatNumberValue(num: number, format: NumberFormat = 'plain'): string {
@@ -346,7 +417,7 @@ export function formatNumberValue(num: number, format: NumberFormat = 'plain'): 
   if (format === 'currency') {
     return '¥' + rounded.toLocaleString('en-US', { maximumFractionDigits: 2 });
   }
-  if (format === 'percent') {
+  if (format === 'percent' || format === 'progress') {
     return `${rounded}%`;
   }
   return rounded.toLocaleString('en-US', { maximumFractionDigits: 2 });
@@ -362,7 +433,17 @@ export function formatCellPlainText(column: TableColumn, value: CellValue | unde
     case 'checkbox':
       return value === true ? '是' : '否';
     case 'number':
-      return typeof value === 'number' ? formatNumberValue(value, column.numberFormat) : '';
+    case 'formula':
+      return typeof value === 'number'
+        ? formatNumberValue(value, column.numberFormat)
+        : typeof value === 'string'
+          ? value
+          : '';
+    case 'rating': {
+      if (typeof value !== 'number' || value < 1) return '';
+      const stars = Math.min(5, Math.max(1, Math.round(value)));
+      return `${'★'.repeat(stars)} (${stars})`;
+    }
     case 'select': {
       if (typeof value !== 'string') return '';
       return resolveOptionMap(column.options).get(value)?.label ?? '';
@@ -386,8 +467,8 @@ export function compareCellValues(column: TableColumn, a: CellValue | undefined,
   if (aEmpty) return 1;
   if (bEmpty) return -1;
 
-  if (column.type === 'number') {
-    return (a as number) - (b as number);
+  if ((column.type === 'number' || column.type === 'rating' || column.type === 'formula') && typeof a === 'number' && typeof b === 'number') {
+    return a - b;
   }
   if (column.type === 'checkbox') {
     return Number(Boolean(a)) - Number(Boolean(b));
@@ -411,7 +492,7 @@ export function matchesFieldFilter(
   const target = targetRaw.trim();
   if (!target) return true;
 
-  if (column?.type === 'number') {
+  if (column?.type === 'number' || column?.type === 'rating' || column?.type === 'formula') {
     if (typeof rawValue !== 'number') return false;
     const expected = Number(target);
     if (!Number.isFinite(expected)) return true;
@@ -476,6 +557,13 @@ export function computeColumnRollup(
   const nums = values.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
   if (nums.length === 0) return null;
   const sum = nums.reduce((acc, n) => acc + n, 0);
+  if (column.type === 'rating') {
+    if (mode === 'sum') return `★ ${formatNumberValue(sum, 'plain')}`;
+    if (mode === 'avg') return `★ ${formatNumberValue(sum / nums.length, 'plain')}`;
+    if (mode === 'min') return `★ ${formatNumberValue(Math.min(...nums), 'plain')}`;
+    if (mode === 'max') return `★ ${formatNumberValue(Math.max(...nums), 'plain')}`;
+    return null;
+  }
   if (mode === 'sum') return formatNumberValue(sum, column.numberFormat);
   if (mode === 'avg') return formatNumberValue(sum / nums.length, column.numberFormat);
   if (mode === 'min') return formatNumberValue(Math.min(...nums), column.numberFormat);
