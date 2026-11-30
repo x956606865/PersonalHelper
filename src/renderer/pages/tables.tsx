@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { newTableEntityId, tableIcons } from '../../contracts/tables';
 import type {
   TableCommand,
   TableDocument,
+  TableHistoryState,
   TableIcon,
+  TableRow,
   TableSummary,
   ViewKind,
 } from '../../contracts/tables';
-import { applyTableCommand } from '../../core/tables-commands';
+import { applyTableCommand, countDescendantRows } from '../../core/tables-commands';
 import { projectTableView } from '../../core/tables-projection';
 import type { Navigate } from '../app';
 import { Icon } from '../components/icon';
@@ -52,6 +54,11 @@ export function TablesPage({
   const [editingMeta, setEditingMeta] = useState<TableSummary | null>(null);
   const [deletingTable, setDeletingTable] = useState<TableSummary | null>(null);
   const [addingViewOpen, setAddingViewOpen] = useState(false);
+  const [pendingCascadeDelete, setPendingCascadeDelete] = useState<{
+    row: TableRow;
+    descendantCount: number;
+  } | null>(null);
+  const [historyState, setHistoryState] = useState<TableHistoryState>({ canUndo: false, canRedo: false });
 
   const { run, pending } = useAction();
   const toast = useToast();
@@ -77,15 +84,20 @@ export function TablesPage({
   const [optimisticDoc, setOptimisticDoc] = useState<TableDocument | null>(null);
   const latestDocRef = useRef<TableDocument | null>(null);
   const inFlightRef = useRef(0);
+  const mutationQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   const docState = useLive(
     async () => {
       if (!effectiveTableId) return { ok: true as const, value: null as TableDocument | null };
       const seqBeforeRead = mutationSeqRef.current;
-      const res = await tablesClient.get(effectiveTableId);
+      const [res, histRes] = await Promise.all([
+        tablesClient.get(effectiveTableId),
+        tablesClient.history(effectiveTableId),
+      ]);
       if (res.ok && seqBeforeRead === mutationSeqRef.current && inFlightRef.current === 0) {
         latestDocRef.current = res.value;
         setOptimisticDoc(res.value);
+        if (histRes.ok) setHistoryState(histRes.value);
       }
       return res;
     },
@@ -100,6 +112,8 @@ export function TablesPage({
     setDrawerRowId(null);
     setActiveCell(null);
     setEditingCell(null);
+    setPendingCascadeDelete(null);
+    setHistoryState({ canUndo: false, canRedo: false });
     if (!effectiveTableId) {
       latestDocRef.current = null;
       setOptimisticDoc(null);
@@ -130,7 +144,7 @@ export function TablesPage({
     }
   };
 
-  const dispatchCommand = (rawCommand: TableCommand) => {
+  const executeCommand = useCallback((rawCommand: TableCommand, opts?: { notifyLeafDelete?: boolean }) => {
     const current = latestDocRef.current;
     if (!current) return;
     const command: TableCommand =
@@ -152,6 +166,17 @@ export function TablesPage({
     mutationSeqRef.current += 1;
     latestDocRef.current = local.value;
     setOptimisticDoc(local.value);
+    setHistoryState({ canUndo: true, canRedo: false });
+
+    if (command.kind === 'row.delete') {
+      const remainingIds = new Set(local.value.rows.map((r) => r.id));
+      setDrawerRowId((cur) => (cur && !remainingIds.has(cur) ? null : cur));
+      setActiveCell((cur) => (cur && !remainingIds.has(cur.rowId) ? null : cur));
+      setEditingCell(null);
+      if (opts?.notifyLeafDelete) {
+        toast('info', '已删除条目（可按 ⌘Z 撤销）');
+      }
+    }
 
     if (command.kind === 'row.add' && prevIds && activeView?.kind === 'table') {
       const added = local.value.rows.find((r) => !prevIds.has(r.id));
@@ -163,26 +188,129 @@ export function TablesPage({
 
     const tableId = current.id;
     inFlightRef.current += 1;
-    void (async () => {
+    const job = mutationQueueRef.current.then(async () => {
       try {
         const result = await tablesClient.apply(tableId, command);
         if (!result.ok) {
           toast('error', errorText(result.error));
-          inFlightRef.current = Math.max(0, inFlightRef.current - 1);
           docState.reload();
           return;
         }
-        inFlightRef.current = Math.max(0, inFlightRef.current - 1);
-        if (inFlightRef.current === 0 && latestDocRef.current?.id === tableId) {
+        if (inFlightRef.current === 1 && latestDocRef.current?.id === tableId) {
           latestDocRef.current = result.value;
           setOptimisticDoc(result.value);
+          const histRes = await tablesClient.history(tableId);
+          if (histRes.ok && latestDocRef.current?.id === tableId) {
+            setHistoryState(histRes.value);
+          }
         }
       } catch {
-        inFlightRef.current = Math.max(0, inFlightRef.current - 1);
         docState.reload();
+      } finally {
+        inFlightRef.current = Math.max(0, inFlightRef.current - 1);
       }
-    })();
-  };
+    });
+    mutationQueueRef.current = job.then(() => undefined, () => undefined);
+  }, [activeView?.kind, docState, tablesClient, toast]);
+
+  const dispatchCommand = useCallback((rawCommand: TableCommand) => {
+    const current = latestDocRef.current;
+    if (!current) return;
+    if (rawCommand.kind === 'row.delete') {
+      const targetRow = current.rows.find((r) => r.id === rawCommand.rowId);
+      if (!targetRow) return;
+      const descendantCount = countDescendantRows(current.rows, targetRow.id);
+      if (descendantCount > 0) {
+        setPendingCascadeDelete({ row: targetRow, descendantCount });
+        return;
+      }
+      executeCommand(rawCommand, { notifyLeafDelete: true });
+      return;
+    }
+    executeCommand(rawCommand);
+  }, [executeCommand]);
+
+  const handleUndo = useCallback(() => {
+    const current = latestDocRef.current;
+    if (!current || !historyState.canUndo) return;
+    const tableId = current.id;
+    mutationSeqRef.current += 1;
+    inFlightRef.current += 1;
+    setEditingCell(null);
+    const job = mutationQueueRef.current.then(async () => {
+      try {
+        const res = await tablesClient.undo(tableId);
+        const histRes = await tablesClient.history(tableId);
+        if (!res.ok) {
+          toast('error', errorText(res.error));
+          return;
+        }
+        if (latestDocRef.current?.id === tableId) {
+          latestDocRef.current = res.value;
+          setOptimisticDoc(res.value);
+          if (histRes.ok) setHistoryState(histRes.value);
+        }
+      } catch {
+        docState.reload();
+      } finally {
+        inFlightRef.current = Math.max(0, inFlightRef.current - 1);
+      }
+    });
+    mutationQueueRef.current = job.then(() => undefined, () => undefined);
+  }, [docState, historyState.canUndo, tablesClient, toast]);
+
+  const handleRedo = useCallback(() => {
+    const current = latestDocRef.current;
+    if (!current || !historyState.canRedo) return;
+    const tableId = current.id;
+    mutationSeqRef.current += 1;
+    inFlightRef.current += 1;
+    setEditingCell(null);
+    const job = mutationQueueRef.current.then(async () => {
+      try {
+        const res = await tablesClient.redo(tableId);
+        const histRes = await tablesClient.history(tableId);
+        if (!res.ok) {
+          toast('error', errorText(res.error));
+          return;
+        }
+        if (latestDocRef.current?.id === tableId) {
+          latestDocRef.current = res.value;
+          setOptimisticDoc(res.value);
+          if (histRes.ok) setHistoryState(histRes.value);
+        }
+      } catch {
+        docState.reload();
+      } finally {
+        inFlightRef.current = Math.max(0, inFlightRef.current - 1);
+      }
+    });
+    mutationQueueRef.current = job.then(() => undefined, () => undefined);
+  }, [docState, historyState.canRedo, tablesClient, toast]);
+
+  // TABLE-R15: Global ⌘Z / ⇧⌘Z table undo/redo when focus is outside native text inputs.
+  useEffect(() => {
+    if (!effectiveTableId) return;
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.isComposing) return;
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== 'z') return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      if (e.shiftKey) void handleRedo();
+      else void handleUndo();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [effectiveTableId, handleRedo, handleUndo]);
 
   const projectMap = useMemo(() => {
     return new Map((projectsState.data?.items ?? []).map((p) => [p.id, p.name]));
@@ -445,8 +573,11 @@ export function TablesPage({
               view={activeView}
               projection={projection}
               searchQuery={searchQuery}
+              historyState={historyState}
               onSearchChange={setSearchQuery}
               onCommand={dispatchCommand}
+              onUndo={() => void handleUndo()}
+              onRedo={() => void handleRedo()}
             />
 
             <div className="tbl-workspace">
@@ -561,6 +692,34 @@ export function TablesPage({
                 }}
               >
                 确认删除
+              </button>
+            </>
+          }
+        />
+      )}
+
+      {pendingCascadeDelete && (
+        <Dialog
+          title={`删除「${pendingCascadeDelete.row.title || '未命名条目'}」及其子项？`}
+          description={`该条目下包含 ${pendingCascadeDelete.descendantCount} 个后代子条目，确认后将一并删除（删除后仍可通过 ⌘Z 撤销）。`}
+          onClose={() => setPendingCascadeDelete(null)}
+          footer={
+            <>
+              <button type="button" className="btn btn-secondary" onClick={() => setPendingCascadeDelete(null)}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => {
+                  const rowId = pendingCascadeDelete.row.id;
+                  const total = pendingCascadeDelete.descendantCount + 1;
+                  setPendingCascadeDelete(null);
+                  executeCommand({ kind: 'row.delete', rowId });
+                  toast('info', `已级联删除 ${total} 项（可按 ⌘Z 撤销）`);
+                }}
+              >
+                确认级联删除（共 {pendingCascadeDelete.descendantCount + 1} 项）
               </button>
             </>
           }

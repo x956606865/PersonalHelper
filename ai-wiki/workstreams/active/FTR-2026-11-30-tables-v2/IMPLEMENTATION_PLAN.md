@@ -1,0 +1,138 @@
+# 多层级表格二期增强（Tables V2）实施计划
+
+- Workstream ID：`FTR-2026-11-30-tables-v2`
+- 创建日期：2026-11-30
+- 当前进度：M1（已完成） · M2（待开始） · M3（待开始） · M4（待开始）
+
+## 背景（为什么要做）
+
+首版多层级表格（`FTR-2026-11-30-tables`，`TABLE-R1`～`TABLE-R14`）已完成了核心四层解耦骨架、多层级父子行树、Rollup 自动汇总、多级分组、看板视图与右侧详情抽屉。要让模块真正胜任高频、长周期的日常信息整理，还需要补齐四块关键体验：
+1. **操作安全感与鼠标直觉手感**：撤销/重做（`⌘Z` / `⇧⌘Z`）、含子行级联删除保护、行与层级/看板卡片/列头直接拖拽排序、选项标签精细管理；
+2. **数据迁入与批量整理效率**：CSV 导入、`⌘V` TSV/多行区域粘贴、多行连选与浮动批量操作栏、日常场景模板库与另存为模板；
+3. **视图粒度与轻量进阶列**：看板层级粒度切换（顶层/末级子项/平铺）、星级评分列（`rating`）、胶囊进度条展示、同行四则运算与日期差轻量公式列（`formula`）；
+4. **工作台联动与规模化性能**：「项目」详情页关联表格入口、表格行一键派发「今日待办」、大表视口虚拟滚动。
+
+## 目标（Goals）
+
+1. 在不破坏现有四层架构（`contracts -> core -> store/host -> renderer`）的前提下，分 `M1`～`M4` 四个可独立交付、独立验收的阶段演进。
+2. 全程遵守零外部新增重型依赖、零 SQLite 数据库结构变更、零 DOM 内联 `style` 属性（CSP 兼容）、零单边色条（`AGENTS.md` 视觉规范，拖拽落点统一采用整项柔和底色 + 四边完整圆角轮廓 + 圆角提示胶囊）。
+3. 每一阶段均遵循「测试优先」：先补核心/SSR 失败单测再实现至全绿，完成后执行打包与针对性 E2E 真实界面截图自审。
+
+## 非目标（Non-goals）
+
+- 不做跨表双向关联（Relation）或图灵完备的复杂脚本公式引擎（公式列严格收敛于同行数值四则运算 `+ - * /` 与日期剩余天数差）。
+- 不修改任何现有 SQLite 表 schema 或执行任何数据库迁移。
+- 不引入第三方重型表格或拖拽库。
+
+## 影响范围
+
+### M1 范围（安全感、拖拽手感与选项精细管理）
+- `docs/modules/tables.md`：补充 `TABLE-R15`～`TABLE-R17` 需求条目。
+- `src/contracts/tables.ts`、`src/contracts/tables-wire.ts`：
+  - 扩展 `column.move` 支持可选目标位置 `beforeColumnId?: string | null`（保留 `direction` 兼容按钮微调）；
+  - 新增 `TableHistoryState`（`canUndo` / `canRedo`）及跨进程操作 `tables.undo`、`tables.redo`、`tables.history`。
+- `src/core/tables-history.ts`（新增）：纯内存有界历史栈 `TableHistoryStack`（默认单表上限 50 步），供主进程 `FileTablesStore` 与内存 `Mock` 共用，避免双份逻辑。
+- `src/core/tables-commands.ts`：
+  - `column.move` 支持拖拽直达目标列位置；
+  - `column.update` 更新单选/多选 `options` 时同步清理已删除选项在行单元格与视图筛选中的残留 ID。
+- `src/main/tables-store.ts`、`src/main/tables-host.ts`、`src/client/tables-client.ts`、`src/mocks/tables.ts`：接入 `undo` / `redo` / `history` 原子回写与索引计数同步。
+- `src/renderer/components/icon.tsx`：新增 `redo` 图标（与现有 `undo` / `grip` 配套）。
+- `src/renderer/pages/tables.tsx`、`tables-toolbar.tsx`、`tables-grid.tsx`、`tables-board.tsx`、`tables-drawer.tsx`、`tables.css`：
+  - 工具栏提供「撤销 / 重做」按钮并支持全局快捷键 `⌘Z` / `⇧⌘Z`（输入框内焦点保留原生文本撤销，非输入焦点执行表级撤销/重做）；
+  - 删除含子行的父行时弹出明确确认对话框（列出级联删除子行数量），单叶行删除支持即时撤销提示；
+  - 表格视图支持行首拖拽手柄上下调序与拖入目标行成为子项（在未开启列排序与分组的自由层级态下启用，落点指示采用整行底色 + 四边圆角内轮廓 + `↑ 上方 / ↳ 设为子项 / ↓ 下方` 胶囊，严禁单边色条）；
+  - 表格表头支持拖拽调整列顺序；看板卡片支持跨分栏拖拽修改单选状态及同栏上下调序；
+  - 「字段与汇总」弹窗为单选/多选列提供展开式选项管理器（新增、改名、切换 8 色调色板、上下调序、删除选项）。
+- `tests/tables-core.test.ts`、`tests/tables-store.test.ts`、`tests/tables-layout.test.tsx`、`scripts/tables-smoke.mjs`：新增 M1 单测与打包版 E2E 拖拽/撤销/选项编辑截图核验。
+
+### M2～M4 预告范围（在各自阶段启动前细化）
+- **M2（数据导入、区域粘贴、批量操作与场景模板）**：`src/core/tables-import.ts`（RFC 4180 CSV / TSV 解析）、`row.batch*` 批量命令、多行勾选与底部浮动批量栏、`tables-templates.ts` 内置模板与自定义模板存储。
+- **M3（看板层级粒度与轻量进阶列）**：`TableView.boardRowScope`（`root` / `leaf` / `all`）、`rating` 星级列、百分比胶囊进度条、`src/core/tables-formula.ts` 安全四则与日期差求值器。
+- **M4（工作台联动与大表虚拟滚动）**：`projects.tsx` 展示关联表格入口、表格行派发至 `tasks` 模块、`tables-grid.tsx` 视口行虚拟裁剪。
+
+---
+
+## 实施步骤（Implementation Steps）
+
+### M1：安全感、拖拽排序与选项精细管理（已完成）
+
+1. **需求与失败单测先行**
+   - 在 `docs/modules/tables.md` 补充 `TABLE-R15`（表级撤销/重做与级联删除保护）、`TABLE-R16`（多层级行、看板卡片与列头拖拽排序）、`TABLE-R17`（单选/多选选项精细管理）。
+   - 在 `tests/tables-core.test.ts`、`tests/tables-store.test.ts`、`tests/tables-layout.test.tsx` 编写覆盖 `TableHistoryStack`、`FileTablesStore.undo/redo`、`column.move(beforeColumnId)`、删除选项自动清洗单元格与筛选、拖拽手柄 SSR 渲染及无单边色条 CSS 守卫的测试。
+2. **契约、历史栈与命令层实现**
+   - 新增 `src/core/tables-history.ts`，扩展 `src/contracts/tables.ts`、`src/contracts/tables-wire.ts`、`src/core/tables-commands.ts`，并在 `FileTablesStore`、`TablesHost`、`tables-client.ts`、`mocks/tables.ts` 贯通 `undo` / `redo` / `history`。
+3. **前端交互组件实现**
+   - 在 `tables.tsx` 与 `tables-toolbar.tsx` 接入 `⌘Z` / `⇧⌘Z` 与撤销/重做按钮，以及含子行父节点的级联删除确认弹窗；
+   - 在 `ColumnsManagerDialog` 增加单选/多选选项展开编辑器（改名、8 色切换、上下移动、删除）；
+   - 在 `tables-grid.tsx` 增加行拖拽手柄（按目标行纵坐标上/中/下三区判别「移至上方 / 设为子项 / 移至下方」）与列头拖拽换序；
+   - 在 `tables-board.tsx` 增加看板卡片跨分栏与栏内顺序拖拽。
+4. **全量编译、打包与针对性 E2E 截图验收**
+   - 运行 `tsc --noEmit`、`node scripts/test-contracts.mjs`、`node scripts/build.mjs`、`node scripts/package.mjs` 与更新后的 `node scripts/tables-smoke.mjs`，亲自核验新增真实界面截图。
+
+#### M1 实施结果
+- **改动影响面**：新增 `src/core/tables-history.ts`；扩展 `tables.ts` / `tables-wire.ts`（`tables.undo`、`tables.redo`、`tables.history`、`column.move.beforeColumnId`、`row.move.cellsPatch`）、`tables-commands.ts`（`countDescendantRows` 与选项删除引用清洗）、`tables-store.ts` / `tables-host.ts` / `tables-client.ts` / `mocks/tables.ts` 及前端 `tables*.tsx`、`tables.css`、`icon.tsx`。无数据库变更，无外部新增依赖。
+- **回归风险点与缓解**：前端通过 `mutationQueueRef` 串行衔接乐观 `apply` 与异步 `undo/redo`，消除快速点击竞态；`⌘Z` 监听自动避让 `<input>` / `<textarea>` / `<select>` / `[contenteditable]` 原生撤销；开启列排序或多级分组时自动隐藏自由行拖拽手柄，避免排序规则与拖拽预期冲突。
+- **验证记录**：`tsc --noEmit` 0 错误；`node scripts/test-contracts.mjs` **490/490 通过**；打包版 `node scripts/tables-smoke.mjs` 全量跑通并逐张检视 `10-m1-options-manager.png`、`11-m1-grid-drag-and-undo.png`、`12-m1-board-card-drag.png`、`13-m1-cascade-delete-guard.png`，工具栏单行对齐、弹窗无裁切、零 CSP 报错、零单边色条。
+
+### M2：CSV 导入、区域粘贴、多行批量操作与场景模板（待开始）
+
+1. 实现无外部依赖的 CSV / TSV 解析器与批量新增/更新命令，先补单测再写代码。
+2. 支持导入 `.csv` 建表或追加行，以及网格焦点处 `⌘V` 按行列批量粘贴。
+3. 支持多行勾选（含 `Shift` 范围连选）与底部浮动批量操作栏（批量设值、缩进、删除）。
+4. 提供「采购比价」「书影音清单」「周期账单订阅」「多级事项拆解」模板及「当前表另存为模板」。
+
+### M3：看板层级粒度、评分列、进度条与轻量公式列（待开始）
+
+1. 为看板视图增加 `仅顶层 / 仅末级子项 / 平铺全部` 粒度切换并同步更新导出口径。
+2. 在 `COLUMN_SPECS` 注册 `rating`（1～5 星）列与百分比/完成率胶囊进度条显示选项。
+3. 实现零 `eval` 的轻量递归下降算术与日期差求值器（支持 `{列名}` 四则运算与 `daysUntil({日期列})`），接入父行与分组 Rollup。
+
+### M4：跨模块工作台联动与大表虚拟滚动（待开始）
+
+1. 在「项目」详情页展示关联 `projectId` 的表格快捷卡片与跳转入口；支持将表格行一键创建为「今日待办」。
+2. 为 `TablesGrid` 增加大数据量视口虚拟滚动（保持 sticky 标题列、表头与表尾汇总对齐），完成四期收官 E2E 与截图总验。
+
+---
+
+## Progress Checklist
+
+### M1（已完成）
+- [x] 补充 `docs/modules/tables.md` 的 `TABLE-R15`～`TABLE-R17` 条目与 M1 单测用例
+- [x] 实现 `TableHistoryStack`、`tables.undo/redo/history` 及 `column.move` / 选项删除清洗逻辑
+- [x] 实现撤销/重做工具栏与快捷键、父行级联删除确认弹窗、单选/多选选项精细编辑器
+- [x] 实现网格行三级落点拖拽（上方/子项/下方）、列头拖拽换序与看板卡片跨栏拖拽
+- [x] 完成打包版 E2E 验证并人工检视真实界面截图
+
+### M2（待开始）
+- [ ] CSV 导入与网格 `⌘V` TSV 区域粘贴
+- [ ] 多行连选与浮动批量操作栏
+- [ ] 内置日常场景模板与另存为模板
+
+### M3（待开始）
+- [ ] 看板层级粒度切换（顶层 / 末级子项 / 平铺全部）
+- [ ] 星级评分列（`rating`）与胶囊进度条渲染
+- [ ] 轻量同行四则运算与日期差公式列（`formula`）
+
+### M4（待开始）
+- [ ] 项目页关联表格入口与表格行一键转今日待办
+- [ ] 大表视口虚拟滚动与全量回归验收
+
+---
+
+## Validation
+
+- `./node_modules/.bin/tsc --noEmit`
+- `node scripts/test-contracts.mjs`
+- `node scripts/build.mjs`
+- `node scripts/package.mjs`
+- `node scripts/tables-smoke.mjs`（输出并逐张检视真实截图，确保无文字截断、无遮挡、无 CSP 报错、无单边色条）
+
+## 风险 & 回滚（Risks & Rollback）
+
+- **拖拽视觉规范风险**：常规表格拖拽常使用上下 `border-top/bottom` 指示线，但这违反本项目 `AGENTS.md`「全项目严禁上下左右四边单边色条」的铁律。本计划统一使用整行/整列柔和底色 + 四边完整圆角内轮廓 + 明确文字胶囊（如 `↑ 移至上方`、`↳ 设为子项`、`↓ 移至下方`），并在 `tests/tables-layout.test.tsx` 中用正则守卫验证。
+- **输入框原生撤销冲突风险**：全局监听 `⌘Z` 时若焦点位于 `<input>` / `<textarea>` / `[contenteditable]` 内，必须放行给浏览器原生文本编辑撤销，仅在表格网格/看板/页面非文本输入焦点下触发表级 `undo` / `redo`。
+- **回滚策略**：每个阶段独立推进、独立验收；若某阶段需回退，直接按对应阶段 commit 还原，数据文件结构保持向后兼容。
+
+## Decision Log
+
+- 2026-11-30：经与用户确认，新建 `FTR-2026-11-30-tables-v2` 按 `M1 -> M4` 逐阶段实现并验收；其中 M3 的公式列保持克制，仅支持同行数值四则运算与日期差，避免引入重型表达式引擎。

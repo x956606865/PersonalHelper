@@ -3,7 +3,8 @@ import { describe, it } from 'node:test';
 import { tableDocumentSchema, newTableEntityId } from '../src/contracts/tables';
 import { initialRanks, rankBetween } from '../src/core/tables-rank';
 import { COLUMN_SPECS, computeColumnRollup, formatCellPlainText, normalizeCellValue } from '../src/core/tables-columns';
-import { applyTableCommand, createBlankTable, createStarterTable } from '../src/core/tables-commands';
+import { applyTableCommand, countDescendantRows, createBlankTable, createStarterTable } from '../src/core/tables-commands';
+import { TableHistoryStack } from '../src/core/tables-history';
 import { exportTableAsCsv, exportTableAsMarkdown, projectTableView } from '../src/core/tables-projection';
 
 const NOW = '2026-11-30T01:40:00.000Z';
@@ -239,5 +240,83 @@ describe('tables-projection tree, rollups, multi-level grouping, board, and expo
     assert.equal(boardCsvLines.length, 1 + 3, '#9a: board CSV must have 1 header + 3 visible cards');
     const boardMd = exportTableAsMarkdown(doc, boardProj);
     assert.ok(!boardMd.includes('iCloud+ 2TB 家庭共享'), '#9b: board Markdown must not include unshown child rows');
+  });
+
+  it('M1 (TABLE-R15..R17): supports bounded undo/redo stack, direct column drag move, atomic board card move+patch, descendant count, and option deletion cleanup', () => {
+    let doc = createStarterTable({ id: newTableEntityId(), now: NOW });
+    const history = new TableHistoryStack(5);
+    assert.deepEqual(history.state(doc.id), { canUndo: false, canRedo: false });
+
+    // Count descendants of parent row ("数字订阅与云服务总览" has 3 child rows)
+    const rootSubs = doc.rows.find((r) => r.title === '数字订阅与云服务总览')!;
+    assert.equal(countDescendantRows(doc.rows, rootSubs.id), 3);
+
+    // Column drag move via beforeColumnId
+    const colIdsBefore = doc.columns.map((c) => c.id);
+    const moveColRes = applyTableCommand(
+      doc,
+      { kind: 'column.move', columnId: colIdsBefore[3]!, beforeColumnId: colIdsBefore[0]! },
+      NOW,
+    );
+    assert.ok(moveColRes.ok);
+    history.record(doc.id, doc, moveColRes.value);
+    doc = moveColRes.value;
+    assert.equal(doc.columns[0]!.id, colIdsBefore[3]!);
+    assert.deepEqual(history.state(doc.id), { canUndo: true, canRedo: false });
+
+    // Option rename, recolor, reorder & deletion cleans up cell references and stale filter values
+    const statusCol = doc.columns.find((c) => c.name === '状态')!;
+    const keepOpt = statusCol.options!.find((o) => o.label === '长期保留')!;
+    const planOpt = statusCol.options!.find((o) => o.label === '待评估')!;
+    const nextOptions = [
+      { ...keepOpt, label: '核心长留', color: 'teal' as const },
+      // Notice `planOpt` is intentionally deleted!
+    ];
+    const optUpdateRes = applyTableCommand(
+      doc,
+      { kind: 'column.update', columnId: statusCol.id, options: nextOptions },
+      NOW,
+    );
+    assert.ok(optUpdateRes.ok);
+    history.record(doc.id, doc, optUpdateRes.value);
+    doc = optUpdateRes.value;
+
+    const icloudRow = doc.rows.find((r) => r.title === 'iCloud+ 2TB 家庭共享')!;
+    const streamRow = doc.rows.find((r) => r.title === '流媒体会员续订复盘')!;
+    assert.equal(icloudRow.cells[statusCol.id], keepOpt.id, 'kept option id remains intact after rename/recolor');
+    assert.equal(streamRow.cells[statusCol.id] ?? null, null, 'deleted option id is stripped from select cells');
+    assert.ok(!JSON.stringify(doc.rows).includes(planOpt.id), 'deleted option UUID never lingers in any row');
+
+    // Atomic Kanban card move + cellsPatch in one command (undoes in one step)
+    const readRow = doc.rows.find((r) => r.title.includes('Designing Data-Intensive'))!;
+    const boardMoveRes = applyTableCommand(
+      doc,
+      {
+        kind: 'row.move',
+        rowId: readRow.id,
+        parentId: null,
+        beforeRowId: rootSubs.id,
+        cellsPatch: { [statusCol.id]: null },
+      },
+      NOW,
+    );
+    assert.ok(boardMoveRes.ok);
+    history.record(doc.id, doc, boardMoveRes.value);
+    doc = boardMoveRes.value;
+    const movedRead = doc.rows.find((r) => r.id === readRow.id)!;
+    assert.equal(movedRead.cells[statusCol.id] ?? null, null);
+    assert.ok(movedRead.rank < rootSubs.rank, 'moved card ranks before target card');
+
+    // Undo restores previous state before atomic board move; redo re-applies it
+    const undone1 = history.undo(doc.id, doc);
+    assert.ok(undone1);
+    doc = undone1;
+    assert.equal(doc.rows.find((r) => r.id === readRow.id)!.cells[statusCol.id], keepOpt.id);
+    assert.deepEqual(history.state(doc.id), { canUndo: true, canRedo: true });
+
+    const redone1 = history.redo(doc.id, doc);
+    assert.ok(redone1);
+    doc = redone1;
+    assert.equal(doc.rows.find((r) => r.id === readRow.id)!.cells[statusCol.id] ?? null, null);
   });
 });

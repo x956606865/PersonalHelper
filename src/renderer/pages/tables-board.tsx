@@ -1,8 +1,11 @@
+import { useState } from 'react';
 import type { TableCommand, TableDocument } from '../../contracts/tables';
 import { formatCellPlainText, isCellEmpty } from '../../core/tables-columns';
 import type { TableProjection } from '../../core/tables-projection';
 import { Icon } from '../components/icon';
 import { TagPill } from './tables-cell';
+
+type BoardLaneItem = TableProjection['boardLanes'][number];
 
 export function TablesBoard({
   doc,
@@ -17,6 +20,13 @@ export function TablesBoard({
   onCommand: (cmd: TableCommand) => void;
   onOpenRow: (rowId: string) => void;
 }) {
+  const [dragCardId, setDragCardId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{
+    laneKey: string;
+    cardId: string | null;
+    side: 'before' | 'after' | 'end';
+  } | null>(null);
+
   const boardCol = projection.boardColumn;
   if (!boardCol || boardCol.type !== 'select') {
     return (
@@ -35,105 +45,218 @@ export function TablesBoard({
 
   const previewCols = projection.visibleColumns.filter((c) => c.id !== boardCol.id).slice(0, 4);
 
+  const commitCardDrop = (
+    lane: BoardLaneItem,
+    targetCardId: string | null,
+    side: 'before' | 'after' | 'end',
+  ) => {
+    if (!dragCardId) return;
+    const dragged = doc.rows.find((r) => r.id === dragCardId);
+    if (!dragged) return;
+    const currentLaneOpt = typeof dragged.cells[boardCol.id] === 'string' ? (dragged.cells[boardCol.id] as string) : null;
+    const nextOptionId = lane.optionId;
+    if (targetCardId === dragCardId && currentLaneOpt === nextOptionId) return;
+
+    const laneCards = lane.rows.map((item) => item.row).filter((r) => r.id !== dragCardId);
+    let beforeRowId: string | null = null;
+    if (targetCardId && targetCardId !== dragCardId) {
+      if (side === 'before') {
+        beforeRowId = targetCardId;
+      } else {
+        const idx = laneCards.findIndex((r) => r.id === targetCardId);
+        beforeRowId = idx >= 0 ? laneCards[idx + 1]?.id ?? null : null;
+      }
+    }
+
+    onCommand({
+      kind: 'row.move',
+      rowId: dragged.id,
+      parentId: dragged.parentId,
+      beforeRowId,
+      cellsPatch: { [boardCol.id]: nextOptionId },
+    });
+  };
+
   return (
     <div className="tbl-board-scroll" role="region" aria-label={`${doc.name} 看板视图`}>
       <div className="tbl-board-lanes">
-        {projection.boardLanes.map((lane) => (
-          <section key={lane.optionId ?? '__none__'} className="tbl-board-lane" aria-label={lane.label}>
-            <header className="tbl-board-lane-head">
-              {lane.color ? (
-                <TagPill label={lane.label} color={lane.color} />
-              ) : (
-                <span className="tbl-group-title">{lane.label}</span>
-              )}
-              <span className="tbl-subcount-badge num">{lane.rows.length}</span>
-            </header>
-
-            <div className="tbl-board-cards">
-              {lane.rows.map((item) => {
-                const { row, hasChildren, childCount, rollups } = item;
-                const active = selectedRowId === row.id;
-                return (
-                  <article
-                    key={row.id}
-                    className={`tbl-board-card${active ? ' is-selected' : ''}`}
-                    onClick={() => onOpenRow(row.id)}
-                  >
-                    <div className="tbl-board-card-top">
-                      <h3 className={`tbl-board-card-title${!row.title ? ' is-untitled' : ''}`}>
-                        {row.title || '未命名条目'}
-                      </h3>
-                      {hasChildren && (
-                        <span className="tbl-subcount-badge num" title="包含子项">
-                          {childCount} 子项
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="tbl-board-card-props">
-                      {previewCols.map((col) => {
-                        const raw = row.cells[col.id];
-                        const text = !isCellEmpty(col.type, raw)
-                          ? formatCellPlainText(col, raw)
-                          : (hasChildren ? rollups[col.id] : '');
-                        if (!text) return null;
-                        return (
-                          <div key={col.id} className="tbl-board-prop">
-                            <span className="muted">{col.name}</span>
-                            <span className="ellipsis num">{text}</span>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    <div className="tbl-board-card-foot" onClick={(e) => e.stopPropagation()}>
-                      <select
-                        className="select compact-select tbl-lane-Move"
-                        aria-label={`移动 ${row.title || '条目'} 到分栏`}
-                        value={typeof row.cells[boardCol.id] === 'string' ? (row.cells[boardCol.id] as string) : ''}
-                        onChange={(e) =>
-                          onCommand({
-                            kind: 'row.updateCell',
-                            rowId: row.id,
-                            columnId: boardCol.id,
-                            value: e.target.value || null,
-                          })
-                        }
-                      >
-                        <option value="">未归类</option>
-                        {(boardCol.options ?? []).map((opt) => (
-                          <option key={opt.id} value={opt.id}>{opt.label}</option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-xs"
-                        onClick={() => onOpenRow(row.id)}
-                      >
-                        详情
-                      </button>
-                    </div>
-                  </article>
+        {projection.boardLanes.map((lane) => {
+          const laneKey = lane.optionId ?? '__none__';
+          const isLaneTarget = Boolean(
+            dragCardId && dropTarget?.laneKey === laneKey && dropTarget.cardId === null,
+          );
+          return (
+            <section
+              key={laneKey}
+              className={`tbl-board-lane${isLaneTarget ? ' is-drop-target' : ''}`}
+              aria-label={lane.label}
+              onDragOver={(e) => {
+                if (!dragCardId) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                setDropTarget((cur) =>
+                  cur && cur.laneKey === laneKey && cur.cardId === null
+                    ? cur
+                    : { laneKey, cardId: null, side: 'end' },
                 );
-              })}
+              }}
+              onDrop={(e) => {
+                if (!dragCardId) return;
+                e.preventDefault();
+                commitCardDrop(lane, null, 'end');
+                setDragCardId(null);
+                setDropTarget(null);
+              }}
+            >
+              <header className="tbl-board-lane-head">
+                {lane.color ? (
+                  <TagPill label={lane.label} color={lane.color} />
+                ) : (
+                  <span className="tbl-group-title">{lane.label}</span>
+                )}
+                <span className="tbl-subcount-badge num">{lane.rows.length}</span>
+              </header>
 
-              <button
-                type="button"
-                className="tbl-board-add-btn"
-                onClick={() =>
-                  onCommand({
-                    kind: 'row.add',
-                    parentId: null,
-                    title: '新卡片',
-                    cells: lane.optionId ? { [boardCol.id]: lane.optionId } : {},
-                  })
-                }
-              >
-                <Icon name="plus" size={14} />新建卡片
-              </button>
-            </div>
-          </section>
-        ))}
+              <div className="tbl-board-cards">
+                {lane.rows.map((item) => {
+                  const { row, hasChildren, childCount, rollups } = item;
+                  const active = selectedRowId === row.id;
+                  const isDragging = dragCardId === row.id;
+                  const cardDropSide =
+                    dragCardId && dropTarget?.laneKey === laneKey && dropTarget.cardId === row.id
+                      ? dropTarget.side
+                      : null;
+                  return (
+                    <article
+                      key={row.id}
+                      draggable={true}
+                      className={`tbl-board-card${active ? ' is-selected' : ''}${isDragging ? ' is-dragging' : ''}${cardDropSide ? ' is-drop-target' : ''}`}
+                      onClick={() => onOpenRow(row.id)}
+                      onDragStart={(e) => {
+                        const fromInteractive = (e.target as HTMLElement | null)?.closest('select, button');
+                        if (fromInteractive) {
+                          e.preventDefault();
+                          return;
+                        }
+                        e.dataTransfer.effectAllowed = 'move';
+                        e.dataTransfer.setData('text/plain', row.id);
+                        setDragCardId(row.id);
+                      }}
+                      onDragOver={(e) => {
+                        if (!dragCardId) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        e.dataTransfer.dropEffect = 'move';
+                        if (dragCardId === row.id) return;
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const side: 'before' | 'after' =
+                          e.clientY - rect.top < rect.height / 2 ? 'before' : 'after';
+                        setDropTarget((cur) =>
+                          cur && cur.laneKey === laneKey && cur.cardId === row.id && cur.side === side
+                            ? cur
+                            : { laneKey, cardId: row.id, side },
+                        );
+                      }}
+                      onDrop={(e) => {
+                        if (!dragCardId) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const fallbackSide: 'before' | 'after' =
+                          e.clientY - rect.top < rect.height / 2 ? 'before' : 'after';
+                        commitCardDrop(lane, row.id, cardDropSide === 'before' || cardDropSide === 'after' ? cardDropSide : fallbackSide);
+                        setDragCardId(null);
+                        setDropTarget(null);
+                      }}
+                      onDragEnd={() => {
+                        setDragCardId(null);
+                        setDropTarget(null);
+                      }}
+                    >
+                      <div className="tbl-board-card-top">
+                        <span className="tbl-board-grip" aria-hidden="true">
+                          <Icon name="grip" size={12} />
+                        </span>
+                        <h3 className={`tbl-board-card-title grow${!row.title ? ' is-untitled' : ''}`}>
+                          {row.title || '未命名条目'}
+                        </h3>
+                        {cardDropSide && (
+                          <span className="tbl-drop-badge">
+                            {cardDropSide === 'before' ? '↑ 放此上方' : '↓ 放此下方'}
+                          </span>
+                        )}
+                        {hasChildren && !cardDropSide && (
+                          <span className="tbl-subcount-badge num" title="包含子项">
+                            {childCount} 子项
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="tbl-board-card-props">
+                        {previewCols.map((col) => {
+                          const raw = row.cells[col.id];
+                          const text = !isCellEmpty(col.type, raw)
+                            ? formatCellPlainText(col, raw)
+                            : (hasChildren ? rollups[col.id] : '');
+                          if (!text) return null;
+                          return (
+                            <div key={col.id} className="tbl-board-prop">
+                              <span className="muted">{col.name}</span>
+                              <span className="ellipsis num">{text}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="tbl-board-card-foot" onClick={(e) => e.stopPropagation()}>
+                        <select
+                          className="select compact-select tbl-lane-Move"
+                          aria-label={`移动 ${row.title || '条目'} 到分栏`}
+                          value={typeof row.cells[boardCol.id] === 'string' ? (row.cells[boardCol.id] as string) : ''}
+                          onChange={(e) =>
+                            onCommand({
+                              kind: 'row.updateCell',
+                              rowId: row.id,
+                              columnId: boardCol.id,
+                              value: e.target.value || null,
+                            })
+                          }
+                        >
+                          <option value="">未归类</option>
+                          {(boardCol.options ?? []).map((opt) => (
+                            <option key={opt.id} value={opt.id}>{opt.label}</option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-xs"
+                          onClick={() => onOpenRow(row.id)}
+                        >
+                          详情
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  className="tbl-board-add-btn"
+                  onClick={() =>
+                    onCommand({
+                      kind: 'row.add',
+                      parentId: null,
+                      title: '新卡片',
+                      cells: lane.optionId ? { [boardCol.id]: lane.optionId } : {},
+                    })
+                  }
+                >
+                  <Icon name="plus" size={14} />新建卡片
+                </button>
+              </div>
+            </section>
+          );
+        })}
       </div>
     </div>
   );

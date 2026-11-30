@@ -57,6 +57,12 @@ function collectSubtreeIds(rows: readonly TableRow[], rootId: string): Set<strin
   return visited;
 }
 
+/** TABLE-R15: Counts strictly nested descendants beneath `rootId` (excluding `rootId` itself). */
+export function countDescendantRows(rows: readonly TableRow[], rootId: string): number {
+  if (!rows.some((r) => r.id === rootId)) return 0;
+  return Math.max(0, collectSubtreeIds(rows, rootId).size - 1);
+}
+
 function defaultView(name = '全部层级', kind: 'table' | 'board' = 'table', boardColumnId: string | null = null): TableView {
   return {
     id: newTableEntityId(),
@@ -67,7 +73,7 @@ function defaultView(name = '全部层级', kind: 'table' | 'board' = 'table', b
     filters: [],
     sorts: [],
     hiddenColumnIds: [],
-    titleWidth: 320,
+    titleWidth: 344,
   };
 }
 
@@ -323,10 +329,49 @@ function applyColumnCommand(doc: TableDocument, command: TableCommand): Result<T
       nextType === existing.type
         ? { column: baseUpdatedCol, rows: doc.rows }
         : convertColumnValues(existing, baseUpdatedCol, doc.rows);
+
+    // TABLE-R17: When updating select/multiSelect options in place, strip removed option IDs from cells & filters.
+    const shouldSanitizeOptions =
+      nextType === existing.type &&
+      command.options !== undefined &&
+      (nextType === 'select' || nextType === 'multiSelect');
+    const validOptionIds = shouldSanitizeOptions
+      ? new Set((converted.column.options ?? []).map((opt) => opt.id))
+      : null;
+
+    const sanitizedRows = shouldSanitizeOptions
+      ? converted.rows.map((row) => {
+          if (!(existing.id in row.cells)) return row;
+          const normalized = normalizeCellValue(converted.column, row.cells[existing.id]);
+          const cells = { ...row.cells };
+          if (normalized === null || (Array.isArray(normalized) && normalized.length === 0)) {
+            delete cells[existing.id];
+          } else {
+            cells[existing.id] = normalized;
+          }
+          return { ...row, cells };
+        })
+      : converted.rows;
+
+    const sanitizedViews = validOptionIds
+      ? doc.views.map((view) => ({
+          ...view,
+          filters: view.filters.map((f) =>
+            f.columnId === existing.id &&
+            (f.operator === 'eq' || f.operator === 'neq') &&
+            f.value &&
+            !validOptionIds.has(f.value)
+              ? { ...f, value: '' }
+              : f,
+          ),
+        }))
+      : doc.views;
+
     return success({
       ...doc,
       columns: doc.columns.map((c) => (c.id === existing.id ? converted.column : c)),
-      rows: converted.rows,
+      views: sanitizedViews,
+      rows: sanitizedRows,
     });
   }
 
@@ -347,6 +392,20 @@ function applyColumnCommand(doc: TableDocument, command: TableCommand): Result<T
   if (command.kind === 'column.move') {
     const idx = doc.columns.findIndex((c) => c.id === command.columnId);
     if (idx < 0) return rejected('找不到要移动的列。');
+    if (command.beforeColumnId !== undefined) {
+      if (command.beforeColumnId === command.columnId) return success(doc);
+      const columns = [...doc.columns];
+      const [moved] = columns.splice(idx, 1);
+      if (command.beforeColumnId === null) {
+        columns.push(moved!);
+      } else {
+        const targetIdx = columns.findIndex((c) => c.id === command.beforeColumnId);
+        if (targetIdx < 0) columns.push(moved!);
+        else columns.splice(targetIdx, 0, moved!);
+      }
+      return success({ ...doc, columns });
+    }
+    if (!command.direction) return success(doc);
     const swapIdx = command.direction === 'left' ? idx - 1 : idx + 1;
     if (swapIdx < 0 || swapIdx >= doc.columns.length) return success(doc);
     const columns = [...doc.columns];
@@ -570,9 +629,26 @@ function applyRowCommand(doc: TableDocument, command: TableCommand, now: string)
       return rejected('不能将父行移动到其自身或子行内部。');
     }
 
+    const nextCells = { ...target.cells };
+    if (command.cellsPatch) {
+      for (const [colId, rawVal] of Object.entries(command.cellsPatch)) {
+        const col = doc.columns.find((c) => c.id === colId);
+        if (!col) return rejected('找不到要修改的列。');
+        const parsed = parseCellInput(col, rawVal as CellValue);
+        if (!parsed.ok) return parsed;
+        if (parsed.value === null || (Array.isArray(parsed.value) && parsed.value.length === 0)) {
+          delete nextCells[col.id];
+        } else {
+          nextCells[col.id] = parsed.value;
+        }
+      }
+    }
+
     const siblings = orderedSiblings(doc.rows, command.parentId).filter((s) => s.id !== target.id);
     let nextRank: string;
-    if (command.beforeRowId) {
+    if (command.beforeRowId === target.id && command.parentId === target.parentId) {
+      nextRank = target.rank;
+    } else if (command.beforeRowId) {
       const beforeIdx = siblings.findIndex((s) => s.id === command.beforeRowId);
       if (beforeIdx < 0) {
         nextRank = rankBetween(siblings[siblings.length - 1]?.rank ?? null, null);
@@ -586,7 +662,9 @@ function applyRowCommand(doc: TableDocument, command: TableCommand, now: string)
     }
 
     const movedRows = doc.rows.map((r) => {
-      if (r.id === target.id) return { ...r, parentId: command.parentId, rank: nextRank, updatedAt: now };
+      if (r.id === target.id) {
+        return { ...r, parentId: command.parentId, rank: nextRank, cells: nextCells, updatedAt: now };
+      }
       if (r.id === command.parentId && r.collapsed) return { ...r, collapsed: false };
       return r;
     });

@@ -78,10 +78,7 @@ export function TablesDrawer({
             type="button"
             className="btn btn-danger btn-xs"
             title="删除当前行及其所有子行"
-            onClick={() => {
-              onCommand({ kind: 'row.delete', rowId: row.id });
-              onClose();
-            }}
+            onClick={() => onCommand({ kind: 'row.delete', rowId: row.id })}
           >
             <Icon name="trash" size={12} />删除
           </button>

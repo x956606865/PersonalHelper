@@ -8,12 +8,14 @@ import {
   duplicateTableDocument,
   toTableSummary,
 } from '../core/tables-commands';
+import { TableHistoryStack } from '../core/tables-history';
 
 export function createMockTablesClient(seed?: TableDocument[]): TablesClient {
   const now = () => new Date().toISOString();
   const docs = new Map<string, TableDocument>();
   const order: string[] = [];
   const listeners = new Set<() => void>();
+  const historyStack = new TableHistoryStack(50);
 
   for (const doc of seed ?? [createStarterTable({ now: now() })]) {
     docs.set(doc.id, structuredClone(doc));
@@ -78,6 +80,7 @@ export function createMockTablesClient(seed?: TableDocument[]): TablesClient {
     async remove(tableId) {
       if (!docs.has(tableId)) return missing(tableId);
       docs.delete(tableId);
+      historyStack.clear(tableId);
       const idx = order.indexOf(tableId);
       if (idx >= 0) order.splice(idx, 1);
       notify();
@@ -88,9 +91,54 @@ export function createMockTablesClient(seed?: TableDocument[]): TablesClient {
       if (!doc) return missing(tableId);
       const res = applyTableCommand(doc, command, now());
       if (!res.ok) return res;
+      historyStack.record(tableId, doc, res.value);
       docs.set(tableId, res.value);
       notify();
       return success(structuredClone(res.value));
+    },
+    async undo(tableId) {
+      const doc = docs.get(tableId);
+      if (!doc) return missing(tableId);
+      const restored = historyStack.undo(tableId, doc);
+      if (!restored) {
+        return {
+          ok: false,
+          error: {
+            code: 'VALIDATION_ERROR',
+            writeOutcome: 'not_committed',
+            message: '当前没有可撤销的操作。',
+            issues: [{ field: 'history', message: '当前没有可撤销的操作。' }],
+          },
+        };
+      }
+      const next = { ...restored, updatedAt: now() };
+      docs.set(tableId, next);
+      notify();
+      return success(structuredClone(next));
+    },
+    async redo(tableId) {
+      const doc = docs.get(tableId);
+      if (!doc) return missing(tableId);
+      const restored = historyStack.redo(tableId, doc);
+      if (!restored) {
+        return {
+          ok: false,
+          error: {
+            code: 'VALIDATION_ERROR',
+            writeOutcome: 'not_committed',
+            message: '当前没有可重做的操作。',
+            issues: [{ field: 'history', message: '当前没有可重做的操作。' }],
+          },
+        };
+      }
+      const next = { ...restored, updatedAt: now() };
+      docs.set(tableId, next);
+      notify();
+      return success(structuredClone(next));
+    },
+    async history(tableId) {
+      if (!docs.has(tableId)) return missing(tableId);
+      return success(historyStack.state(tableId));
     },
     async copyText() {
       return success(null);

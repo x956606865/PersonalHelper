@@ -12,6 +12,7 @@ import type {
   CreateTableInput,
   TableCommand,
   TableDocument,
+  TableHistoryState,
   TableSummary,
   UpdateTableMetaInput,
 } from '../contracts/tables';
@@ -22,6 +23,7 @@ import {
   duplicateTableDocument,
   toTableSummary,
 } from '../core/tables-commands';
+import { TableHistoryStack } from '../core/tables-history';
 import { readJsonFile, writeJsonFile } from './json-file';
 
 export interface TablesStore {
@@ -32,6 +34,9 @@ export interface TablesStore {
   duplicate(tableId: string): Promise<Result<TableDocument>>;
   remove(tableId: string): Promise<Result<null>>;
   apply(tableId: string, command: TableCommand): Promise<Result<TableDocument>>;
+  undo(tableId: string): Promise<Result<TableDocument>>;
+  redo(tableId: string): Promise<Result<TableDocument>>;
+  history(tableId: string): Promise<Result<TableHistoryState>>;
 }
 
 const indexFileSchema = z.strictObject({
@@ -57,6 +62,7 @@ export class FileTablesStore implements TablesStore {
   private queue: Promise<unknown> = Promise.resolve();
   private summaries: TableSummary[] = [];
   private readonly cache = new Map<string, TableDocument>();
+  private readonly historyStack = new TableHistoryStack(50);
 
   constructor(private readonly directory: string) {
     this.indexPath = path.join(directory, 'index.json');
@@ -206,6 +212,7 @@ export class FileTablesStore implements TablesStore {
       const previous = this.summaries;
       this.summaries = this.summaries.filter((item) => item.id !== tableId);
       this.cache.delete(tableId);
+      this.historyStack.clear(tableId);
       try {
         await this.saveIndex();
         await rm(this.docPath(tableId), { force: true });
@@ -226,6 +233,7 @@ export class FileTablesStore implements TablesStore {
       const next = outcome.value;
       try {
         await writeJsonFile(this.docPath(next.id), next);
+        this.historyStack.record(tableId, current, next);
         this.cache.set(next.id, next);
         const summary = toTableSummary(next);
         this.summaries = this.summaries.map((item) => (item.id === next.id ? summary : item));
@@ -235,5 +243,72 @@ export class FileTablesStore implements TablesStore {
         return fileFailure('表格改动未能保存，请稍后重试。');
       }
     });
+  }
+
+  undo(tableId: string): Promise<Result<TableDocument>> {
+    return this.enqueue(async () => {
+      const current = await this.loadDocument(tableId);
+      if (!current) return notFound(tableId);
+      const restored = this.historyStack.undo(tableId, current);
+      if (!restored) {
+        return {
+          ok: false,
+          error: {
+            code: 'VALIDATION_ERROR',
+            writeOutcome: 'not_committed',
+            message: '当前没有可撤销的操作。',
+            issues: [{ field: 'history', message: '当前没有可撤销的操作。' }],
+          },
+        };
+      }
+      const next: TableDocument = { ...restored, updatedAt: new Date().toISOString() };
+      try {
+        await writeJsonFile(this.docPath(next.id), next);
+        this.cache.set(next.id, next);
+        const summary = toTableSummary(next);
+        this.summaries = this.summaries.map((item) => (item.id === next.id ? summary : item));
+        await this.saveIndex();
+        return success(structuredClone(next));
+      } catch {
+        return fileFailure('撤销失败，无法写回表格文件。');
+      }
+    });
+  }
+
+  redo(tableId: string): Promise<Result<TableDocument>> {
+    return this.enqueue(async () => {
+      const current = await this.loadDocument(tableId);
+      if (!current) return notFound(tableId);
+      const restored = this.historyStack.redo(tableId, current);
+      if (!restored) {
+        return {
+          ok: false,
+          error: {
+            code: 'VALIDATION_ERROR',
+            writeOutcome: 'not_committed',
+            message: '当前没有可重做的操作。',
+            issues: [{ field: 'history', message: '当前没有可重做的操作。' }],
+          },
+        };
+      }
+      const next: TableDocument = { ...restored, updatedAt: new Date().toISOString() };
+      try {
+        await writeJsonFile(this.docPath(next.id), next);
+        this.cache.set(next.id, next);
+        const summary = toTableSummary(next);
+        this.summaries = this.summaries.map((item) => (item.id === next.id ? summary : item));
+        await this.saveIndex();
+        return success(structuredClone(next));
+      } catch {
+        return fileFailure('重做失败，无法写回表格文件。');
+      }
+    });
+  }
+
+  async history(tableId: string): Promise<Result<TableHistoryState>> {
+    await this.ensureReady();
+    await this.queue;
+    if (!this.summaries.some((item) => item.id === tableId)) return notFound(tableId);
+    return success(this.historyStack.state(tableId));
   }
 }

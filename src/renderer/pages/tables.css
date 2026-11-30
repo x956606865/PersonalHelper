@@ -253,14 +253,14 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
-  padding: 10px 24px;
+  gap: 5px;
+  padding: 8px 20px;
 }
 
 .tbl-search .input {
   height: 28px;
-  width: 184px;
-  font-size: 13px;
+  width: 148px;
+  font-size: 12.5px;
 }
 
 .tbl-search svg {
@@ -268,6 +268,8 @@
 }
 
 .tbl-tool-btn {
+  height: 28px;
+  padding: 0 9px;
   background: var(--muted);
   color: var(--foreground);
 }
@@ -1400,15 +1402,163 @@
   gap: 6px;
 }
 
+.tbl-col-item-card {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--background);
+}
+
 .tbl-col-item {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
   padding: 8px 10px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
   background: var(--background);
+}
+
+.tbl-col-item .btn.is-active {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.tbl-col-options-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--hairline);
+  background: color-mix(in oklch, var(--muted) 65%, var(--background));
+}
+
+.tbl-col-opt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tbl-col-opt-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  border: 1px solid var(--hairline);
+}
+
+.tbl-opt-name-input {
+  flex: 1 1 120px;
+  height: 26px;
+  font-size: 12.5px;
+}
+
+.tbl-col-opt-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tbl-col-opt-add .input {
+  height: 28px;
+  font-size: 12.5px;
+}
+
+.tbl-history-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* M1 Drag-and-Drop Handles & 4-Sided Rounded Drop Targets (Strictly Zero Single-Side Color Bars) */
+.tbl-row-drag-handle {
+  width: 16px;
+  height: 20px;
+  flex: 0 0 16px;
+  border-radius: 4px;
+  color: var(--muted-foreground);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  opacity: 0;
+  transition: opacity var(--dur-fast), background-color var(--dur-fast);
+}
+
+.tbl-row:hover .tbl-row-drag-handle,
+.tbl-row.is-selected .tbl-row-drag-handle,
+.tbl-row-drag-handle:focus-visible {
+  opacity: 0.78;
+}
+
+.tbl-row-drag-handle:hover {
+  opacity: 1;
+  background: var(--secondary);
+  color: var(--foreground);
+}
+
+.tbl-row.is-dragging,
+.tbl-th.is-dragging,
+.tbl-board-card.is-dragging {
+  opacity: 0.42;
+}
+
+.tbl-row.is-drop-target .tbl-td {
+  background: color-mix(in oklch, var(--primary) 11%, var(--card));
+}
+
+.tbl-row.is-drop-target .tbl-td.tbl-sticky-col {
+  box-shadow: inset 0 0 0 1.5px var(--primary);
+  border-radius: 6px;
+}
+
+.tbl-th[draggable="true"] {
+  cursor: grab;
+}
+
+.tbl-th.is-col-drop-target {
+  background: color-mix(in oklch, var(--primary) 13%, var(--muted));
+  box-shadow: inset 0 0 0 1.5px var(--primary);
+  border-radius: 6px;
+}
+
+.tbl-drop-badge {
+  flex: 0 0 auto;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: var(--radius-4xl);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 11px;
+  line-height: 19px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tbl-board-grip {
+  flex: 0 0 auto;
+  margin-top: 3px;
+  color: var(--muted-foreground);
+  opacity: 0.45;
+  cursor: grab;
+}
+
+.tbl-board-card:hover .tbl-board-grip {
+  opacity: 0.9;
+}
+
+.tbl-board-lane.is-drop-target {
+  background: color-mix(in oklch, var(--primary) 7%, var(--muted));
+  box-shadow: inset 0 0 0 1.5px var(--primary);
+}
+
+.tbl-board-card.is-drop-target {
+  background: color-mix(in oklch, var(--primary) 8%, var(--card));
+  box-shadow: 0 0 0 2px var(--primary);
 }
 
 .tbl-col-name-input {

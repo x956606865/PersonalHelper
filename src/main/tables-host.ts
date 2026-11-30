@@ -77,6 +77,22 @@ export class TablesHost {
         if (res.ok) this.onChanged();
         return res;
       }
+      case 'tables.undo': {
+        const { tableId } = validated.value as { tableId: string };
+        const res = await this.store.undo(tableId);
+        if (res.ok) this.onChanged();
+        return res;
+      }
+      case 'tables.redo': {
+        const { tableId } = validated.value as { tableId: string };
+        const res = await this.store.redo(tableId);
+        if (res.ok) this.onChanged();
+        return res;
+      }
+      case 'tables.history': {
+        const { tableId } = validated.value as { tableId: string };
+        return this.store.history(tableId);
+      }
       case 'tables.copyText': {
         const { text } = validated.value as { text: string };
         try {

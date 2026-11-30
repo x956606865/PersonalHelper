@@ -167,7 +167,8 @@ export const tableCommandSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('column.move'),
     columnId: taskIdSchema,
-    direction: z.enum(['left', 'right']),
+    direction: z.enum(['left', 'right']).optional(),
+    beforeColumnId: taskIdSchema.nullable().optional(),
   }),
   z.strictObject({
     kind: z.literal('column.delete'),
@@ -234,6 +235,7 @@ export const tableCommandSchema = z.discriminatedUnion('kind', [
     rowId: taskIdSchema,
     parentId: taskIdSchema.nullable(),
     beforeRowId: taskIdSchema.nullable(),
+    cellsPatch: z.record(taskIdSchema, cellValueSchema).optional(),
   }),
   z.strictObject({
     kind: z.literal('row.toggleCollapsed'),
@@ -256,6 +258,12 @@ export const applyTableCommandInputSchema = z.strictObject({
 });
 export type ApplyTableCommandInput = z.infer<typeof applyTableCommandInputSchema>;
 
+export const tableHistoryStateSchema = z.strictObject({
+  canUndo: z.boolean(),
+  canRedo: z.boolean(),
+});
+export type TableHistoryState = z.infer<typeof tableHistoryStateSchema>;
+
 export const newTableEntityId = (): string => newTaskId();
 
 export interface TablesClient {
@@ -266,6 +274,9 @@ export interface TablesClient {
   duplicate(tableId: string): Promise<Result<TableDocument>>;
   remove(tableId: string): Promise<Result<null>>;
   apply(tableId: string, command: TableCommand): Promise<Result<TableDocument>>;
+  undo(tableId: string): Promise<Result<TableDocument>>;
+  redo(tableId: string): Promise<Result<TableDocument>>;
+  history(tableId: string): Promise<Result<TableHistoryState>>;
   copyText(text: string): Promise<Result<null>>;
   openLink(url: string): Promise<Result<null>>;
   subscribe(listener: () => void): () => void;

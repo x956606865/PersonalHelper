@@ -90,4 +90,55 @@ describe('FileTablesStore & TablesHost persistence and wire roundtrip', () => {
     const updated = await mock.updateMeta({ tableId: list.value[0]!.id, name: '我的主表' });
     assert.ok(updated.ok && updated.value.name === '我的主表');
   });
+
+  it('M1 (TABLE-R15): persists undo and redo across FileTablesStore & TablesHost and updates summary rowCount', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'rei-tables-undo-'));
+    try {
+      const store = new FileTablesStore(root);
+      const host = new TablesHost({
+        store,
+        openExternal: async () => {},
+        onChanged: () => {},
+      });
+      const client = createTablesClient({
+        invoke: (op, input) => host.request(op, input),
+        onChanged: () => () => {},
+      });
+
+      const list0 = await client.list();
+      assert.ok(list0.ok);
+      const starterId = list0.value[0]!.id;
+      const origCount = list0.value[0]!.rowCount;
+
+      const hist0 = await client.history(starterId);
+      assert.ok(hist0.ok);
+      assert.deepEqual(hist0.value, { canUndo: false, canRedo: false });
+
+      const doc0 = await client.get(starterId);
+      assert.ok(doc0.ok);
+      const parentRow = doc0.value.rows.find((r) => r.parentId === null)!;
+
+      // Cascade delete parent row (1 parent + 3 children = 4 rows removed)
+      const afterDel = await client.apply(starterId, { kind: 'row.delete', rowId: parentRow.id });
+      assert.ok(afterDel.ok);
+      assert.equal(afterDel.value.rows.length, origCount - 4);
+
+      const histAfterDel = await client.history(starterId);
+      assert.ok(histAfterDel.ok && histAfterDel.value.canUndo && !histAfterDel.value.canRedo);
+
+      // Undo restores all 4 rows AND updates index summary rowCount
+      const undone = await client.undo(starterId);
+      assert.ok(undone.ok);
+      assert.equal(undone.value.rows.length, origCount);
+      const listAfterUndo = await client.list();
+      assert.ok(listAfterUndo.ok && listAfterUndo.value[0]!.rowCount === origCount);
+
+      // Redo re-applies the cascade delete
+      const redone = await client.redo(starterId);
+      assert.ok(redone.ok);
+      assert.equal(redone.value.rows.length, origCount - 4);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

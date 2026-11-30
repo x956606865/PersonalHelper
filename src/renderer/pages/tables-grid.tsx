@@ -50,12 +50,83 @@ export function TablesGrid({
 }) {
   const [liveWidths, setLiveWidths] = useState<Record<string, number>>({});
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [dragRowId, setDragRowId] = useState<string | null>(null);
+  const [rowDropTarget, setRowDropTarget] = useState<{
+    rowId: string;
+    mode: 'before' | 'inside' | 'after';
+  } | null>(null);
+  const [dragColId, setDragColId] = useState<string | null>(null);
+  const [colDropTarget, setColDropTarget] = useState<{
+    colId: string;
+    side: 'before' | 'after';
+  } | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const scopeClass = `tbl-scope-${safeCssToken(doc.id)}`;
   const cols = projection.visibleColumns;
   const fieldOrder: FieldTarget[] = useMemo(() => ['title', ...cols.map((c) => c.id)], [cols]);
+  const canDragRows = view.sorts.length === 0 && view.groupBy.length === 0;
+
+  const draggedSubtreeIds = useMemo(() => {
+    if (!dragRowId) return new Set<string>();
+    const byParent = new Map<string, string[]>();
+    for (const r of doc.rows) {
+      if (!r.parentId) continue;
+      const list = byParent.get(r.parentId) ?? [];
+      list.push(r.id);
+      byParent.set(r.parentId, list);
+    }
+    const visited = new Set<string>([dragRowId]);
+    const queue = [dragRowId];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      for (const childId of byParent.get(cur) ?? []) {
+        if (!visited.has(childId)) {
+          visited.add(childId);
+          queue.push(childId);
+        }
+      }
+    }
+    return visited;
+  }, [doc.rows, dragRowId]);
+
+  const commitRowDrop = (movedId: string, targetId: string, mode: 'before' | 'inside' | 'after') => {
+    if (movedId === targetId) return;
+    const targetRow = doc.rows.find((r) => r.id === targetId);
+    if (!targetRow) return;
+    if (mode === 'inside') {
+      onCommand({ kind: 'row.move', rowId: movedId, parentId: targetRow.id, beforeRowId: null });
+      return;
+    }
+    if (mode === 'before') {
+      onCommand({ kind: 'row.move', rowId: movedId, parentId: targetRow.parentId, beforeRowId: targetRow.id });
+      return;
+    }
+    const siblings = doc.rows
+      .filter((r) => r.parentId === targetRow.parentId && r.id !== movedId)
+      .sort((a, b) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : a.id.localeCompare(b.id)));
+    const idx = siblings.findIndex((s) => s.id === targetRow.id);
+    const nextSibling = idx >= 0 ? siblings[idx + 1] ?? null : null;
+    onCommand({
+      kind: 'row.move',
+      rowId: movedId,
+      parentId: targetRow.parentId,
+      beforeRowId: nextSibling ? nextSibling.id : null,
+    });
+  };
+
+  const commitColumnDrop = (movedColId: string, targetColId: string, side: 'before' | 'after') => {
+    if (movedColId === targetColId) return;
+    if (side === 'before') {
+      onCommand({ kind: 'column.move', columnId: movedColId, beforeColumnId: targetColId });
+      return;
+    }
+    const rest = doc.columns.filter((c) => c.id !== movedColId);
+    const idx = rest.findIndex((c) => c.id === targetColId);
+    const nextCol = idx >= 0 ? rest[idx + 1] ?? null : null;
+    onCommand({ kind: 'column.move', columnId: movedColId, beforeColumnId: nextCol ? nextCol.id : null });
+  };
 
   // Keep the active cell scrolled into the visible viewport beyond the sticky title column, header, and footer (#15).
   useEffect(() => {
@@ -251,6 +322,12 @@ export function TablesGrid({
       return;
     }
 
+    if ((e.metaKey || e.ctrlKey) && (e.key === 'Backspace' || e.key === 'Delete')) {
+      e.preventDefault();
+      onCommand({ kind: 'row.delete', rowId: currentItem.row.id });
+      return;
+    }
+
     if ((e.key === 'Backspace' || e.key === 'Delete') && activeCell.columnId !== 'title') {
       const col = cols.find((c) => c.id === activeCell.columnId);
       if (col && col.type !== 'checkbox') {
@@ -269,9 +346,38 @@ export function TablesGrid({
     const isRowSelected = selectedRowId === row.id || activeCell?.rowId === row.id;
     const titleFocused = activeCell?.rowId === row.id && activeCell.columnId === 'title';
     const titleEditing = editingCell?.rowId === row.id && editingCell.columnId === 'title';
+    const isDraggingRow = dragRowId === row.id;
+    const dropMode = rowDropTarget?.rowId === row.id ? rowDropTarget.mode : null;
 
     return (
-      <tr key={row.id} className={`tbl-row${isRowSelected ? ' is-selected' : ''}${hasChildren ? ' is-parent' : ''}`}>
+      <tr
+        key={row.id}
+        className={`tbl-row${isRowSelected ? ' is-selected' : ''}${hasChildren ? ' is-parent' : ''}${isDraggingRow ? ' is-dragging' : ''}${dropMode ? ' is-drop-target' : ''}`}
+        onDragOver={(e) => {
+          if (!dragRowId || draggedSubtreeIds.has(row.id)) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          const rect = e.currentTarget.getBoundingClientRect();
+          const ratio = rect.height > 0 ? (e.clientY - rect.top) / rect.height : 0.5;
+          const mode: 'before' | 'inside' | 'after' =
+            ratio < 0.28 ? 'before' : ratio > 0.72 ? 'after' : 'inside';
+          setRowDropTarget((cur) =>
+            cur && cur.rowId === row.id && cur.mode === mode ? cur : { rowId: row.id, mode },
+          );
+        }}
+        onDrop={(e) => {
+          if (!dragRowId || draggedSubtreeIds.has(row.id)) return;
+          e.preventDefault();
+          const rect = e.currentTarget.getBoundingClientRect();
+          const ratio = rect.height > 0 ? (e.clientY - rect.top) / rect.height : 0.5;
+          const fallbackMode: 'before' | 'inside' | 'after' =
+            ratio < 0.28 ? 'before' : ratio > 0.72 ? 'after' : 'inside';
+          const mode = rowDropTarget?.rowId === row.id ? rowDropTarget.mode : fallbackMode;
+          commitRowDrop(dragRowId, row.id, mode);
+          setDragRowId(null);
+          setRowDropTarget(null);
+        }}
+      >
         <td
           data-cell-row={row.id}
           data-cell-col="title"
@@ -286,6 +392,30 @@ export function TablesGrid({
           }}
         >
           <div className={`tbl-title-cell tbl-depth-${Math.min(depth, 8)}`}>
+            {canDragRows && (
+              <span
+                role="button"
+                tabIndex={-1}
+                draggable={true}
+                className="tbl-row-drag-handle"
+                aria-label="拖拽调整行顺序或层级"
+                title="上下拖动调序，拖到目标行中部设为子项"
+                onClick={(e) => e.stopPropagation()}
+                onDragStart={(e) => {
+                  e.stopPropagation();
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', row.id);
+                  setDragRowId(row.id);
+                }}
+                onDragEnd={() => {
+                  setDragRowId(null);
+                  setRowDropTarget(null);
+                }}
+              >
+                <Icon name="grip" size={12} />
+              </span>
+            )}
+
             {hasChildren ? (
               <button
                 type="button"
@@ -344,6 +474,12 @@ export function TablesGrid({
               </span>
             )}
 
+            {dropMode && (
+              <span className="tbl-drop-badge">
+                {dropMode === 'before' ? '↑ 移至上方' : dropMode === 'inside' ? '↳ 设为子项' : '↓ 移至下方'}
+              </span>
+            )}
+
             <div className="tbl-row-quick" onClick={(e) => e.stopPropagation()}>
               <button
                 type="button"
@@ -376,6 +512,15 @@ export function TablesGrid({
                   <Icon name="outdent" size={12} />
                 </button>
               )}
+              <button
+                type="button"
+                className="tbl-quick-btn danger-text"
+                title="删除此行（⌘⌫）"
+                aria-label={`删除 ${row.title || '未命名条目'}`}
+                onClick={() => onCommand({ kind: 'row.delete', rowId: row.id })}
+              >
+                <Icon name="trash" size={12} />
+              </button>
               <button
                 type="button"
                 className="tbl-quick-btn tbl-peek-btn"
@@ -565,6 +710,24 @@ export function TablesGrid({
                   key={col.id}
                   column={col}
                   sortDir={view.sorts.find((s) => s.columnId === col.id)?.direction ?? null}
+                  isDragging={dragColId === col.id}
+                  dropSide={colDropTarget?.colId === col.id ? colDropTarget.side : null}
+                  onDragStart={() => setDragColId(col.id)}
+                  onDragOver={(side) =>
+                    setColDropTarget((cur) =>
+                      cur && cur.colId === col.id && cur.side === side ? cur : { colId: col.id, side },
+                    )
+                  }
+                  onDrop={(side) => {
+                    if (dragColId) commitColumnDrop(dragColId, col.id, side);
+                    setDragColId(null);
+                    setColDropTarget(null);
+                  }}
+                  onDragEnd={() => {
+                    setDragColId(null);
+                    setColDropTarget(null);
+                  }}
+                  canAcceptDrop={Boolean(dragColId && dragColId !== col.id)}
                   onToggleSort={() => {
                     const current = view.sorts.find((s) => s.columnId === col.id);
                     const nextSorts = !current
@@ -650,11 +813,25 @@ export function TablesGrid({
 function ColumnHeaderCell({
   column,
   sortDir,
+  isDragging,
+  dropSide,
+  canAcceptDrop,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onDragEnd,
   onToggleSort,
   onStartResize,
 }: {
   column: TableColumn;
   sortDir: 'asc' | 'desc' | null;
+  isDragging: boolean;
+  dropSide: 'before' | 'after' | null;
+  canAcceptDrop: boolean;
+  onDragStart: () => void;
+  onDragOver: (side: 'before' | 'after') => void;
+  onDrop: (side: 'before' | 'after') => void;
+  onDragEnd: () => void;
   onToggleSort: () => void;
   onStartResize: (startX: number) => void;
 }) {
@@ -671,18 +848,43 @@ function ColumnHeaderCell({
   return (
     <th
       scope="col"
-      className={`tbl-th ${colCls}`}
+      draggable={true}
+      className={`tbl-th ${colCls}${isDragging ? ' is-dragging' : ''}${dropSide ? ' is-col-drop-target' : ''}`}
       aria-sort={sortDir === 'asc' ? 'ascending' : sortDir === 'desc' ? 'descending' : 'none'}
+      onDragStart={(e) => {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', column.id);
+        onDragStart();
+      }}
+      onDragOver={(e) => {
+        if (!canAcceptDrop) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        const rect = e.currentTarget.getBoundingClientRect();
+        const side: 'before' | 'after' = e.clientX - rect.left < rect.width / 2 ? 'before' : 'after';
+        onDragOver(side);
+      }}
+      onDrop={(e) => {
+        if (!canAcceptDrop) return;
+        e.preventDefault();
+        const rect = e.currentTarget.getBoundingClientRect();
+        const fallbackSide: 'before' | 'after' = e.clientX - rect.left < rect.width / 2 ? 'before' : 'after';
+        onDrop(dropSide ?? fallbackSide);
+      }}
+      onDragEnd={onDragEnd}
     >
       <button
         type="button"
         className="tbl-th-btn"
-        title={`点击按「${column.name}」排序`}
+        title={`点击按「${column.name}」排序，按住左右拖动调整列顺序`}
         onClick={onToggleSort}
       >
         <span className="tbl-th-type">{typeBadge[column.type]}</span>
         <span className="ellipsis">{column.name}</span>
-        {sortDir && (
+        {dropSide && (
+          <span className="tbl-drop-badge">{dropSide === 'before' ? '← 前移至此' : '后移至此 →'}</span>
+        )}
+        {sortDir && !dropSide && (
           <span className="tbl-sort-pill">{sortDir === 'asc' ? '↑' : '↓'}</span>
         )}
       </button>
@@ -692,6 +894,7 @@ function ColumnHeaderCell({
         className="tbl-col-resizer"
         onMouseDown={(e) => {
           e.preventDefault();
+          e.stopPropagation();
           onStartResize(e.clientX);
         }}
       />

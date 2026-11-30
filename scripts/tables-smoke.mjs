@@ -261,6 +261,78 @@ try {
   await page.getByRole('dialog').getByRole('button', { name: '完成', exact: true }).click();
   await page.locator('tr.tbl-row').filter({ hasText: 'iCloud+ 2TB 家庭共享' }).locator('.tbl-tag').filter({ hasText: '长期保留' }).waitFor();
 
+  // 6b. Tables V2 M1 (TABLE-R15..R17): Option manager, row/column/board drag-and-drop, cascade delete guard & ⌘Z / ⇧⌘Z undo-redo!
+  // Clear earlier 2-level grouping on '全部层级' so free-rank row drag handles are enabled
+  await page.getByRole('button', { name: /多级分组/ }).click();
+  await page.getByRole('button', { name: '取消分组', exact: true }).click();
+  await page.getByRole('button', { name: '收起', exact: true }).click();
+
+  // TABLE-R17: Fine-grained option management (rename, recolor, add option)
+  await page.getByRole('button', { name: '字段与汇总' }).click();
+  const m1ColDlg = page.getByRole('dialog');
+  await m1ColDlg.getByRole('button', { name: '管理 状态 选项' }).click();
+  const optNameInput = m1ColDlg.getByLabel('选项 长期保留 名称');
+  await optNameInput.fill('主力保留');
+  await optNameInput.press('Enter');
+  await m1ColDlg.getByRole('group', { name: '选项 主力保留 配色' }).getByRole('button', { name: '设为青碧' }).click();
+  await m1ColDlg.getByLabel('新增 状态 选项').fill('待观察');
+  await m1ColDlg.getByRole('button', { name: '添加选项' }).click();
+  await m1ColDlg.getByLabel('选项 待观察 名称').waitFor();
+  await page.screenshot({ path: path.join(shots, '10-m1-options-manager.png') });
+  await m1ColDlg.getByRole('button', { name: '完成', exact: true }).click();
+  await page.locator('tr.tbl-row').filter({ hasText: 'iCloud+ 2TB 家庭共享' }).locator('.tbl-tag.tone-teal').filter({ hasText: '主力保留' }).waitFor();
+
+  // TABLE-R16 & R15: Drag root book row onto center of desk row to nest as child, then test ⌘Z / ⇧⌘Z / toolbar undo!
+  const readBookRow = page.locator('tr.tbl-row').filter({ hasText: 'Designing Data-Intensive' });
+  const deskParentRow = page.locator('tr.tbl-row').filter({ hasText: '书桌人体工学升级清单' });
+  await readBookRow.hover();
+  await readBookRow.getByRole('button', { name: '拖拽调整行顺序或层级' }).dragTo(deskParentRow);
+  await page.locator('.tbl-depth-1').filter({ hasText: 'Designing Data-Intensive' }).waitFor();
+  await deskParentRow.locator('.tbl-subcount-badge').filter({ hasText: '3' }).waitFor();
+
+  // Focus grid and press ⌘Z -> undoes row nesting; ⇧⌘Z -> redoes; toolbar Undo button -> undoes again
+  await deskParentRow.locator('td.tbl-td').first().click();
+  await page.keyboard.press('Meta+z');
+  await page.locator('.tbl-depth-0').filter({ hasText: 'Designing Data-Intensive' }).waitFor();
+  await page.keyboard.press('Meta+Shift+z');
+  await page.locator('.tbl-depth-1').filter({ hasText: 'Designing Data-Intensive' }).waitFor();
+  await page.getByRole('button', { name: '撤销上一步' }).click();
+  await page.locator('.tbl-depth-0').filter({ hasText: 'Designing Data-Intensive' }).waitFor();
+
+  // TABLE-R16: Drag '年度开销' column header before '分类' column header, capture screenshot, then undo
+  const costHeader = page.locator('th.tbl-th').filter({ hasText: '年度开销' });
+  const catHeader = page.locator('th.tbl-th').filter({ hasText: '分类' });
+  await costHeader.dragTo(catHeader, { targetPosition: { x: 14, y: 18 } });
+  await page.locator('thead th.tbl-th').nth(1).filter({ hasText: '年度开销' }).waitFor();
+  await page.screenshot({ path: path.join(shots, '11-m1-grid-drag-and-undo.png') });
+  await page.getByRole('button', { name: '撤销上一步' }).click();
+  await page.locator('thead th.tbl-th').nth(1).filter({ hasText: '分类' }).waitFor();
+
+  // TABLE-R16: Kanban card drag across lanes + single-step atomic undo
+  await page.getByRole('tab', { name: '状态看板' }).click();
+  const deskCard = page.locator('.tbl-board-card').filter({ hasText: '书桌人体工学升级清单' });
+  const keepLane = page.getByRole('region', { name: '主力保留', exact: true });
+  const planLane = page.getByRole('region', { name: '待评估', exact: true });
+  await deskCard.dragTo(keepLane);
+  await keepLane.locator('.tbl-board-card').filter({ hasText: '书桌人体工学升级清单' }).waitFor();
+  await page.screenshot({ path: path.join(shots, '12-m1-board-card-drag.png') });
+  await page.getByRole('button', { name: '撤销上一步' }).click();
+  await planLane.locator('.tbl-board-card').filter({ hasText: '书桌人体工学升级清单' }).waitFor();
+  assert.equal(await keepLane.locator('.tbl-board-card').filter({ hasText: '书桌人体工学升级清单' }).count(), 0, 'M1: single undo reverts board card lane move');
+
+  // TABLE-R15: Cascade delete confirmation dialog for parent row with 4 children + undo recovery!
+  await page.getByRole('tab', { name: '全部层级' }).click();
+  const subsParentRow = page.locator('tr.tbl-row').filter({ hasText: '数字订阅与云服务总览' });
+  await subsParentRow.hover();
+  await subsParentRow.getByRole('button', { name: '删除 数字订阅与云服务总览' }).click();
+  const cascadeDlg = page.getByRole('dialog');
+  await cascadeDlg.getByText(/包含 4 个后代子条目/).waitFor();
+  await page.screenshot({ path: path.join(shots, '13-m1-cascade-delete-guard.png') });
+  await cascadeDlg.getByRole('button', { name: '确认级联删除（共 5 项）' }).click();
+  await subsParentRow.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: '撤销上一步' }).click();
+  await page.locator('tr.tbl-row').filter({ hasText: '数字订阅与云服务总览' }).getByText('¥1,272').waitFor();
+
   // 7. Also verify Git Stash UI for Review #4 (dual ^2 staged snapshot) & #11 (missing empty .gitkeep) with real screenshots!
   const gitEnv = {
     ...process.env,

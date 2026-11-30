@@ -52,6 +52,7 @@ describe('Tables UI components: multi-level hierarchy, board, drawer, CSP, and n
     assert.ok(gridHtml.includes('tbl-depth-0'), 'renders root depth class');
     assert.ok(gridHtml.includes('tbl-depth-1'), 'renders nested child depth class');
     assert.ok(gridHtml.includes('¥1,272'), 'renders computed parent currency rollup');
+    assert.ok(gridHtml.includes('拖拽调整行顺序或层级'), 'M1: renders row drag handle in free-rank table view');
 
     const boardView = doc.views.find((v) => v.kind === 'board')!;
     const boardProjection = projectTableView(doc, boardView, '');
@@ -122,10 +123,18 @@ describe('Tables UI components: multi-level hierarchy, board, drawer, CSP, and n
       /tbl-group-bar is-sub[\s\S]*?年度开销：¥1,272/,
       '#18: secondary subgroup header renders computed summaries',
     );
+    assert.ok(
+      !twoLevelHtml.includes('拖拽调整行顺序或层级'),
+      'M1: hides free-rank row drag handle when multi-level grouping overrides row order',
+    );
   });
 
-  it('keeps tables.css free of single-side emphasis/selection/tree color bars', () => {
+  it('keeps tables.css free of single-side emphasis/selection/tree/drop color bars', () => {
     const css = readFileSync('src/renderer/pages/tables.css', 'utf8');
     assert.ok(!/border-(left|right|top|bottom)\s*:\s*[234]px/i.test(css), 'must not use thick single-side accent bars');
+    assert.ok(
+      !/inset\s+0\s+[+-]?[1-9]\d*px\s+0|inset\s+[+-]?[1-9]\d*px\s+0\s+0/i.test(css),
+      'must not use single-side inset box-shadow bars for drop targets or focus',
+    );
   });
 });
