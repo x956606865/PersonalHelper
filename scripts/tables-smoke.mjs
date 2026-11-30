@@ -214,8 +214,8 @@ try {
   await page.getByLabel('编辑行标题').press('Enter');
 
   const secondRow = page.locator('tr.tbl-row').filter({ hasText: '27寸 5K 镜面显示器' });
-  await secondRow.hover();
-  await secondRow.getByRole('button', { name: '缩进为子行' }).click();
+  await secondRow.locator('td.tbl-td').first().click({ button: 'right' });
+  await page.getByRole('menuitem', { name: /缩进为上一行子项/ }).click();
   await page.locator('.tbl-depth-1').filter({ hasText: '27寸 5K 镜面显示器' }).waitFor();
 
   const childCells = secondRow.locator('td.tbl-td');
@@ -395,11 +395,31 @@ try {
   await planLane.locator('.tbl-board-card').filter({ hasText: '书桌人体工学升级清单' }).waitFor();
   assert.equal(await keepLane.locator('.tbl-board-card').filter({ hasText: '书桌人体工学升级清单' }).count(), 0, 'M1: single undo reverts board card lane move');
 
-  // TABLE-R15: Cascade delete confirmation dialog for parent row with 4 children + undo recovery!
+  // TABLE-R18 & R15: Verify inline quick bar ONLY keeps '详情', and right-clicking ANY cell opens cell+row context menu!
   await page.getByRole('tab', { name: '全部层级' }).click();
   const subsParentRow = page.locator('tr.tbl-row').filter({ hasText: '数字订阅与云服务总览' });
-  await subsParentRow.hover();
-  await subsParentRow.getByRole('button', { name: '删除 数字订阅与云服务总览' }).click();
+  assert.equal(
+    await subsParentRow.locator('.tbl-row-quick button').count(),
+    1,
+    'TABLE-R18: inline quick bar only retains the single 详情 button',
+  );
+
+  // Right-click on a non-title data cell ('状态' column, nth(2)) of subsParentRow
+  await subsParentRow.locator('td.tbl-td').nth(2).click({ button: 'right' });
+  const ctxMenu = page.getByRole('menu', { name: '数字订阅与云服务总览 右键菜单' });
+  await ctxMenu.waitFor();
+  await ctxMenu.getByRole('menuitem', { name: /选择「状态」标签/ }).waitFor();
+  await ctxMenu.getByRole('menuitem', { name: /展开详情与备注/ }).waitFor();
+  await ctxMenu.getByRole('menuitem', { name: /删除此行及子项/ }).waitFor();
+  await page.screenshot({ path: path.join(shots, '17-m1-cell-row-context-menu.png') });
+
+  // Verify cell-specific action ('复制单元格内容') works from the context menu
+  await ctxMenu.getByRole('menuitem', { name: /复制单元格内容/ }).click();
+  assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), '主力保留');
+
+  // Right-click on another cell ('年度开销', nth(4)) and trigger row delete -> cascade delete confirmation dialog!
+  await subsParentRow.locator('td.tbl-td').nth(4).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: /删除此行及子项/ }).click();
   const cascadeDlg = page.getByRole('dialog');
   await cascadeDlg.getByText(/包含 4 个后代子条目/).waitFor();
   await page.screenshot({ path: path.join(shots, '13-m1-cascade-delete-guard.png') });

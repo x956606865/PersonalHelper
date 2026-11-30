@@ -234,6 +234,7 @@ function ScalarCellInput({
       placeholder={column.type === 'url' ? 'https://...' : column.type === 'number' ? '输入数值' : '输入内容'}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
+      onContextMenu={(e) => e.stopPropagation()}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={() => commit(draft)}
       onKeyDown={(e) => {

@@ -1768,3 +1768,101 @@
   gap: 2px;
   margin-left: auto;
 }
+
+/* TABLE-R18: Cell & Row Right-Click Context Menu */
+.tbl-context-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 216px;
+  max-width: 280px;
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  padding: 5px;
+  border-radius: var(--radius-lg);
+  background: var(--popover);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-soft), 0 10px 28px oklch(0 0 0 / 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.tbl-ctx-heading {
+  padding: 5px 9px 3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+  user-select: none;
+}
+
+.tbl-ctx-sep {
+  height: 1px;
+  margin: 4px 4px;
+  background: var(--hairline);
+}
+
+.tbl-ctx-item {
+  width: 100%;
+  min-height: 29px;
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.tbl-ctx-item > svg {
+  flex: 0 0 auto;
+  color: var(--muted-foreground);
+}
+
+.tbl-ctx-item:hover:not(:disabled),
+.tbl-ctx-item:focus-visible {
+  outline: none;
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.tbl-ctx-item:hover:not(:disabled) > svg,
+.tbl-ctx-item:focus-visible > svg {
+  color: currentColor;
+}
+
+.tbl-ctx-item:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.tbl-ctx-item.is-danger {
+  color: var(--destructive);
+}
+
+.tbl-ctx-item.is-danger > svg {
+  color: var(--destructive);
+}
+
+.tbl-ctx-item.is-danger:hover:not(:disabled),
+.tbl-ctx-item.is-danger:focus-visible {
+  background: color-mix(in oklch, var(--destructive) 12%, var(--popover));
+  color: var(--destructive);
+}
+
+.tbl-ctx-kbd {
+  flex: 0 0 auto;
+  margin-left: 8px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in oklch, var(--foreground) 7%, transparent);
+  color: var(--muted-foreground);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  line-height: 15px;
+}

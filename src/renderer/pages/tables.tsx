@@ -610,6 +610,12 @@ export function TablesPage({
                     onCommand={dispatchCommand}
                     onOpenRow={(rowId) => setDrawerRowId(rowId)}
                     onOpenLink={(url) => void tablesClient.openLink(url)}
+                    onCopyText={(text) => {
+                      void tablesClient.copyText(text).then((r) => {
+                        if (r.ok) toast('success', '已复制单元格内容');
+                        else toast('error', errorText(r.error));
+                      });
+                    }}
                   />
                 )}
               </div>

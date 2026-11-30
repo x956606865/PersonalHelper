@@ -53,6 +53,9 @@ describe('Tables UI components: multi-level hierarchy, board, drawer, CSP, and n
     assert.ok(gridHtml.includes('tbl-depth-1'), 'renders nested child depth class');
     assert.ok(gridHtml.includes('¥1,272'), 'renders computed parent currency rollup');
     assert.ok(gridHtml.includes('拖拽调整行顺序或层级'), 'M1: renders row drag handle in free-rank table view');
+    assert.ok(gridHtml.includes('展开 数字订阅与云服务总览 详情'), 'TABLE-R18: keeps inline 详情 button in title cell');
+    assert.ok(!gridHtml.includes('aria-label="缩进为子行"'), 'TABLE-R18: removes cluttered inline indent icon button');
+    assert.ok(!gridHtml.includes('aria-label="删除 数字订阅与云服务总览"'), 'TABLE-R18: removes cluttered inline delete icon button');
 
     const boardView = doc.views.find((v) => v.kind === 'board')!;
     const boardProjection = projectTableView(doc, boardView, '');
@@ -200,7 +203,36 @@ describe('Tables UI components: multi-level hierarchy, board, drawer, CSP, and n
     assert.ok(dragColumnHtml.includes('tbl-col-drop-seam is-left'), 'renders header vertical drop seam with top dot');
     assert.ok(dragColumnHtml.includes('tbl-col-drop-seam-track is-left'), 'renders full-height vertical drop seam track across body and footer cells');
 
-    for (const html of [dragBeforeHtml, dragInsideHtml, dragColumnHtml]) {
+    const icloudRow = doc.rows.find((r) => r.title === 'iCloud+ 2TB 家庭共享')!;
+    const contextMenuHtml = renderToStaticMarkup(
+      <TablesGrid
+        doc={doc}
+        view={mainView}
+        projection={projection}
+        selectedRowId={null}
+        activeCell={{ rowId: icloudRow.id, columnId: dateCol.id }}
+        editingCell={null}
+        contextMenuPreview={{ rowId: icloudRow.id, columnId: dateCol.id, x: 260, y: 190 }}
+        onFocusCell={() => {}}
+        onStartEdit={() => {}}
+        onStopEdit={() => {}}
+        onCommand={() => {}}
+        onOpenRow={() => {}}
+        onOpenLink={() => {}}
+      />,
+    );
+    assert.ok(contextMenuHtml.includes('role="menu"'), 'TABLE-R18: renders cell & row context menu');
+    assert.ok(contextMenuHtml.includes('编辑「下次续费 / 节点」'), 'TABLE-R18: includes cell-specific edit item');
+    assert.ok(contextMenuHtml.includes('设为今天日期'), 'TABLE-R18: includes date cell quick-today item');
+    assert.ok(contextMenuHtml.includes('复制单元格内容'), 'TABLE-R18: includes cell copy item');
+    assert.ok(contextMenuHtml.includes('清空单元格'), 'TABLE-R18: includes cell clear item');
+    assert.ok(contextMenuHtml.includes('展开详情与备注'), 'TABLE-R18: includes row details item in context menu as well');
+    assert.ok(contextMenuHtml.includes('添加子行'), 'TABLE-R18: includes add child row item');
+    assert.ok(contextMenuHtml.includes('缩进为上一行子项'), 'TABLE-R18: includes indent item');
+    assert.ok(contextMenuHtml.includes('提升至上一层级'), 'TABLE-R18: includes outdent item');
+    assert.ok(contextMenuHtml.includes('删除此行'), 'TABLE-R18: includes delete row item');
+
+    for (const html of [dragBeforeHtml, dragInsideHtml, dragColumnHtml, contextMenuHtml]) {
       const frag = parseFragment(html);
       walkElements(frag.childNodes, (el) => {
         const inlineStyle = el.attrs.find((a) => a.name === 'style');

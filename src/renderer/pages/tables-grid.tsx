@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import type { KeyboardEvent } from 'react';
+import type { KeyboardEvent, MouseEvent as ReactMouseEvent } from 'react';
 import type {
   FieldTarget,
   TableColumn,
@@ -11,6 +11,8 @@ import { ROLLUP_MODE_LABELS } from '../../core/tables-columns';
 import type { ProjectedGroup, ProjectedRow, TableProjection } from '../../core/tables-projection';
 import { Icon } from '../components/icon';
 import { CellDisplay, CellInlineEditor, TagPill } from './tables-cell';
+import { TableCellContextMenu } from './tables-context-menu';
+import type { CellContextMenuState } from './tables-context-menu';
 import { useFlipElements, useFlipTableColumns, useSettleHighlight } from './tables-motion';
 
 export interface GridCellCoord {
@@ -43,12 +45,14 @@ export function TablesGrid({
   editingCell,
   dragPreview,
   colDragPreview,
+  contextMenuPreview,
   onFocusCell,
   onStartEdit,
   onStopEdit,
   onCommand,
   onOpenRow,
   onOpenLink,
+  onCopyText,
 }: {
   doc: TableDocument;
   view: TableView;
@@ -58,15 +62,18 @@ export function TablesGrid({
   editingCell: GridCellCoord | null;
   dragPreview?: RowDragPreviewState | null;
   colDragPreview?: ColumnDragPreviewState | null;
+  contextMenuPreview?: CellContextMenuState | null;
   onFocusCell: (coord: GridCellCoord) => void;
   onStartEdit: (coord: GridCellCoord) => void;
   onStopEdit: () => void;
   onCommand: (cmd: TableCommand) => void;
   onOpenRow: (rowId: string) => void;
   onOpenLink: (url: string) => void;
+  onCopyText?: (text: string) => void;
 }) {
   const [liveWidths, setLiveWidths] = useState<Record<string, number>>({});
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [contextMenu, setContextMenu] = useState<CellContextMenuState | null>(null);
   const [dragRowId, setDragRowId] = useState<string | null>(null);
   const [rowDropTarget, setRowDropTarget] = useState<{
     rowId: string;
@@ -445,6 +452,24 @@ export function TablesGrid({
     }
   };
 
+  const openCellContextMenu = (
+    e: ReactMouseEvent<HTMLElement>,
+    rowId: string,
+    columnId: FieldTarget | null,
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onStopEdit();
+    if (columnId !== null) onFocusCell({ rowId, columnId });
+    setContextMenu({ rowId, columnId, x: e.clientX, y: e.clientY });
+  };
+
+  const effectiveContextMenu = contextMenu ?? contextMenuPreview ?? null;
+  const contextMenuItem = useMemo(() => {
+    if (!effectiveContextMenu) return null;
+    return projection.flatRows.find((r) => r.row.id === effectiveContextMenu.rowId) ?? null;
+  }, [effectiveContextMenu, projection.flatRows]);
+
   const toggleGroup = (key: string) => {
     setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
   };
@@ -504,12 +529,14 @@ export function TablesGrid({
             className={`tbl-td tbl-col-title tbl-sticky-col${titleFocused ? ' is-focused' : ''}`}
             onClick={() => {
               if (titleEditing) return;
+              setContextMenu(null);
               gridRef.current?.focus({ preventScroll: true });
               onFocusCell({ rowId: row.id, columnId: 'title' });
             }}
             onDoubleClick={() => {
               if (!titleEditing) onStartEdit({ rowId: row.id, columnId: 'title' });
             }}
+            onContextMenu={(e) => openCellContextMenu(e, row.id, 'title')}
           >
             {seamPlan && (
               <span
@@ -607,52 +634,6 @@ export function TablesGrid({
             <div className="tbl-row-quick" onClick={(e) => e.stopPropagation()}>
               <button
                 type="button"
-                className="tbl-quick-btn"
-                title="添加子行（⌥⌘Enter）"
-                aria-label="添加子行"
-                onClick={() => onCommand({ kind: 'row.add', parentId: row.id, title: '' })}
-              >
-                <Icon name="plus" size={12} />
-              </button>
-              {item.canIndent && (
-                <button
-                  type="button"
-                  className="tbl-quick-btn"
-                  title="缩进为上一行子项（⌘]）"
-                  aria-label="缩进为子行"
-                  onClick={() => {
-                    flashMovedRow(row.id);
-                    onCommand({ kind: 'row.indent', rowId: row.id });
-                  }}
-                >
-                  <Icon name="indent" size={12} />
-                </button>
-              )}
-              {item.canOutdent && (
-                <button
-                  type="button"
-                  className="tbl-quick-btn"
-                  title="提升层级（⌘[）"
-                  aria-label="提升层级"
-                  onClick={() => {
-                    flashMovedRow(row.id);
-                    onCommand({ kind: 'row.outdent', rowId: row.id });
-                  }}
-                >
-                  <Icon name="outdent" size={12} />
-                </button>
-              )}
-              <button
-                type="button"
-                className="tbl-quick-btn danger-text"
-                title="删除此行（⌘⌫）"
-                aria-label={`删除 ${row.title || '未命名条目'}`}
-                onClick={() => onCommand({ kind: 'row.delete', rowId: row.id })}
-              >
-                <Icon name="trash" size={12} />
-              </button>
-              <button
-                type="button"
                 className="tbl-quick-btn tbl-peek-btn"
                 title="展开右侧详情与备注"
                 aria-label={`展开 ${row.title || '未命名条目'} 详情`}
@@ -679,6 +660,7 @@ export function TablesGrid({
               className={`tbl-td ${colCls}${isFocused ? ' is-focused' : ''}${isEditing ? ' is-editing' : ''}${effectiveDragColId === col.id ? ' is-col-dragging' : ''}${justMovedColId === col.id ? ' is-col-just-moved' : ''}${colSeamCls ? ' has-col-seam' : ''}`}
               onClick={() => {
                 if (isEditing) return;
+                setContextMenu(null);
                 gridRef.current?.focus({ preventScroll: true });
                 if (isFocused && col.type !== 'checkbox') {
                   onStartEdit({ rowId: row.id, columnId: col.id });
@@ -692,6 +674,7 @@ export function TablesGrid({
               onDoubleClick={() => {
                 if (!isEditing && col.type !== 'checkbox') onStartEdit({ rowId: row.id, columnId: col.id });
               }}
+              onContextMenu={(e) => openCellContextMenu(e, row.id, col.id)}
             >
               {seamPlan && <span aria-hidden="true" className={`tbl-drop-seam-track ${seamPosCls}`} />}
               {colSeamCls && <span aria-hidden="true" className={`tbl-col-drop-seam-track ${colSeamCls}`} />}
@@ -723,7 +706,10 @@ export function TablesGrid({
             </td>
           );
         })}
-        <td className="tbl-td tbl-col-tail">
+        <td
+          className="tbl-td tbl-col-tail"
+          onContextMenu={(e) => openCellContextMenu(e, row.id, null)}
+        >
           {seamPlan && <span aria-hidden="true" className={`tbl-drop-seam-track ${seamPosCls}`} />}
         </td>
         </tr>
@@ -989,6 +975,32 @@ export function TablesGrid({
           </tfoot>
         </table>
       </div>
+
+      {effectiveContextMenu && contextMenuItem && (
+        <TableCellContextMenu
+          doc={doc}
+          item={contextMenuItem}
+          menu={effectiveContextMenu}
+          scrollerRef={scrollRef}
+          onClose={() => {
+            setContextMenu(null);
+            gridRef.current?.focus({ preventScroll: true });
+          }}
+          onStartEdit={onStartEdit}
+          onCommand={onCommand}
+          onIndentRow={(rowId) => {
+            flashMovedRow(rowId);
+            onCommand({ kind: 'row.indent', rowId });
+          }}
+          onOutdentRow={(rowId) => {
+            flashMovedRow(rowId);
+            onCommand({ kind: 'row.outdent', rowId });
+          }}
+          onOpenRow={onOpenRow}
+          onOpenLink={onOpenLink}
+          onCopyText={onCopyText}
+        />
+      )}
     </div>
   );
 }
@@ -1116,6 +1128,7 @@ function TitleInlineInput({
       onChange={(e) => setDraft(e.target.value)}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
+      onContextMenu={(e) => e.stopPropagation()}
       onBlur={() => {
         if (doneRef.current) return;
         doneRef.current = true;
