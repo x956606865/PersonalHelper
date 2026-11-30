@@ -163,7 +163,7 @@ export function TablesToolbar({
           <input
             type="search"
             className="input"
-            placeholder="搜索标题、字段或备注…"
+            placeholder="搜索标题或字段…"
             aria-label="搜索表格内容"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}

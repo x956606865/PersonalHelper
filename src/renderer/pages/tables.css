@@ -259,7 +259,7 @@
 
 .tbl-toolbar .search.tbl-search .input {
   height: 28px;
-  width: 148px;
+  width: 164px;
   min-width: 0;
   font-size: 12.5px;
 }
@@ -407,6 +407,7 @@
 .tbl-scroll-area {
   flex: 1 1 auto;
   overflow: auto;
+  overflow-anchor: none;
   background: var(--card);
 }
 
@@ -2785,4 +2786,17 @@
 .tbl-text-popover-hint.danger-text,
 .tbl-formula-card .danger-text {
   color: var(--destructive);
+}
+
+/* M4: Viewport Row Virtualization Spacer Rows (CSP-Safe via Scoped <style>) */
+.tbl-virtual-spacer td {
+  padding: 0;
+  border: 0;
+  background: var(--card);
+  pointer-events: none;
+}
+
+.tbl-virtual-spacer-box {
+  display: block;
+  width: 1px;
 }

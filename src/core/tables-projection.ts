@@ -522,6 +522,53 @@ function escapeMdCell(value: string): string {
   return value.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
 }
 
+export const VIRTUAL_ROW_HEIGHT_PX = 38;
+export const VIRTUALIZE_ROW_THRESHOLD = 80;
+
+export interface VirtualRowWindow {
+  enabled: boolean;
+  startIndex: number;
+  endIndex: number;
+  topSpacerPx: number;
+  bottomSpacerPx: number;
+}
+
+/**
+ * TABLE-R28: Pure windowed slice math for large ungrouped tree tables.
+ */
+export function computeVirtualRowWindow(opts: {
+  totalRows: number;
+  scrollTop: number;
+  viewportHeight: number;
+  rowHeight?: number;
+  overscan?: number;
+  threshold?: number;
+}): VirtualRowWindow {
+  const rowHeight = opts.rowHeight ?? VIRTUAL_ROW_HEIGHT_PX;
+  const overscan = opts.overscan ?? 12;
+  const threshold = opts.threshold ?? VIRTUALIZE_ROW_THRESHOLD;
+  if (opts.totalRows < threshold || opts.viewportHeight <= 0) {
+    return {
+      enabled: false,
+      startIndex: 0,
+      endIndex: opts.totalRows,
+      topSpacerPx: 0,
+      bottomSpacerPx: 0,
+    };
+  }
+  const rawStart = Math.floor(Math.max(0, opts.scrollTop) / rowHeight) - overscan;
+  const visibleCount = Math.ceil(opts.viewportHeight / rowHeight) + overscan * 2;
+  const startIndex = Math.max(0, Math.min(opts.totalRows - 1, rawStart));
+  const endIndex = Math.max(startIndex + 1, Math.min(opts.totalRows, startIndex + visibleCount));
+  return {
+    enabled: true,
+    startIndex,
+    endIndex,
+    topSpacerPx: startIndex * rowHeight,
+    bottomSpacerPx: Math.max(0, (opts.totalRows - endIndex) * rowHeight),
+  };
+}
+
 export function exportTableAsMarkdown(doc: TableDocument, projection: TableProjection): string {
   const cols = projection.visibleColumns;
   if (projection.viewKind === 'board') {

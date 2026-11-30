@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, MouseEvent as ReactMouseEvent } from 'react';
 import { newTableEntityId } from '../../contracts/tables';
 import type {
@@ -11,6 +11,7 @@ import type {
 } from '../../contracts/tables';
 import { buildColumnSortList } from '../../core/tables-commands';
 import { ROLLUP_MODE_LABELS } from '../../core/tables-columns';
+import { computeVirtualRowWindow, VIRTUAL_ROW_HEIGHT_PX } from '../../core/tables-projection';
 import type { ProjectedGroup, ProjectedRow, TableProjection } from '../../core/tables-projection';
 import { Icon } from '../components/icon';
 import { CellDisplay, CellInlineEditor, TagPill } from './tables-cell';
@@ -60,12 +61,14 @@ export function TablesGrid({
   colDragPreview,
   contextMenuPreview,
   headerContextMenuPreview,
+  virtualViewportPreview,
   onFocusCell,
   onClearFocus,
   onStartEdit,
   onStopEdit,
   onCommand,
   onOpenRow,
+  onSendRowToToday,
   onOpenLink,
   onCopyText,
   onOpenColumnManager,
@@ -85,12 +88,14 @@ export function TablesGrid({
   colDragPreview?: ColumnDragPreviewState | null;
   contextMenuPreview?: CellContextMenuState | null;
   headerContextMenuPreview?: HeaderContextMenuState | null;
+  virtualViewportPreview?: { scrollTop: number; viewportHeight: number } | null;
   onFocusCell: (coord: GridCellCoord) => void;
   onClearFocus?: () => void;
   onStartEdit: (coord: GridCellCoord) => void;
   onStopEdit: () => void;
   onCommand: (cmd: TableCommand) => void;
   onOpenRow: (rowId: string) => void;
+  onSendRowToToday?: (rowId: string) => void;
   onOpenLink: (url: string) => void;
   onCopyText?: (text: string) => void;
   onOpenColumnManager?: (focusColumnId: string | null) => void;
@@ -123,6 +128,48 @@ export function TablesGrid({
 
   const [justMovedRowId, flashMovedRow] = useSettleHighlight();
   const [justMovedColId, flashMovedCol] = useSettleHighlight();
+  const [scrollMetrics, setScrollMetrics] = useState<{ scrollTop: number; viewportHeight: number }>({
+    scrollTop: 0,
+    viewportHeight: 560,
+  });
+
+  useLayoutEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const sync = () => {
+      const nextTop = scroller.scrollTop;
+      const nextHeight = scroller.clientHeight || 560;
+      setScrollMetrics((cur) =>
+        cur.scrollTop === nextTop && cur.viewportHeight === nextHeight
+          ? cur
+          : { scrollTop: nextTop, viewportHeight: nextHeight },
+      );
+    };
+    sync();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(sync);
+    ro.observe(scroller);
+    return () => ro.disconnect();
+  }, [doc.id, view.id]);
+
+  const effectiveMetrics = virtualViewportPreview ?? scrollMetrics;
+  const virtualWindow = useMemo(
+    () =>
+      projection.groups.length > 0
+        ? {
+            enabled: false,
+            startIndex: 0,
+            endIndex: projection.flatRows.length,
+            topSpacerPx: 0,
+            bottomSpacerPx: 0,
+          }
+        : computeVirtualRowWindow({
+            totalRows: projection.flatRows.length,
+            scrollTop: effectiveMetrics.scrollTop,
+            viewportHeight: effectiveMetrics.viewportHeight,
+          }),
+    [projection.groups.length, projection.flatRows.length, effectiveMetrics.scrollTop, effectiveMetrics.viewportHeight],
+  );
 
   const scopeClass = `tbl-scope-${safeCssToken(doc.id)}`;
   const cols = projection.visibleColumns;
@@ -258,7 +305,15 @@ export function TablesGrid({
     const cell = scroller.querySelector<HTMLElement>(
       `td[data-cell-row="${activeCell.rowId}"][data-cell-col="${activeCell.columnId}"]`,
     );
-    if (!cell) return;
+    if (!cell) {
+      if (virtualWindow.enabled) {
+        const idx = projection.flatRows.findIndex((r) => r.row.id === activeCell.rowId);
+        if (idx >= 0) {
+          scroller.scrollTop = Math.max(0, idx * VIRTUAL_ROW_HEIGHT_PX - 76);
+        }
+      }
+      return;
+    }
 
     const scrollerRect = scroller.getBoundingClientRect();
     const cellRect = cell.getBoundingClientRect();
@@ -297,8 +352,28 @@ export function TablesGrid({
       const cls = `tbl-col-${safeCssToken(col.id)}`;
       lines.push(`.${scopeClass} .${cls} { width: ${w}px; min-width: ${w}px; max-width: ${w}px; }`);
     }
+    if (virtualWindow.enabled) {
+      if (virtualWindow.topSpacerPx > 0) {
+        lines.push(
+          `.${scopeClass} tr.tbl-virtual-spacer.is-top .tbl-virtual-spacer-box { height: ${virtualWindow.topSpacerPx}px; }`,
+        );
+      }
+      if (virtualWindow.bottomSpacerPx > 0) {
+        lines.push(
+          `.${scopeClass} tr.tbl-virtual-spacer.is-bottom .tbl-virtual-spacer-box { height: ${virtualWindow.bottomSpacerPx}px; }`,
+        );
+      }
+    }
     return lines.join('\n');
-  }, [scopeClass, cols, liveWidths, view.titleWidth]);
+  }, [
+    scopeClass,
+    cols,
+    liveWidths,
+    view.titleWidth,
+    virtualWindow.enabled,
+    virtualWindow.topSpacerPx,
+    virtualWindow.bottomSpacerPx,
+  ]);
 
   const startResize = (target: FieldTarget, startWidth: number, startX: number) => {
     const minW = target === 'title' ? 180 : 96;
@@ -1012,6 +1087,16 @@ export function TablesGrid({
       <div
         ref={scrollRef}
         className="tbl-scroll-area"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          const nextTop = el.scrollTop;
+          const nextHeight = el.clientHeight || 560;
+          setScrollMetrics((cur) =>
+            cur.scrollTop === nextTop && cur.viewportHeight === nextHeight
+              ? cur
+              : { scrollTop: nextTop, viewportHeight: nextHeight },
+          );
+        }}
         onClick={(e) => {
           if (e.target === e.currentTarget) {
             setContextMenu(null);
@@ -1143,6 +1228,26 @@ export function TablesGrid({
               </tr>
             ) : projection.groups.length > 0 ? (
               projection.groups.map(renderGroupSection)
+            ) : virtualWindow.enabled ? (
+              <>
+                {virtualWindow.topSpacerPx > 0 && (
+                  <tr aria-hidden="true" className="tbl-virtual-spacer is-top">
+                    <td colSpan={cols.length + 2}>
+                      <div className="tbl-virtual-spacer-box" />
+                    </td>
+                  </tr>
+                )}
+                {projection.flatRows
+                  .slice(virtualWindow.startIndex, virtualWindow.endIndex)
+                  .map(renderDataRow)}
+                {virtualWindow.bottomSpacerPx > 0 && (
+                  <tr aria-hidden="true" className="tbl-virtual-spacer is-bottom">
+                    <td colSpan={cols.length + 2}>
+                      <div className="tbl-virtual-spacer-box" />
+                    </td>
+                  </tr>
+                )}
+              </>
             ) : (
               projection.flatRows.map(renderDataRow)
             )}
@@ -1215,6 +1320,7 @@ export function TablesGrid({
             onCommand({ kind: 'row.outdent', rowId });
           }}
           onOpenRow={onOpenRow}
+          onSendRowToToday={onSendRowToToday}
           onOpenLink={onOpenLink}
           onCopyText={onCopyText}
         />

@@ -170,6 +170,7 @@ export function TableCellContextMenu({
   onIndentRow,
   onOutdentRow,
   onOpenRow,
+  onSendRowToToday,
   onOpenLink,
   onCopyText,
 }: {
@@ -183,6 +184,7 @@ export function TableCellContextMenu({
   onIndentRow: (rowId: string) => void;
   onOutdentRow: (rowId: string) => void;
   onOpenRow: (rowId: string) => void;
+  onSendRowToToday?: (rowId: string) => void;
   onOpenLink: (url: string) => void;
   onCopyText?: (text: string) => void;
 }) {
@@ -336,6 +338,12 @@ export function TableCellContextMenu({
       label: '展开详情与备注',
       icon: 'panelRight',
       onSelect: () => onOpenRow(row.id),
+    },
+    {
+      key: 'send-to-today',
+      label: '转今日待办',
+      icon: 'calendarPlus',
+      onSelect: () => onSendRowToToday?.(row.id),
     },
     {
       key: 'add-sibling',

@@ -2,7 +2,7 @@
 
 - Workstream ID：`FTR-2026-11-30-tables-v2`
 - 创建日期：2026-11-30
-- 当前进度：M1（已完成） · M2（已完成） · M3（已完成） · M4（待开始）
+- 当前进度：M1（已完成） · M2（已完成） · M3（已完成） · M4（已完成）
 
 ## 背景（为什么要做）
 
@@ -68,8 +68,15 @@
   - 单元格提供 1～5 星直点评分与数字键 `1`～`5` 快捷打分、零内联样式 20 档圆角胶囊进度条（`progress` 格式与父行复选进度胶囊）；
   - 「字段与汇总」检视器、表头右键菜单与公式单元格提供公式表达式编辑、一键插入 `{字段}` 胶囊与实时语法校验提示。
 
-### M4 预告范围（在阶段启动前细化）
-- **M4（工作台联动与大表虚拟滚动）**：`projects.tsx` 展示关联表格入口、表格行派发至 `tasks` 模块、`tables-grid.tsx` 视口行虚拟裁剪。
+### M4 范围（跨模块工作台联动与大表视口虚拟滚动）
+- `docs/modules/tables.md`：补充 `TABLE-R26`～`TABLE-R28` 需求条目。
+- `src/core/tables-commands.ts`、`src/core/tables-projection.ts`：
+  - 新增纯函数 `buildTaskPayloadFromTableRow(doc, row, todayIso)`：提取父子上下文标题、继承表格关联 `projectId`、设置 `planned` 为今日日期并自动映射首个有效 `date` 列为截止日期 `due`；
+  - 新增纯函数 `computeVirtualRowWindow`：在大表（默认 `>= 80` 可见行）下按 `scrollTop` 与视口高度计算可视区间 `[startIndex, endIndex)` 及上下占位高度 `topSpacerPx` / `bottomSpacerPx`。
+- `src/renderer/pages/projects.tsx`：在项目详情「概览」右侧栏新增「关联表格」卡片（展示绑定当前 `projectId` 的表格清单与行数、一键跳转对应表格、快速新建绑定该项目的表格）。
+- `src/renderer/pages/tables-grid.tsx`、`tables-context-menu.tsx`、`tables-drawer.tsx`、`tables.tsx`、`tables.css`：
+  - 行右键菜单与右侧详情抽屉提供「转今日待办 / 加入今日待办」动作，调用 `api.tasks.create` 写入任务模块；
+  - `TablesGrid` 接入基于 `useLayoutEffect` 视口测量与受控 `<style>` 上下占位 `<tr class="tbl-virtual-spacer">` 的零内联样式视口虚拟滚动，保持 sticky 表头、sticky 首列与 sticky 表尾汇总对齐。
 
 ---
 
@@ -127,10 +134,19 @@
 - **回归风险点与缓解**：① `TableView.boardRowScope` 与 `TableColumn.formula` 在 `z.strictObject` 中均设为 `.optional()`，老版本已落盘 JSON 文件无需任何迁移即可直接解析；② 看板 `leaf` 与 `all` 粒度使用独立的非折叠树前序遍历（`walkAllUncollapsed`），避免表格视图折叠父行导致看板子项卡片消失；③ 公式行内引用全为空时返回 `null`，保证父行自动让位展示子项 `汇总` 而不被 `0` 覆盖或稀释 `avg`；④ 工具栏右侧操作区统一收拢进 `.tbl-toolbar-right` 并收敛搜索框宽度，确保看板增加粒度分段开关后仍稳定单行展示且导出浮层永不被左侧目录遮挡。
 - **验证记录**：`tsc --noEmit` 0 错误；`node scripts/test-contracts.mjs` **498/498 通过**；打包版 `node scripts/tables-smoke.mjs` 全量跑通并逐张核验 `18-m1-export-dropdown-menu.png`、`27-m3-rating-progress-formula-grid.png`、`28-m3-formula-column-inspector.png`、`29-m3-board-leaf-scope.png`（0 CSP 违规，0 单边色条）。
 
-### M4：跨模块工作台联动与大表虚拟滚动（待开始）
+### M4：跨模块工作台联动与大表虚拟滚动（已完成）
 
-1. 在「项目」详情页展示关联 `projectId` 的表格快捷卡片与跳转入口；支持将表格行一键创建为「今日待办」。
-2. 为 `TablesGrid` 增加大数据量视口虚拟滚动（保持 sticky 标题列、表头与表尾汇总对齐），完成四期收官 E2E 与截图总验。
+1. **需求细化与失败单测先行**
+   - 在 `docs/modules/tables.md` 补充 `TABLE-R26`～`TABLE-R28`，在 `tests/tables-core.test.ts` 与 `tests/tables-layout.test.tsx` 先补齐 `buildTaskPayloadFromTableRow`、`computeVirtualRowWindow` 精确高度守恒及 208 行大表 SSR 视口裁剪（零内联 `style`）的失败单测。
+2. **项目详情关联表格卡片与表格行一键转今日待办**
+   - 在 `projects.tsx` 概览侧栏接入 `ProjectTablesCard`（列表跳转 + 快速新建绑定项目的表格）；在单元格/行右键菜单与详情抽屉接入 `api.tasks.create` 一键转今日待办。
+3. **大表视口虚拟滚动与全量收官截图验收**
+   - 在 `TablesGrid` 实现 `>= 80` 行自动启用的 `<style>` 高度占位虚拟滚动，跑通全量单测、打包与 M4 端到端截图总验，并输出 `WALKTHROUGH.md`。
+
+#### M4 实施结果
+- **改动影响面**：扩展 `docs/modules/tables.md`（`TABLE-R26`～`TABLE-R28`）、`src/core/tables-commands.ts`（`buildTaskPayloadFromTableRow`）、`src/core/tables-projection.ts`（`computeVirtualRowWindow`）、`src/renderer/pages/projects.tsx`（`ProjectTablesCard` 双向跳转与快速新建项目关联表）、`src/renderer/pages/tables-context-menu.tsx`、`src/renderer/pages/tables-drawer.tsx`、`src/renderer/pages/tables.tsx`、`src/renderer/pages/tables-grid.tsx`、`src/renderer/pages/tables-toolbar.tsx`、`src/renderer/pages/tables.css`；新增 `WALKTHROUGH.md` 并更新 `ai-wiki/INDEX.md`。零数据库变更，零外部新增依赖。
+- **回归风险点与缓解**：① Blink 在 `border-collapse: separate` 原生 `<table>` 中会折叠空 `<td colspan>` 的大像素高度，通过在占位单元格内放置块级 `.tbl-virtual-spacer-box` 并由作用域 `<style>` 精确注入高度彻底解决，保持 100% 零 DOM 内联 `style`；② 为 `.tbl-scroll-area` 设置 `overflow-anchor: none`，消除浏览器默认滚动锚定在底部占位行高度重算时引发的滚动位置跳变；③ 同步收敛工具栏搜索框宽度与占位符文案（`搜索标题或字段…`），确保表格与看板工具栏均无半字截断或折行。
+- **验证记录**：`tsc --noEmit` 0 错误；`node scripts/test-contracts.mjs` **499/499 通过**；打包版 `node scripts/tables-smoke.mjs` 全量跑通并逐张检视 `30-m4-row-sent-to-today.png`、`31-m4-virtual-scroll-grid.png`、`32-m4-project-linked-tables.png`（0 CSP 违规，0 单边色条）。
 
 ---
 
@@ -153,9 +169,10 @@
 - [x] 星级评分列（`rating`）与零内联样式胶囊进度条（`progress`）渲染
 - [x] 轻量同行四则运算与日期差公式列（`formula`）及公式配置器
 
-### M4（待开始）
-- [ ] 项目页关联表格入口与表格行一键转今日待办
-- [ ] 大表视口虚拟滚动与全量回归验收
+### M4（已完成）
+- [x] 项目详情页「关联表格」卡片（列表跳转与快速新建项目关联表）
+- [x] 表格行右键菜单与详情抽屉一键派发「今日待办」
+- [x] `TablesGrid` 零内联样式大表视口虚拟滚动与收官 E2E 截图总验
 
 ---
 
@@ -183,3 +200,4 @@
 - 2026-11-30：启动 M2（`TABLE-R20`～`TABLE-R22`）——① 为避免渲染端乐观 `applyTableCommand` 与主进程 `FileTablesStore.apply` 在批量粘贴/CSV 追加时各自生成不同随机 UUID 导致状态抖动，设计确定性原子命令 `table.upserts`：在客户端由 `tables-import.ts` 预计算新增列、新增单选/多选选项、更新行与追加行的确定性 ID，再由纯函数 `applyTableCommand` 统一校验防环、赋 `rank` 并单步入历史栈；② CSV 导入在渲染端经 `<input type="file">` 读取文本后校验传入（上限 2 MB，不向主进程传递任何本机路径）；③ 自定义模板独立持久化于 `userData/tables/templates.json`，不触碰 SQLite 数据库。
 - 2026-11-30：完成 M2 后的 6 项交互打磨与标题列排序 Bug 修复——① 移除视图栏独立「删除此视图」按钮，新增视图标签右键菜单（重命名、表格/看板类型互转、`view.duplicate` 复制视图、删除视图）；② 工具栏「筛选 / 排序 / 多级分组」精简为纯图标 + `data-hint` 悬停提示（保留「字段与汇总」文字），并将「字段与汇总」重构为清爽的左列目录 + 右侧单字段精细检视器双栏布局；③ 修复点击「标题 / 层级」列头把 `'title'` 误填进 `ViewSort.id` 导致 `Invalid uuid` 校验报错的问题，收拢为 `buildColumnSortList` 纯函数（详见 `BUGFIX_title_sort_invalid_uuid.md`）；④ 文本列（`text`）升级为自动防右侧越界的多行 `<textarea>` 浮层 + 一键展开 780px 宽屏长文阅读/撰写弹窗（`LongTextEditorDialog`），同时优化详情抽屉多行标题与备注沉浸编辑；⑤ 增加点击空白区域或非编辑态 `Escape` 取消单元格选中框；⑥ 统一数字列叶子数值、父行自动汇总（`汇总 ¥...`）与表尾汇总的右侧数字轴线对齐。
 - 2026-11-30：启动 M3（`TABLE-R23`～`TABLE-R25`）——① `TableView.boardRowScope` 采用可选枚举 `'root' | 'leaf' | 'all'`（缺省等价 `'root'`），无需迁移既有 JSON 文件即可平滑兼容；`leaf` 与 `all` 模式按树前序收集全部匹配条目而不受表格视图折叠态影响，并为子项卡片附带父级面包屑；② 胶囊进度条严格遵守 CSP 零内联 `style` 与禁单边色条规范，采用 20 档量化 CSS 类（`.tbl-prog-0`～`.tbl-prog-20`）绘制完整四边圆角胶囊轨道；③ `tables-formula.ts` 采用纯递归下降解析器（零 `eval`），当行内所有被引用字段均为空时返回 `null` 以确保父行自动显示子项 `汇总` 且不稀释 `avg` 均值，并在列重命名时自动同步改写公式中的 `{列名}` 引用。
+- 2026-11-30：启动 M4（`TABLE-R26`～`TABLE-R28`）——① 项目联动采用最小侵入方案：在 `projects.tsx` 概览右侧栏增加 `ProjectTablesCard` 实时过滤 `projectId` 匹配的表格并复用 `NameDialog` 新建关联表格，不改动 SQLite schema；② 行转今日待办复用 `api.tasks.create` 标准契约（自动带入父级标题前缀、表格关联 `projectId`、今日 `planned` 日期及首个有效日期列作为 `due`）；③ `TablesGrid` 虚拟滚动在可见未分组行数 `>= 80` 时启用，经受控 `<style>` 为首尾 `.tbl-virtual-spacer` 注入精确像素高度，既遵守 CSP 零 DOM 内联 `style` 约束，又保证原生 `<table>` 的 sticky 表头、sticky 首列与 sticky 表尾列宽严丝合缝。

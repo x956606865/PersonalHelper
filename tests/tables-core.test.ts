@@ -6,6 +6,7 @@ import { COLUMN_SPECS, computeColumnRollup, formatCellPlainText, normalizeCellVa
 import {
   applyTableCommand,
   buildColumnSortList,
+  buildTaskPayloadFromTableRow,
   countBatchDeleteImpact,
   countDescendantRows,
   createBlankTable,
@@ -19,7 +20,12 @@ import {
   createTableFromCsv,
   parseDelimitedGrid,
 } from '../src/core/tables-import';
-import { exportTableAsCsv, exportTableAsMarkdown, projectTableView } from '../src/core/tables-projection';
+import {
+  computeVirtualRowWindow,
+  exportTableAsCsv,
+  exportTableAsMarkdown,
+  projectTableView,
+} from '../src/core/tables-projection';
 import {
   BUILTIN_TABLE_TEMPLATES,
   createTableFromBuiltinTemplate,
@@ -690,5 +696,37 @@ describe('tables-projection tree, rollups, multi-level grouping, board, and expo
       'column.update rename rewrites formula column references',
     );
     assert.ok(dateCol);
+  });
+
+  it('supports M4 row-to-Today task payload extraction and viewport virtual row window math (TABLE-R27..R28)', () => {
+    const projectId = newTableEntityId();
+    const base = createStarterTable({ id: newTableEntityId(), now: NOW });
+    const doc = { ...base, projectId };
+    const icloud = doc.rows.find((r) => r.title === 'iCloud+ 2TB 家庭共享')!;
+
+    const taskPayload = buildTaskPayloadFromTableRow(doc, icloud, '2026-11-30');
+    assert.equal(taskPayload.title, '数字订阅与云服务总览：iCloud+ 2TB 家庭共享');
+    assert.equal(taskPayload.projectId, projectId, 'inherits table projectId');
+    assert.deepEqual(taskPayload.planned, { kind: 'date', date: '2026-11-30' });
+    assert.deepEqual(taskPayload.due, { kind: 'date', date: '2026-12-15' }, 'maps first valid date column to due');
+
+    const smallWin = computeVirtualRowWindow({ totalRows: 24, scrollTop: 0, viewportHeight: 400 });
+    assert.equal(smallWin.enabled, false, 'keeps small tables unvirtualized');
+
+    const largeWin = computeVirtualRowWindow({
+      totalRows: 500,
+      scrollTop: 3800,
+      viewportHeight: 420,
+      rowHeight: 38,
+      overscan: 12,
+    });
+    assert.equal(largeWin.enabled, true);
+    assert.equal(largeWin.startIndex, 88);
+    assert.equal(largeWin.endIndex, 124);
+    assert.equal(
+      largeWin.topSpacerPx + (largeWin.endIndex - largeWin.startIndex) * 38 + largeWin.bottomSpacerPx,
+      500 * 38,
+      'preserves exact total scroll height across top spacer + rendered slice + bottom spacer',
+    );
   });
 });

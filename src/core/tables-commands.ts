@@ -1,4 +1,5 @@
 import { newTableEntityId, tableDocumentSchema } from '../contracts/tables';
+import type { CreateTaskInput } from '../contracts/tasks';
 import type {
   CellValue,
   FieldTarget,
@@ -1096,4 +1097,39 @@ export function applyTableCommand(doc: TableDocument, command: TableCommand, now
   if (!outcome.ok) return outcome;
   const stamped: TableDocument = { ...outcome.value, updatedAt: now };
   return validate(tableDocumentSchema, stamped);
+}
+
+/**
+ * TABLE-R27: Builds a validated `CreateTaskInput` for dispatching a table row into Today's task list.
+ */
+export function buildTaskPayloadFromTableRow(
+  doc: TableDocument,
+  row: TableRow,
+  todayIso: string,
+): CreateTaskInput {
+  const parent = row.parentId ? doc.rows.find((r) => r.id === row.parentId) : undefined;
+  const rawTitle = row.title.trim() || '未命名表格条目';
+  const combinedTitle =
+    parent && parent.title.trim()
+      ? `${parent.title.trim()}：${rawTitle}`
+      : rawTitle;
+  const title = [...combinedTitle].slice(0, 240).join('');
+
+  let dueDate: string | null = null;
+  for (const col of doc.columns) {
+    if (col.type !== 'date') continue;
+    const raw = row.cells[col.id];
+    if (typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.trim())) {
+      dueDate = raw.trim();
+      break;
+    }
+  }
+
+  return {
+    id: newTableEntityId(),
+    title,
+    projectId: doc.projectId,
+    planned: { kind: 'date', date: todayIso },
+    due: dueDate ? { kind: 'date', date: dueDate } : null,
+  };
 }

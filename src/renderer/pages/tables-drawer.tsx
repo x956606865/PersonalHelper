@@ -22,6 +22,7 @@ export function TablesDrawer({
   onCommand,
   onOpenLink,
   onOpenLongText,
+  onSendRowToToday,
 }: {
   doc: TableDocument;
   row: TableRow;
@@ -30,6 +31,7 @@ export function TablesDrawer({
   onCommand: (cmd: TableCommand) => void;
   onOpenLink: (url: string) => void;
   onOpenLongText?: (req: LongTextModalRequest) => void;
+  onSendRowToToday?: (rowId: string) => void;
 }) {
   const [titleDraft, setTitleDraft] = useState(row.title);
   const [noteDraft, setNoteDraft] = useState(row.note);
@@ -88,6 +90,16 @@ export function TablesDrawer({
           )}
         </div>
         <div className="tbl-drawer-actions">
+          {onSendRowToToday && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              title="将此条目派发为今日待办事项"
+              onClick={() => onSendRowToToday(row.id)}
+            >
+              <Icon name="calendarPlus" size={12} />转今日待办
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-danger btn-xs"

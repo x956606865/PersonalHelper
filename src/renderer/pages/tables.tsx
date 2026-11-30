@@ -12,7 +12,13 @@ import type {
   TableSummary,
   ViewKind,
 } from '../../contracts/tables';
-import { applyTableCommand, countBatchDeleteImpact, countDescendantRows } from '../../core/tables-commands';
+import {
+  applyTableCommand,
+  buildTaskPayloadFromTableRow,
+  countBatchDeleteImpact,
+  countDescendantRows,
+} from '../../core/tables-commands';
+import { localTodayIso } from '../../core/tables-formula';
 import { buildCsvAppendCommand, buildGridPasteCommand } from '../../core/tables-import';
 import { projectTableView } from '../../core/tables-projection';
 import { BUILTIN_TABLE_TEMPLATES } from '../../core/tables-templates';
@@ -462,6 +468,20 @@ export function TablesPage({
     toast('info', `已批量删除 ${impact.totalRemoved} 项（可按 ⌘Z 撤销）`);
   }, [checkedRowIds, executeCommand, toast]);
 
+  const handleSendRowToToday = useCallback(
+    (rowId: string) => {
+      const current = latestDocRef.current;
+      if (!current) return;
+      const targetRow = current.rows.find((r) => r.id === rowId);
+      if (!targetRow) return;
+      const payload = buildTaskPayloadFromTableRow(current, targetRow, localTodayIso());
+      void run('rowToTask', () => api.tasks.create(payload), {
+        success: `已转入今日待办：${payload.title}`,
+      });
+    },
+    [run],
+  );
+
   return (
     <div className="page flush tbl-page">
       {sidebarOpen && (
@@ -750,6 +770,7 @@ export function TablesPage({
                       onStopEdit={() => setEditingCell(null)}
                       onCommand={dispatchCommand}
                       onOpenRow={(rowId) => setDrawerRowId(rowId)}
+                      onSendRowToToday={handleSendRowToToday}
                       onOpenLink={(url) => void tablesClient.openLink(url)}
                       onCopyText={(text) => {
                         void tablesClient.copyText(text).then((r) => {
@@ -825,6 +846,7 @@ export function TablesPage({
                   onCommand={dispatchCommand}
                   onOpenLink={(url) => void tablesClient.openLink(url)}
                   onOpenLongText={(req) => setLongTextModal(req)}
+                  onSendRowToToday={handleSendRowToToday}
                 />
               )}
             </div>

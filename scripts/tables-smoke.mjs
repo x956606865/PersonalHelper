@@ -397,7 +397,7 @@ try {
   const deskCard = page.locator('.tbl-board-card').filter({ hasText: '书桌人体工学升级清单' });
   const keepLane = page.getByRole('region', { name: '主力保留', exact: true });
   const planLane = page.getByRole('region', { name: '待评估', exact: true });
-  await deskCard.dragTo(keepLane);
+  await deskCard.dragTo(keepLane, { sourcePosition: { x: 48, y: 18 }, targetPosition: { x: 120, y: 24 } });
   await keepLane.locator('.tbl-board-card').filter({ hasText: '书桌人体工学升级清单' }).waitFor();
   await page.screenshot({ path: path.join(shots, '12-m1-board-card-drag.png') });
   await page.getByRole('button', { name: '撤销上一步' }).click();
@@ -699,6 +699,46 @@ try {
   );
   await page.screenshot({ path: path.join(shots, '29-m3-board-leaf-scope.png') });
 
+  // 6f. Tables V2 M4 (TABLE-R27 & R28): Send table row to Today tasks + 190-row viewport virtualization!
+  await page.getByRole('tab', { name: '全部层级' }).click();
+  await icloudCheckRow.locator('td.tbl-td').first().click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '转今日待办' }).click();
+  await page.getByText('已转入今日待办：数字订阅与云服务总览：iCloud+ 2TB 家庭共享').waitFor();
+
+  await page.evaluate(async () => {
+    await window.reiPanel.navigation.set('today', true);
+  });
+  await page.getByRole('button', { name: '今日', exact: true }).click();
+  await page.getByText('数字订阅与云服务总览：iCloud+ 2TB 家庭共享').waitFor();
+  await page.evaluate(() => new Promise((r) => setTimeout(r, 220)));
+  await page.screenshot({ path: path.join(shots, '30-m4-row-sent-to-today.png') });
+
+  // Switch back to Tables -> append 180 rows -> verify viewport virtualization (< 60 DOM rows out of 192 total)!
+  await page.getByRole('button', { name: '表格', exact: true }).click();
+  await page.getByRole('button', { name: '导入 CSV' }).click();
+  const bigCsvDlg = page.getByRole('dialog');
+  const bulkLines = ['标题,分类,年度开销'];
+  for (let i = 1; i <= 180; i++) {
+    bulkLines.push(`大表虚拟滚动测项 #${String(i).padStart(3, '0')},桌面装备,${i * 10}`);
+  }
+  await bigCsvDlg.getByLabel('CSV 文本内容').fill(bulkLines.join('\n'));
+  await bigCsvDlg.getByRole('button', { name: /追加 180 行到当前表/ }).click();
+  await page.locator('tfoot').getByText('共 192 项').waitFor();
+
+  const fullScrollHeight = await page.locator('.tbl-scroll-area').evaluate((el) => {
+    el.scrollLeft = 0;
+    el.scrollTop = 2660;
+    return el.scrollHeight;
+  });
+  assert.ok(fullScrollHeight > 6800, `TABLE-R28: virtualized scrollHeight (${fullScrollHeight}) preserves full 192-row height`);
+  await page.locator('tr.tbl-virtual-spacer.is-top').waitFor({ state: 'attached' });
+  await page.locator('tr.tbl-virtual-spacer.is-bottom').waitFor({ state: 'attached' });
+  const domRowCount = await page.locator('tr.tbl-row[data-row-id]').count();
+  assert.ok(domRowCount > 0 && domRowCount < 60, `TABLE-R28: virtualized DOM row count (${domRowCount}) stays well below 192`);
+  await page.locator('tr.tbl-row').filter({ hasText: '大表虚拟滚动测项 #065' }).waitFor();
+  await checkNoCspViolations();
+  await page.screenshot({ path: path.join(shots, '31-m4-virtual-scroll-grid.png') });
+
   // 7. Also verify Git Stash UI for Review #4 (dual ^2 staged snapshot) & #11 (missing empty .gitkeep) with real screenshots!
   const gitEnv = {
     ...process.env,
@@ -736,6 +776,20 @@ try {
   await projDlg.getByLabel('名称', { exact: true }).fill('Git Stash 复核');
   await projDlg.getByRole('button', { name: '创建项目', exact: true }).click();
   await projDlg.waitFor({ state: 'hidden' });
+
+  // TABLE-R26: Verify '关联表格' card on Project Overview -> create linked table -> jump to table -> jump back via project badge!
+  const projTablesCard = page.getByRole('region', { name: '关联表格' });
+  await projTablesCard.waitFor();
+  await projTablesCard.getByRole('button', { name: '新建表格' }).click();
+  const newProjTblDlg = page.getByRole('dialog', { name: '新建项目关联表格' });
+  await newProjTblDlg.getByLabel('表格名称').fill('版本发布验收核对表');
+  await newProjTblDlg.getByRole('button', { name: '创建并打开' }).click();
+  await page.getByRole('heading', { name: '版本发布验收核对表' }).waitFor();
+  await page.locator('.tbl-proj-badge').filter({ hasText: 'Git Stash 复核' }).click();
+  await projTablesCard.getByRole('button', { name: /版本发布验收核对表/ }).waitFor();
+  await checkNoCspViolations();
+  await page.screenshot({ path: path.join(shots, '32-m4-project-linked-tables.png') });
+
   await page.getByRole('tab', { name: 'Git', exact: true }).click();
   await page.getByRole('button', { name: '登记仓库' }).click();
   await page.locator('.git-scm-card').waitFor();

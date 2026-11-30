@@ -312,7 +312,7 @@ function ProjectDetail({ zone, projectId, tab, navigate, onExpand }: { zone: str
           onClick={() => setTab(id)}><Icon name={icon} size={14} />{label}</button>)}
       </div>
       <div key={tab} className="swap-in stack">
-        {tab === 'overview' && <Overview project={p} zone={zone} onOpenDocs={() => setTab('docs')} />}
+        {tab === 'overview' && <Overview project={p} zone={zone} onOpenDocs={() => setTab('docs')} navigate={navigate} />}
         {tab === 'tasks' && <ProjectTasks projectId={p.id} projectName={p.name} zone={zone} />}
         {tab === 'docs' && <Documents projectId={p.id} zone={zone} />}
         {tab === 'env' && <EnvPanel projectId={p.id} />}
@@ -333,7 +333,8 @@ function ProjectDetail({ zone, projectId, tab, navigate, onExpand }: { zone: str
   </div>;
 }
 
-function Overview({ project, zone, onOpenDocs }: { project: Project; zone: string; onOpenDocs: () => void }) {
+function Overview({ project, zone, onOpenDocs, navigate }: { project: Project; zone: string; onOpenDocs: () => void; navigate: Navigate }) {
+  const tablesEnabled = usePageEnabled('tables');
   const today = todayIn(zone);
   const overview = useLive(() => api.projects.getOverview({ id: project.id }),
     [(l) => api.tasks.subscribe(l), (l) => api.milestones.subscribe(l), (l) => api.projects.subscribe(l)], [project.id]);
@@ -411,11 +412,85 @@ function Overview({ project, zone, onOpenDocs }: { project: Project; zone: strin
           </ul>
           {docs.data && !docs.data.items.length && <p className="empty-inline">还没有文档</p>}
         </section>
+        {tablesEnabled && api.tables && (
+          <ProjectTablesCard
+            projectId={project.id}
+            projectName={project.name}
+            archived={project.status === 'archived'}
+            navigate={navigate}
+          />
+        )}
       </div>
     </div>
     <ProjectLinksSection project={project} />
     {adding && <MilestoneDialog projectId={project.id} onClose={() => setAdding(false)} />}
   </>;
+}
+
+function ProjectTablesCard({
+  projectId,
+  projectName,
+  archived,
+  navigate,
+}: {
+  projectId: string;
+  projectName: string;
+  archived: boolean;
+  navigate: Navigate;
+}) {
+  const tablesClient = api.tables!;
+  const list = useLive(() => tablesClient.list(), [tablesClient.subscribe], []);
+  const [creating, setCreating] = useState(false);
+  const items = (list.data ?? []).filter((t) => t.projectId === projectId);
+
+  return (
+    <section className="card-soft" aria-labelledby="h-proj-tables">
+      <div className="card-head">
+        <h2 id="h-proj-tables" className="card-title">关联表格</h2>
+        {!archived && (
+          <button type="button" className="btn btn-sm btn-ghost subtle" onClick={() => setCreating(true)}>
+            <Icon name="plus" size={14} />新建表格
+          </button>
+        )}
+      </div>
+      {list.error && <LoadError message={errorText(list.error)} onRetry={list.reload} />}
+      <ul className="plain-list">
+        {items.map((t) => (
+          <li key={t.id}>
+            <button
+              type="button"
+              className="row compact"
+              style={{ width: '100%', border: 0, background: 'transparent' }}
+              onClick={() => navigate({ page: 'tables', tableId: t.id })}
+            >
+              <span className="muted" style={{ display: 'flex' }}>
+                <Icon name={t.icon} size={14} />
+              </span>
+              <span className="grow ellipsis" style={{ textAlign: 'left' }}>
+                {t.name}
+              </span>
+              <span className="caption muted num">{t.rowCount} 行</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {list.data && items.length === 0 && <p className="empty-inline">还没有关联到该项目的表格</p>}
+      {creating && (
+        <NameDialog
+          title="新建项目关联表格"
+          label="表格名称"
+          confirm="创建并打开"
+          initial={`${projectName} 整理表`}
+          onClose={() => setCreating(false)}
+          onSubmit={async (name) => {
+            const r = await tablesClient.create({ name, projectId });
+            if (r.ok) navigate({ page: 'tables', tableId: r.value.id });
+            return r;
+          }}
+        />
+      )}
+    </section>
+  );
 }
 
 function MilestoneDialog({ projectId, onClose }: { projectId: string; onClose: () => void }) {

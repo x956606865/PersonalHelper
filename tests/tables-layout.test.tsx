@@ -488,6 +488,52 @@ describe('Tables UI components: multi-level hierarchy, board, drawer, CSP, and n
     );
     assert.ok(m3BoardHtml.includes('tbl-board-crumb'), 'TABLE-R23: leaf board cards display parent ancestor breadcrumb');
 
+    // TABLE-R27..R28: Send-to-Today context menu action & 300-row virtualized grid with zero inline styles
+    assert.ok(contextMenuHtml.includes('转今日待办'), 'TABLE-R27: cell/row context menu includes 转今日待办 action');
+
+    const manyLines = ['标题,年度开销'];
+    for (let i = 1; i <= 200; i++) {
+      manyLines.push(`大规模性能验证行 ${i},${i * 10}`);
+    }
+    const bigCsvRes = applyTableCommand(
+      doc,
+      {
+        kind: 'table.upserts',
+        addedRows: Array.from({ length: 200 }, (_, i) => ({
+          id: newTableEntityId(),
+          parentId: null,
+          title: `大规模虚拟滚动条目 ${i + 1}`,
+          cells: {},
+        })),
+      },
+      '2026-11-30T11:00:00.000Z',
+    );
+    assert.ok(bigCsvRes.ok);
+    const bigDoc = bigCsvRes.value;
+    const bigProj = projectTableView(bigDoc, bigDoc.views[0]!, '');
+    const virtualGridHtml = renderToStaticMarkup(
+      <TablesGrid
+        doc={bigDoc}
+        view={bigDoc.views[0]!}
+        projection={bigProj}
+        selectedRowId={null}
+        activeCell={null}
+        editingCell={null}
+        virtualViewportPreview={{ scrollTop: 2280, viewportHeight: 380 }}
+        onFocusCell={() => {}}
+        onStartEdit={() => {}}
+        onStopEdit={() => {}}
+        onCommand={() => {}}
+        onOpenRow={() => {}}
+        onOpenLink={() => {}}
+      />,
+    );
+    assert.ok(virtualGridHtml.includes('tbl-virtual-spacer is-top'), 'TABLE-R28: renders top virtual spacer row');
+    assert.ok(virtualGridHtml.includes('tbl-virtual-spacer is-bottom'), 'TABLE-R28: renders bottom virtual spacer row');
+    const renderedDataRows = (virtualGridHtml.match(/<tr\b[^>]*\bdata-row-id=/g) ?? []).length;
+    assert.ok(renderedDataRows < 50, `TABLE-R28: renders windowed slice (${renderedDataRows} rows) instead of all ${bigProj.flatRows.length} rows`);
+    assert.ok(manyLines.length > 0);
+
     for (const html of [
       toolbarClosedHtml,
       toolbarOpenHtml,
@@ -501,6 +547,7 @@ describe('Tables UI components: multi-level hierarchy, board, drawer, CSP, and n
       m3GridHtml,
       m3BoardToolbarHtml,
       m3BoardHtml,
+      virtualGridHtml,
     ]) {
       const frag = parseFragment(html);
       walkElements(frag.childNodes, (el) => {
