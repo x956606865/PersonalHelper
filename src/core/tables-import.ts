@@ -18,8 +18,8 @@ import { tableDocumentSchema } from '../contracts/tables';
 import { COLUMN_SPECS, nextTagColor } from './tables-columns';
 import { initialRanks, rankBetween } from './tables-rank';
 
-const MAX_IMPORT_CHARS = 2_000_000;
-const MAX_IMPORT_ROWS = 5_000;
+export const MAX_IMPORT_CHARS = 2_000_000;
+export const MAX_IMPORT_ROWS = 5_000;
 const MAX_CUSTOM_COLUMNS = 60;
 const NUMERIC_SAMPLE_RE = /^[+-]?(?:[¥$]\s*)?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?%?$/;
 const BOOLEAN_TRUE_TOKENS = new Set(['true', '1', 'yes', 'y', '是', '已勾选', '已完成', '✓', '☑']);
@@ -69,27 +69,53 @@ function detectDelimiter(src: string): ',' | '\t' {
   return tabs > commas ? '\t' : ',';
 }
 
-/**
- * TABLE-R20: Zero-dependency RFC 4180 CSV / TSV parser supporting UTF-8 BOM,
- * quoted fields, escaped quotes (`""`), and embedded newlines.
- */
-export function parseDelimitedGrid(
+export interface DelimitedInspectResult {
+  rows: string[][];
+  dataRowCount: number;
+  overflowRowCount: number;
+  charLimitExceeded: boolean;
+}
+
+export function inspectDelimitedText(
   rawText: string,
   delimiter: ',' | '\t' | 'auto' = 'auto',
-): string[][] {
-  if (!rawText) return [];
-  const stripped = (rawText.charCodeAt(0) === 0xfeff ? rawText.slice(1) : rawText)
+  hasHeader = true,
+  opts?: { preserveBlankCells?: boolean },
+): DelimitedInspectResult {
+  if (!rawText) {
+    return { rows: [], dataRowCount: 0, overflowRowCount: 0, charLimitExceeded: false };
+  }
+  const withoutBom = rawText.charCodeAt(0) === 0xfeff ? rawText.slice(1) : rawText;
+  const charLimitExceeded = withoutBom.length > MAX_IMPORT_CHARS;
+  let stripped = withoutBom
     .slice(0, MAX_IMPORT_CHARS)
     .replace(/\r\n/g, '\n')
     .replace(/\r/g, '\n');
 
-  if (!stripped.trim()) return [];
+  if (opts?.preserveBlankCells) {
+    if (stripped.endsWith('\n')) stripped = stripped.slice(0, -1);
+    if (stripped.length === 0) {
+      return { rows: [], dataRowCount: 0, overflowRowCount: 0, charLimitExceeded };
+    }
+  } else if (!stripped.trim()) {
+    return { rows: [], dataRowCount: 0, overflowRowCount: 0, charLimitExceeded };
+  }
   const sep = delimiter === 'auto' ? detectDelimiter(stripped) : delimiter;
+  const rowCap = MAX_IMPORT_ROWS + (hasHeader ? 1 : 0);
 
   const rows: string[][] = [];
+  let overflowRowCount = 0;
   let row: string[] = [];
   let cell = '';
   let inQuotes = false;
+
+  const commitParsedRow = (candidate: string[]) => {
+    if (rows.length < rowCap) {
+      rows.push(candidate);
+    } else if (candidate.some((c) => c.trim().length > 0)) {
+      overflowRowCount += 1;
+    }
+  };
 
   for (let i = 0; i < stripped.length; i++) {
     const ch = stripped[i]!;
@@ -111,10 +137,9 @@ export function parseDelimitedGrid(
       cell = '';
     } else if (ch === '\n') {
       row.push(cell);
-      rows.push(row);
+      commitParsedRow(row);
       row = [];
       cell = '';
-      if (rows.length >= MAX_IMPORT_ROWS + 1) break;
     } else {
       cell += ch;
     }
@@ -122,13 +147,29 @@ export function parseDelimitedGrid(
 
   if (cell.length > 0 || row.length > 0) {
     row.push(cell);
-    rows.push(row);
+    commitParsedRow(row);
   }
 
-  while (rows.length > 0 && rows[rows.length - 1]!.every((c) => c.trim().length === 0)) {
-    rows.pop();
+  if (overflowRowCount === 0 && !opts?.preserveBlankCells) {
+    while (rows.length > 0 && rows[rows.length - 1]!.every((c) => c.trim().length === 0)) {
+      rows.pop();
+    }
   }
-  return rows;
+
+  const rawDataRows = hasHeader ? rows.slice(1) : rows;
+  const dataRowCount = rawDataRows.filter((r) => r.some((c) => c.trim().length > 0)).length;
+  return { rows, dataRowCount, overflowRowCount, charLimitExceeded };
+}
+
+/**
+ * TABLE-R20: Zero-dependency RFC 4180 CSV / TSV parser supporting UTF-8 BOM,
+ * quoted fields, escaped quotes (`""`), and embedded newlines.
+ */
+export function parseDelimitedGrid(
+  rawText: string,
+  delimiter: ',' | '\t' | 'auto' = 'auto',
+): string[][] {
+  return inspectDelimitedText(rawText, delimiter, true).rows;
 }
 
 export function normalizeFlexibleIsoDate(raw: string): string | null {
@@ -153,37 +194,37 @@ function inferColumnFromSamples(rawHeader: string, samples: readonly string[]): 
   let options: SelectOption[] | undefined;
 
   if (nonEmpty.length > 0) {
-    const sampleSlice = nonEmpty.slice(0, 120);
-    if (sampleSlice.every((s) => BOOLEAN_ALL_TOKENS.has(s.toLowerCase()))) {
+    if (nonEmpty.every((s) => BOOLEAN_ALL_TOKENS.has(s.toLowerCase()))) {
       type = 'checkbox';
-    } else if (sampleSlice.every((s) => normalizeFlexibleIsoDate(s) !== null)) {
+    } else if (nonEmpty.every((s) => normalizeFlexibleIsoDate(s) !== null)) {
       type = 'date';
-    } else if (sampleSlice.every((s) => NUMERIC_SAMPLE_RE.test(s))) {
+    } else if (nonEmpty.every((s) => NUMERIC_SAMPLE_RE.test(s))) {
       type = 'number';
-      if (sampleSlice.some((s) => /[¥$]/.test(s))) numberFormat = 'currency';
-      else if (sampleSlice.some((s) => s.endsWith('%'))) numberFormat = 'percent';
+      if (nonEmpty.some((s) => /[¥$]/.test(s))) numberFormat = 'currency';
+      else if (nonEmpty.some((s) => s.endsWith('%'))) numberFormat = 'percent';
       else numberFormat = 'plain';
-    } else if (sampleSlice.every((s) => /^https?:\/\/\S+$/i.test(s))) {
+    } else if (nonEmpty.every((s) => /^https?:\/\/\S+$/i.test(s))) {
       type = 'url';
     } else if (
-      sampleSlice.every((s) => s.length <= 28 && !s.includes('\n')) &&
+      nonEmpty.every((s) => s.length <= 28 && !s.includes('\n')) &&
       (() => {
         const uniq = new Map<string, string>();
-        for (const s of sampleSlice) {
+        for (const s of nonEmpty) {
           const lower = s.toLowerCase();
           if (!uniq.has(lower)) uniq.set(lower, s);
+          if (uniq.size > 12) return false;
         }
         return (
           uniq.size > 0 &&
           uniq.size <= 12 &&
-          ((sampleSlice.length >= 2 && uniq.size < sampleSlice.length) || CATEGORICAL_HEADER_RE.test(name))
+          ((nonEmpty.length >= 2 && uniq.size < nonEmpty.length) || CATEGORICAL_HEADER_RE.test(name))
         );
       })()
     ) {
       type = 'select';
       const seen = new Set<string>();
       options = [];
-      for (const s of sampleSlice) {
+      for (const s of nonEmpty) {
         const lower = s.toLowerCase();
         if (seen.has(lower)) continue;
         seen.add(lower);
@@ -329,10 +370,20 @@ export function createTableFromCsv(opts: {
   projectId?: string | null;
   now: string;
 }): Result<TableDocument> {
-  const grid = parseDelimitedGrid(opts.csvText, 'auto');
+  const hasHeader = opts.hasHeader !== false;
+  const inspected = inspectDelimitedText(opts.csvText, 'auto', hasHeader);
+  if (inspected.charLimitExceeded) {
+    return importError('CSV 内容超过单次导入 2 MB 大小上限，请拆分文件后再导入。');
+  }
+  if (inspected.overflowRowCount > 0) {
+    const total = inspected.dataRowCount + inspected.overflowRowCount;
+    return importError(
+      `CSV 共包含 ${total.toLocaleString('en-US')} 行数据，超过单次导入 5,000 行上限（超出 ${inspected.overflowRowCount.toLocaleString('en-US')} 行），请拆分后导入。`,
+    );
+  }
+  const grid = inspected.rows;
   if (grid.length === 0) return importError('CSV 内容为空，请检查文件或粘贴文本。');
 
-  const hasHeader = opts.hasHeader !== false;
   const maxCols = Math.max(...grid.map((r) => r.length));
   if (maxCols === 0) return importError('未能从 CSV 中识别到任何有效列。');
 
@@ -469,10 +520,20 @@ export function buildCsvAppendCommand(
   addedRowCount: number;
   addedColumnCount: number;
 }> {
-  const grid = parseDelimitedGrid(csvText, 'auto');
+  const hasHeader = opts?.hasHeader !== false;
+  const inspected = inspectDelimitedText(csvText, 'auto', hasHeader);
+  if (inspected.charLimitExceeded) {
+    return importError('CSV 内容超过单次导入 2 MB 大小上限，请拆分文件后再追加。');
+  }
+  if (inspected.overflowRowCount > 0) {
+    const total = inspected.dataRowCount + inspected.overflowRowCount;
+    return importError(
+      `CSV 共包含 ${total.toLocaleString('en-US')} 行数据，超过单次导入 5,000 行上限（超出 ${inspected.overflowRowCount.toLocaleString('en-US')} 行），请拆分后追加。`,
+    );
+  }
+  const grid = inspected.rows;
   if (grid.length === 0) return importError('CSV 内容为空，没有可追加的数据。');
 
-  const hasHeader = opts?.hasHeader !== false;
   const maxCols = Math.max(...grid.map((r) => r.length));
   const dataRows = hasHeader ? grid.slice(1) : grid;
   if (dataRows.length === 0) return importError('CSV 仅包含表头，没有可追加的数据行。');
@@ -585,6 +646,56 @@ export function buildCsvAppendCommand(
   });
 }
 
+function parsePastedCell(
+  column: TableColumn,
+  rawText: string,
+  mutableOptionsByCol: Map<string, SelectOption[]>,
+):
+  | { kind: 'ok'; value: CellValue }
+  | { kind: 'skipFormula' }
+  | { kind: 'invalid'; sample: string } {
+  if (column.type === 'formula') return { kind: 'skipFormula' };
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return {
+      kind: 'ok',
+      value: column.type === 'multiSelect' ? [] : column.type === 'checkbox' ? false : null,
+    };
+  }
+  const sample = `${column.name}="${trimmed.slice(0, 24)}"`;
+  switch (column.type) {
+    case 'checkbox':
+      if (!BOOLEAN_ALL_TOKENS.has(trimmed.toLowerCase())) return { kind: 'invalid', sample };
+      return { kind: 'ok', value: BOOLEAN_TRUE_TOKENS.has(trimmed.toLowerCase()) };
+    case 'number': {
+      if (!NUMERIC_SAMPLE_RE.test(trimmed)) return { kind: 'invalid', sample };
+      const parsed = Number(trimmed.replace(/[¥$,%\s]/g, ''));
+      if (!Number.isFinite(parsed)) return { kind: 'invalid', sample };
+      if (column.numberFormat === 'progress' && (parsed < 0 || parsed > 100)) {
+        return { kind: 'invalid', sample };
+      }
+      return { kind: 'ok', value: parsed };
+    }
+    case 'date': {
+      const iso = normalizeFlexibleIsoDate(trimmed);
+      return iso ? { kind: 'ok', value: iso } : { kind: 'invalid', sample };
+    }
+    case 'rating': {
+      if (/^★+$/.test(trimmed)) {
+        return trimmed.length <= 5 ? { kind: 'ok', value: trimmed.length } : { kind: 'invalid', sample };
+      }
+      const n = Number(trimmed);
+      return Number.isInteger(n) && n >= 1 && n <= 5
+        ? { kind: 'ok', value: n }
+        : { kind: 'invalid', sample };
+    }
+    default: {
+      const coerced = coerceTextIntoColumn(column, rawText, mutableOptionsByCol);
+      return coerced !== null ? { kind: 'ok', value: coerced } : { kind: 'invalid', sample };
+    }
+  }
+}
+
 /**
  * TABLE-R20: Prepares a deterministic `table.upserts` command for `⌘V` 2D TSV paste starting at `start`.
  * Overflow rows beyond `visibleRowIds` are automatically appended beneath the anchor row's parent.
@@ -601,8 +712,10 @@ export function buildGridPasteCommand(
   command: Extract<TableCommand, { kind: 'table.upserts' }>;
   updatedCellCount: number;
   addedRowCount: number;
+  skippedInvalidCount: number;
+  invalidSamples: string[];
 }> {
-  const matrix = parseDelimitedGrid(opts.text, '\t');
+  const matrix = inspectDelimitedText(opts.text, '\t', false, { preserveBlankCells: true }).rows;
   if (matrix.length === 0) return importError('剪贴板中没有可粘贴的文本。');
 
   const startRowIdx = opts.visibleRowIds.indexOf(opts.start.rowId);
@@ -620,6 +733,8 @@ export function buildGridPasteCommand(
   const updatedRows: NonNullable<Extract<TableCommand, { kind: 'table.upserts' }>['updatedRows']> = [];
   const addedRows: NonNullable<Extract<TableCommand, { kind: 'table.upserts' }>['addedRows']> = [];
   let updatedCellCount = 0;
+  let skippedInvalidCount = 0;
+  const invalidSamples: string[] = [];
 
   for (let rOff = 0; rOff < matrix.length; rOff++) {
     const pastedCols = matrix[rOff]!;
@@ -641,7 +756,14 @@ export function buildGridPasteCommand(
         } else {
           const col = colMap.get(targetField);
           if (!col) continue;
-          cellsPatch[col.id] = coerceTextIntoColumn(col, cellRaw, mutableOptions);
+          const parsed = parsePastedCell(col, cellRaw, mutableOptions);
+          if (parsed.kind === 'skipFormula') continue;
+          if (parsed.kind === 'invalid') {
+            skippedInvalidCount += 1;
+            if (invalidSamples.length < 3) invalidSamples.push(parsed.sample);
+            continue;
+          }
+          cellsPatch[col.id] = parsed.value;
           touched = true;
           updatedCellCount += 1;
         }
@@ -657,29 +779,49 @@ export function buildGridPasteCommand(
     } else if (doc.rows.length + addedRows.length < 10_000) {
       let newTitle = '';
       const cells: Record<string, CellValue> = {};
+      let rowValidCells = 0;
       for (let cOff = 0; cOff < pastedCols.length; cOff++) {
         const targetField = opts.fieldOrder[startColIdx + cOff];
         if (!targetField) break;
         const cellRaw = pastedCols[cOff] ?? '';
         if (targetField === 'title') {
           newTitle = cellRaw.trim().slice(0, 300);
+          rowValidCells += 1;
         } else {
           const col = colMap.get(targetField);
           if (!col) continue;
-          const coerced = coerceTextIntoColumn(col, cellRaw, mutableOptions);
-          if (coerced !== null && !(Array.isArray(coerced) && coerced.length === 0)) {
-            cells[col.id] = coerced;
+          const parsed = parsePastedCell(col, cellRaw, mutableOptions);
+          if (parsed.kind === 'skipFormula') continue;
+          if (parsed.kind === 'invalid') {
+            skippedInvalidCount += 1;
+            if (invalidSamples.length < 3) invalidSamples.push(parsed.sample);
+            continue;
           }
+          if (parsed.value !== null && !(Array.isArray(parsed.value) && parsed.value.length === 0)) {
+            cells[col.id] = parsed.value;
+          }
+          rowValidCells += 1;
         }
-        updatedCellCount += 1;
       }
-      addedRows.push({
-        id: newTableEntityId(),
-        parentId: overflowParentId,
-        title: newTitle,
-        cells,
-      });
+      if (rowValidCells > 0) {
+        updatedCellCount += rowValidCells;
+        addedRows.push({
+          id: newTableEntityId(),
+          parentId: overflowParentId,
+          title: newTitle,
+          cells,
+        });
+      }
     }
+  }
+
+  if (updatedCellCount === 0 && addedRows.length === 0) {
+    if (skippedInvalidCount > 0) {
+      return importError(
+        `粘贴内容格式无效（如 ${invalidSamples.join('、')}），未覆盖原有数据。`,
+      );
+    }
+    return importError('没有可写入的目标单元格。');
   }
 
   const columnOptionsPatch: Record<string, SelectOption[]> = {};
@@ -696,5 +838,7 @@ export function buildGridPasteCommand(
     },
     updatedCellCount,
     addedRowCount: addedRows.length,
+    skippedInvalidCount,
+    invalidSamples,
   });
 }

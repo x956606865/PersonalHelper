@@ -263,6 +263,8 @@ export function CellInlineEditor({
   column,
   allColumns,
   value,
+  initialDraft,
+  onDraftChange,
   onCommand,
   onDone,
   onStepTab,
@@ -272,6 +274,8 @@ export function CellInlineEditor({
   column: TableColumn;
   allColumns?: readonly TableColumn[];
   value: CellValue | undefined;
+  initialDraft?: string;
+  onDraftChange?: (draft: string) => void;
   onCommand: (cmd: TableCommand) => void;
   onDone: () => void;
   onStepTab?: (delta: 1 | -1) => void;
@@ -295,6 +299,8 @@ export function CellInlineEditor({
       <FormulaCellPopoverEditor
         column={column}
         allColumns={allColumns ?? [column]}
+        initialDraft={initialDraft}
+        onDraftChange={onDraftChange}
         onCommand={onCommand}
         onDone={onDone}
       />
@@ -307,6 +313,8 @@ export function CellInlineEditor({
         rowId={rowId}
         column={column}
         value={value}
+        initialDraft={initialDraft}
+        onDraftChange={onDraftChange}
         onCommand={onCommand}
         onDone={onDone}
         onStepTab={onStepTab}
@@ -320,6 +328,8 @@ export function CellInlineEditor({
       rowId={rowId}
       column={column}
       value={value}
+      initialDraft={initialDraft}
+      onDraftChange={onDraftChange}
       onCommand={onCommand}
       onDone={onDone}
       onStepTab={onStepTab}
@@ -330,16 +340,20 @@ export function CellInlineEditor({
 function FormulaCellPopoverEditor({
   column,
   allColumns,
+  initialDraft,
+  onDraftChange,
   onCommand,
   onDone,
 }: {
   column: TableColumn;
   allColumns: readonly TableColumn[];
+  initialDraft?: string;
+  onDraftChange?: (draft: string) => void;
   onCommand: (cmd: TableCommand) => void;
   onDone: () => void;
 }) {
   const initial = column.formula ?? '';
-  const [draft, setDraft] = useState(initial);
+  const [draft, setDraft] = useState(initialDraft ?? initial);
   const [alignRight, setAlignRight] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -397,7 +411,10 @@ function FormulaCellPopoverEditor({
         aria-label={`编辑 ${column.name} 公式`}
         placeholder="如 round({年度开销} / 12, 2) 或 daysUntil({下次续费})"
         value={draft}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          onDraftChange?.(e.target.value);
+        }}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return;
           if (e.key === 'Enter') {
@@ -420,7 +437,11 @@ function FormulaCellPopoverEditor({
               className="tbl-formula-chip"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => {
-                setDraft((cur) => `${cur}{${c.name}}`);
+                setDraft((cur) => {
+                  const next = `${cur}{${c.name}}`;
+                  onDraftChange?.(next);
+                  return next;
+                });
                 inputRef.current?.focus();
               }}
             >
@@ -450,6 +471,8 @@ function TextCellPopoverEditor({
   rowId,
   column,
   value,
+  initialDraft,
+  onDraftChange,
   onCommand,
   onDone,
   onStepTab,
@@ -458,13 +481,15 @@ function TextCellPopoverEditor({
   rowId: string;
   column: TableColumn;
   value: CellValue | undefined;
+  initialDraft?: string;
+  onDraftChange?: (draft: string) => void;
   onCommand: (cmd: TableCommand) => void;
   onDone: () => void;
   onStepTab?: (delta: 1 | -1) => void;
   onOpenLongText?: (draft: string) => void;
 }) {
   const initial = value === null || value === undefined ? '' : String(value);
-  const [draft, setDraft] = useState(initial);
+  const [draft, setDraft] = useState(initialDraft ?? initial);
   const [alignRight, setAlignRight] = useState(false);
   const draftRef = useRef(draft);
   draftRef.current = draft;
@@ -534,7 +559,10 @@ function TextCellPopoverEditor({
         rows={lineRows}
         value={draft}
         placeholder="输入文本内容（Shift+Enter 换行，支持粘贴多段长文）…"
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          onDraftChange?.(e.target.value);
+        }}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return;
           if (e.key === 'Tab') {
@@ -581,6 +609,8 @@ function ScalarCellInput({
   rowId,
   column,
   value,
+  initialDraft,
+  onDraftChange,
   onCommand,
   onDone,
   onStepTab,
@@ -588,12 +618,14 @@ function ScalarCellInput({
   rowId: string;
   column: TableColumn;
   value: CellValue | undefined;
+  initialDraft?: string;
+  onDraftChange?: (draft: string) => void;
   onCommand: (cmd: TableCommand) => void;
   onDone: () => void;
   onStepTab?: (delta: 1 | -1) => void;
 }) {
   const initial = value === null || value === undefined ? '' : String(value);
-  const [draft, setDraft] = useState(initial);
+  const [draft, setDraft] = useState(initialDraft ?? initial);
   const committed = useRef(false);
 
   const commit = (raw: string) => {
@@ -623,8 +655,14 @@ function ScalarCellInput({
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.stopPropagation()}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => commit(draft)}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        onDraftChange?.(e.target.value);
+      }}
+      onBlur={(e) => {
+        if (!e.currentTarget.isConnected) return;
+        commit(draft);
+      }}
       onKeyDown={(e) => {
         if (e.nativeEvent.isComposing) return;
         if (e.key === 'Tab') {

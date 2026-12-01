@@ -1230,9 +1230,15 @@ function RepoWorkbench({
                       }
                     })
                   }
-                  onDropStash={(stash) =>
+                  onDropStash={(stash, requireSynced) =>
                     void write(
-                      () => api.git.stashDrop({ repositoryId, index: stash.index, expectedHash: stash.hash }),
+                      () =>
+                        api.git.stashDrop({
+                          repositoryId,
+                          index: stash.index,
+                          expectedHash: stash.hash,
+                          ...(requireSynced ? { requireSynced: true } : {}),
+                        }),
                       `已丢弃 ${stash.ref}`,
                     )
                   }

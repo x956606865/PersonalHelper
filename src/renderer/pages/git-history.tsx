@@ -444,7 +444,7 @@ export interface GitStashesSidebarProps {
   onSelectPath: (path: string) => void;
   onApplyStash: (stash: GitStashEntry) => void;
   onPopStash: (stash: GitStashEntry) => void;
-  onDropStash: (stash: GitStashEntry) => void;
+  onDropStash: (stash: GitStashEntry, requireSynced?: boolean) => void;
   onDropSyncedStashes?: (stashes: GitStashEntry[]) => void;
   onCopyPath: (path: string) => void;
 }
@@ -684,7 +684,7 @@ export function GitStashesSidebar({
                 onClick={() => {
                   const target = dropTarget;
                   setDropTarget(null);
-                  onDropStash(target);
+                  onDropStash(target, target.sync?.state === 'synced');
                 }}
               >
                 确认丢弃

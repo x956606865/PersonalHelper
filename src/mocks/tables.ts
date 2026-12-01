@@ -143,7 +143,14 @@ export function createMockTablesClient(seed?: TableDocument[]): TablesClient {
           },
         };
       }
-      const next = { ...restored, updatedAt: now() };
+      const next = {
+        ...restored,
+        name: doc.name,
+        icon: doc.icon,
+        group: doc.group,
+        projectId: doc.projectId,
+        updatedAt: now(),
+      };
       docs.set(tableId, next);
       notify();
       return success(structuredClone(next));
@@ -163,7 +170,14 @@ export function createMockTablesClient(seed?: TableDocument[]): TablesClient {
           },
         };
       }
-      const next = { ...restored, updatedAt: now() };
+      const next = {
+        ...restored,
+        name: doc.name,
+        icon: doc.icon,
+        group: doc.group,
+        projectId: doc.projectId,
+        updatedAt: now(),
+      };
       docs.set(tableId, next);
       notify();
       return success(structuredClone(next));

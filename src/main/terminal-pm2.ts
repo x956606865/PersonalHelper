@@ -151,6 +151,18 @@ function readTailLines(filePath, maxLines) {
   }
 }
 
+function isSameLogFile(a, b) {
+  if (!a || !b) return false;
+  if (path.resolve(a) === path.resolve(b)) return true;
+  try {
+    const sa = fs.statSync(a);
+    const sb = fs.statSync(b);
+    return sa.dev === sb.dev && sa.ino === sb.ino && sa.ino > 0;
+  } catch {
+    return false;
+  }
+}
+
 function readProcessLogs(home, row, channel) {
   const env = (row && row.pm2_env) || {};
   const name = (row && row.name) || 'app';
@@ -158,6 +170,7 @@ function readProcessLogs(home, row, channel) {
   const errPath = env.pm_err_log_path || path.join(home, 'logs', name + '-error.log');
   if (channel === 'out') return readTailLines(outPath, 100).join('\n');
   if (channel === 'err') return readTailLines(errPath, 100).join('\n');
+  if (isSameLogFile(outPath, errPath)) return readTailLines(outPath, 100).join('\n');
   return [...readTailLines(outPath, 100), ...readTailLines(errPath, 100)].join('\n');
 }
 

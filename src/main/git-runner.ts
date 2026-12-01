@@ -822,6 +822,18 @@ export class GitRunner {
       const perFileSync = await Promise.all(
         manifest.files.map(async f => {
           const isSelected = selected?.path === f.path;
+          const isIndexOnly = manifest.indexOnlyMap.has(f.path) && !manifest.untrackedSet.has(f.path);
+          if (isIndexOnly) {
+            const idxOnlyEval = await evaluateFile(
+              manifest,
+              stashRef,
+              f.path,
+              true,
+              Boolean(isSelected && selected!.buildCurrentDiff),
+            );
+            if (isSelected) selectedScopeEval = idxOnlyEval;
+            return idxOnlyEval.syncState;
+          }
           const hasDualScope = indexPathSet.has(f.path);
           const wtEval = await evaluateFile(
             manifest,

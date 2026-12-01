@@ -52,9 +52,18 @@ const persistentShellDaemon = [
 ].join('\n');
 
 interface PendingShellCall {
+  id: string;
   resolve: (value: { stdout: string; stderr: string }) => void;
   reject: (reason: Error) => void;
   timer: ReturnType<typeof setTimeout>;
+}
+
+interface QueuedShellCall {
+  id: string;
+  line: string;
+  timeoutMs: number;
+  resolve: (value: { stdout: string; stderr: string }) => void;
+  reject: (reason: Error) => void;
 }
 
 export abstract class RemoteShell {
@@ -67,7 +76,8 @@ export abstract class RemoteShell {
   private persistentBuffer = '';
   private persistentStderr = '';
   private persistentSeq = 0;
-  private readonly persistentPending = new Map<string, PendingShellCall>();
+  private persistentInflight?: PendingShellCall;
+  private readonly persistentQueue: QueuedShellCall[] = [];
   protected constructor(readonly label:string, protected readonly hook:string, readonly binary:string, readonly env:NodeJS.ProcessEnv, readonly kind:'ssh'|'container') {
     this.readScript = readFileSync(join(dirname(hook),'read-project.zsh'),'utf8');
   }
@@ -117,9 +127,9 @@ export abstract class RemoteShell {
         this.persistentBuffer = this.persistentBuffer.slice(idx + 1);
         if (!line.startsWith(persistentFramePrefix)) continue;
         const [, id, codeRaw, outB64, errB64] = line.split('\t');
-        const entry = id ? this.persistentPending.get(id) : undefined;
+        const entry = this.persistentInflight && this.persistentInflight.id === id ? this.persistentInflight : undefined;
         if (!entry) continue;
-        this.persistentPending.delete(id!);
+        this.persistentInflight = undefined;
         clearTimeout(entry.timer);
         const stdout = outB64 ? Buffer.from(outB64, 'base64').toString('utf8') : '';
         const stderr = errB64 ? Buffer.from(errB64, 'base64').toString('utf8') : '';
@@ -134,6 +144,7 @@ export abstract class RemoteShell {
           });
           entry.reject(err);
         }
+        this.pumpPersistentQueue();
       }
     });
     proc.stderr.on('data', (chunk: string) => {
@@ -143,35 +154,70 @@ export abstract class RemoteShell {
       if (this.persistentProc !== proc) return;
       this.persistentProc = undefined;
       const reason = this.persistentStderr.trim() || '远端持久化通道已断开，请重试。';
-      for (const [id, entry] of this.persistentPending) {
-        this.persistentPending.delete(id);
-        clearTimeout(entry.timer);
-        entry.reject(Object.assign(new Error(reason), { stderr: reason }));
+      const inflight = this.persistentInflight;
+      if (inflight) {
+        this.persistentInflight = undefined;
+        clearTimeout(inflight.timer);
+        inflight.reject(Object.assign(new Error(reason), { stderr: reason }));
+      }
+      while (this.persistentQueue.length > 0) {
+        const queued = this.persistentQueue.shift()!;
+        queued.reject(Object.assign(new Error(reason), { stderr: reason }));
       }
     };
     proc.on('error', failAll);
     proc.on('close', failAll);
     return proc;
   }
-  closePersistent() {
+  private resetPersistentProcess() {
     const proc = this.persistentProc;
     this.persistentProc = undefined;
     if (proc) {
       try { proc.stdin.end(); } catch { /* Ignore closed stdin. */ }
       try { proc.kill(); } catch { /* Ignore exited process. */ }
     }
-    for (const [id, entry] of this.persistentPending) {
-      this.persistentPending.delete(id);
-      clearTimeout(entry.timer);
-      entry.reject(new Error('远端会话已关闭。'));
+  }
+  closePersistent() {
+    this.resetPersistentProcess();
+    const inflight = this.persistentInflight;
+    if (inflight) {
+      this.persistentInflight = undefined;
+      clearTimeout(inflight.timer);
+      inflight.reject(new Error('远端会话已关闭。'));
     }
+    while (this.persistentQueue.length > 0) {
+      const queued = this.persistentQueue.shift()!;
+      queued.reject(new Error('远端会话已关闭。'));
+    }
+  }
+  private pumpPersistentQueue() {
+    if (this.persistentInflight || this.persistentQueue.length === 0) return;
+    const next = this.persistentQueue.shift()!;
+    const proc = this.ensurePersistentShell();
+    const timer = setTimeout(() => {
+      if (this.persistentInflight?.id !== next.id) return;
+      this.persistentInflight = undefined;
+      // Reset only the wedged shell process; any queued calls proceed on a fresh channel.
+      this.resetPersistentProcess();
+      next.reject(Object.assign(new Error('远端操作超时，请检查主机连接。'), { signal: 'SIGTERM' }));
+      this.pumpPersistentQueue();
+    }, next.timeoutMs);
+    this.persistentInflight = { id: next.id, resolve: next.resolve, reject: next.reject, timer };
+    proc.stdin.write(next.line, err => {
+      if (err && this.persistentInflight?.id === next.id) {
+        this.persistentInflight = undefined;
+        clearTimeout(timer);
+        this.resetPersistentProcess();
+        next.reject(err);
+        this.pumpPersistentQueue();
+      }
+    });
   }
   execPersistent(
     script: string,
     args: string[],
     options?: { timeout?: number; input?: string }
   ): Promise<{ stdout: string; stderr: string }> {
-    const proc = this.ensurePersistentShell();
     const id = String(++this.persistentSeq);
     const timeoutMs = options?.timeout ?? 20000;
     const encode = (value: string) => Buffer.from(value, 'utf8').toString('base64');
@@ -183,20 +229,10 @@ export abstract class RemoteShell {
       ...(hasInput ? ['@' + encode(options!.input!)] : []),
       ...args.map(arg => '@' + encode(arg)),
     ];
+    const line = tokens.join(' ') + '\n';
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        if (!this.persistentPending.delete(id)) return;
-        // Reset wedged persistent shell so subsequent requests get a fresh channel.
-        this.closePersistent();
-        reject(Object.assign(new Error('远端操作超时，请检查主机连接。'), { signal: 'SIGTERM' }));
-      }, timeoutMs);
-      this.persistentPending.set(id, { resolve, reject, timer });
-      proc.stdin.write(tokens.join(' ') + '\n', err => {
-        if (err && this.persistentPending.delete(id)) {
-          clearTimeout(timer);
-          reject(err);
-        }
-      });
+      this.persistentQueue.push({ id, line, timeoutMs, resolve, reject });
+      this.pumpPersistentQueue();
     });
   }
   async readFileNames(script:string,args:string[]) {

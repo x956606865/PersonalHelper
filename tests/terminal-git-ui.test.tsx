@@ -4,7 +4,7 @@ import test from 'node:test';
 import { parseFragment, type DefaultTreeAdapterMap } from 'parse5';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { TerminalGitView } from '../src/contracts/terminal-git';
-import { TerminalGitPanelBody } from '../src/renderer/pages/terminal-git';
+import { TerminalGitConfirmDialogBody, TerminalGitPanelBody } from '../src/renderer/pages/terminal-git';
 
 type ElementNode = DefaultTreeAdapterMap['element'];
 type ChildNode = DefaultTreeAdapterMap['childNode'];
@@ -154,4 +154,23 @@ test('TerminalGitPanelBody renders HEAD, previous deployment target, conflict st
   // Only the outer panel container (.terminal-git) uses a standard structural divider line; inner items use full borders
   const borderBottomMatches = [...css.matchAll(/border-bottom\s*:/g)];
   assert.equal(borderBottomMatches.length, 1, 'Only outer .terminal-git structural divider may use border-bottom');
+
+  // #5: Even when snapshot dirtyCount === 0, rollback confirmation dialog renders preserve toggle checked by default
+  const cleanDialogHtml = renderToStaticMarkup(
+    <TerminalGitConfirmDialogBody
+      host="root@10.0.1.25"
+      repo={{ ...view, dirtyCount: 0, untrackedCount: 0, dirtyFiles: [] }}
+      target={view.previousTarget!.commit}
+      preserveChanges={true}
+      rollingBack={false}
+      dialogError=""
+      onPreserveChangesChange={() => {}}
+    />
+  );
+  assert.match(cleanDialogHtml, /type="checkbox"/);
+  assert.match(cleanDialogHtml, /checked=""/);
+  assert.match(cleanDialogHtml, /保留未提交的本地修改/);
+  walkElements(parseFragment(cleanDialogHtml).childNodes, el => {
+    assert.equal(getAttr(el, 'style'), undefined, 'Confirm dialog body must not use inline styles');
+  });
 });

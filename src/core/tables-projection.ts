@@ -486,19 +486,28 @@ function escapeCsvCell(value: string): string {
   return value;
 }
 
-/** Exports rows matching the active view mode (`board` exports current lanes & cards in order; `table` exports tree rows) (#9). */
-export function exportTableAsCsv(_doc: TableDocument, projection: TableProjection): string {
+/** Exports rows matching the active view mode (`board` exports current lanes & cards in order; `table` exports tree rows) (#9, #10). */
+export function exportTableAsCsv(doc: TableDocument, projection: TableProjection): string {
   const cols = projection.visibleColumns;
+  const rawRowById = new Map(doc.rows.map((r) => [r.id, r]));
+
   if (projection.viewKind === 'board') {
     const boardColId = projection.boardColumn?.id;
     const otherCols = cols.filter((c) => c.id !== boardColId);
     const laneHeader = projection.boardColumn?.name ?? '分栏';
     const header = ['标题', laneHeader, ...otherCols.map((c) => c.name)].map(escapeCsvCell).join(',');
+    const allCards = projection.boardLanes.flatMap((l) => l.rows);
+    const exportedIds = new Set(allCards.map((c) => c.row.id));
     const lines = projection.boardLanes.flatMap((lane) =>
       lane.rows.map((item) => {
+        const rawRow = rawRowById.get(item.row.id);
+        const childrenAlsoExported =
+          item.hasChildren && doc.rows.some((r) => r.parentId === item.row.id && exportedIds.has(r.id));
         const cells = otherCols.map((col) => {
-          const direct = formatCellPlainText(col, item.row.cells[col.id]);
-          return direct || item.rollups[col.id] || '';
+          const rawCell = col.type === 'formula' ? item.row.cells[col.id] : rawRow?.cells[col.id];
+          const direct = formatCellPlainText(col, rawCell);
+          if (direct) return direct;
+          return childrenAlsoExported ? '' : (item.rollups[col.id] || '');
         });
         return [item.row.title, lane.label, ...cells].map(escapeCsvCell).join(',');
       }),
@@ -508,9 +517,10 @@ export function exportTableAsCsv(_doc: TableDocument, projection: TableProjectio
 
   const header = ['标题', '层级', ...cols.map((c) => c.name)].map(escapeCsvCell).join(',');
   const lines = projection.flatRows.map((item) => {
+    const rawRow = rawRowById.get(item.row.id);
     const cells = cols.map((col) => {
-      const direct = formatCellPlainText(col, item.row.cells[col.id]);
-      return direct || item.rollups[col.id] || '';
+      const rawCell = col.type === 'formula' ? item.row.cells[col.id] : rawRow?.cells[col.id];
+      return formatCellPlainText(col, rawCell);
     });
     const indentedTitle = `${'  '.repeat(item.depth)}${item.row.title}`;
     return [indentedTitle, String(item.depth + 1), ...cells].map(escapeCsvCell).join(',');

@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
-import { parseDelimitedGrid } from '../../core/tables-import';
+import { inspectDelimitedText } from '../../core/tables-import';
+import { formatSaveTemplateRowLabel } from '../../core/tables-templates';
 import { Icon } from '../components/icon';
 import { Dialog } from '../components/ui';
 
@@ -21,8 +22,14 @@ export function ImportCsvDialog({
   const [fileName, setFileName] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const parsedGrid = useMemo(() => parseDelimitedGrid(csvText, 'auto'), [csvText]);
-  const dataRowCount = hasHeader ? Math.max(0, parsedGrid.length - 1) : parsedGrid.length;
+  const inspected = useMemo(() => inspectDelimitedText(csvText, 'auto', hasHeader), [csvText, hasHeader]);
+  const parsedGrid = inspected.rows;
+  const dataRowCount = inspected.dataRowCount;
+  const overflowError = inspected.charLimitExceeded
+    ? '文件超过单次导入 2 MB 大小上限，请拆分文件后再导入。'
+    : inspected.overflowRowCount > 0
+      ? `检测到共 ${(dataRowCount + inspected.overflowRowCount).toLocaleString('en-US')} 行数据，超过单次导入 5,000 行上限（超出 ${inspected.overflowRowCount.toLocaleString('en-US')} 行），请拆分文件后再导入。`
+      : null;
   const colCount = parsedGrid.length > 0 ? Math.max(...parsedGrid.map((r) => r.length)) : 0;
   const previewHeaders = useMemo(() => {
     if (colCount === 0) return [];
@@ -37,13 +44,13 @@ export function ImportCsvDialog({
   }, [hasHeader, parsedGrid]);
 
   const canSubmit =
-    dataRowCount > 0 && (mode === 'append' || newTableName.trim().length > 0);
+    !overflowError && dataRowCount > 0 && (mode === 'append' || newTableName.trim().length > 0);
 
   const handleChooseFile = async (file: File | undefined) => {
     if (!file) return;
     const text = await file.text();
     setFileName(file.name);
-    setCsvText(text.slice(0, 2_000_000));
+    setCsvText(text.slice(0, 2_000_001));
     const baseName = file.name.replace(/\.(csv|tsv|txt)$/i, '').trim();
     if (baseName && !newTableName.trim()) {
       setNewTableName(baseName.slice(0, 80));
@@ -159,6 +166,12 @@ export function ImportCsvDialog({
             onChange={(e) => setCsvText(e.target.value)}
           />
         </label>
+
+        {overflowError && (
+          <p role="alert" className="danger-text">
+            {overflowError}
+          </p>
+        )}
 
         {parsedGrid.length > 0 && (
           <div className="tbl-csv-preview" role="region" aria-label="CSV 解析预览">
@@ -278,7 +291,7 @@ export function SaveTemplateDialog({
             checked={includeRows}
             onChange={(e) => setIncludeRows(e.target.checked)}
           />
-          <span>同时保留当前 {rowCount} 行数据作为模板示例行（不勾选则新建干净空表）</span>
+          <span>{formatSaveTemplateRowLabel(rowCount)}</span>
         </label>
       </div>
     </Dialog>

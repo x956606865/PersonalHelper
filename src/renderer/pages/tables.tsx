@@ -32,7 +32,7 @@ import { TableViewContextMenu } from './tables-context-menu';
 import type { ViewContextMenuState } from './tables-context-menu';
 import { LongTextEditorDialog, TablesDrawer } from './tables-drawer';
 import type { LongTextModalRequest } from './tables-drawer';
-import { TablesBatchBar, TablesGrid } from './tables-grid';
+import { applyRowCheckToggle, TablesBatchBar, TablesGrid } from './tables-grid';
 import type { GridCellCoord } from './tables-grid';
 import { ImportCsvDialog, SaveTemplateDialog } from './tables-import-dialog';
 import { TablesToolbar } from './tables-toolbar';
@@ -193,9 +193,9 @@ export function TablesPage({
     }
   };
 
-  const executeCommand = useCallback((rawCommand: TableCommand, opts?: { notifyLeafDelete?: boolean }) => {
+  const executeCommand = useCallback((rawCommand: TableCommand, opts?: { notifyLeafDelete?: boolean }): boolean => {
     const current = latestDocRef.current;
-    if (!current) return;
+    if (!current) return false;
     const command: TableCommand =
       rawCommand.kind === 'row.add' && !rawCommand.id
         ? { ...rawCommand, id: newTableEntityId() }
@@ -211,7 +211,7 @@ export function TablesPage({
     const local = applyTableCommand(current, command, new Date().toISOString());
     if (!local.ok) {
       toast('error', errorText(local.error));
-      return;
+      return false;
     }
     const prevIds = command.kind === 'row.add' ? new Set(current.rows.map((r) => r.id)) : null;
     mutationSeqRef.current += 1;
@@ -262,23 +262,23 @@ export function TablesPage({
       }
     });
     mutationQueueRef.current = job.then(() => undefined, () => undefined);
+    return true;
   }, [activeView?.kind, docState, tablesClient, toast]);
 
-  const dispatchCommand = useCallback((rawCommand: TableCommand) => {
+  const dispatchCommand = useCallback((rawCommand: TableCommand): boolean => {
     const current = latestDocRef.current;
-    if (!current) return;
+    if (!current) return false;
     if (rawCommand.kind === 'row.delete') {
       const targetRow = current.rows.find((r) => r.id === rawCommand.rowId);
-      if (!targetRow) return;
+      if (!targetRow) return false;
       const descendantCount = countDescendantRows(current.rows, targetRow.id);
       if (descendantCount > 0) {
         setPendingCascadeDelete({ row: targetRow, descendantCount });
-        return;
+        return true;
       }
-      executeCommand(rawCommand, { notifyLeafDelete: true });
-      return;
+      return executeCommand(rawCommand, { notifyLeafDelete: true });
     }
-    executeCommand(rawCommand);
+    return executeCommand(rawCommand);
   }, [executeCommand]);
 
   const handleUndo = useCallback(() => {
@@ -415,29 +415,18 @@ export function TablesPage({
   const customTemplates = customTemplatesState.data ?? [];
 
   const handleToggleCheckRow = useCallback(
-    (rowId: string, checked: boolean, shiftKey: boolean) => {
-      const visibleOrder = projection?.flatRows.map((r) => r.row.id) ?? [];
+    (
+      rowId: string,
+      checked: boolean,
+      shiftKey: boolean,
+      visibleOrderIds?: readonly string[],
+    ) => {
+      const visibleOrder = visibleOrderIds ?? (projection?.flatRows.map((r) => r.row.id) ?? []);
       const anchorId = lastCheckedRowIdRef.current;
       lastCheckedRowIdRef.current = rowId;
-      setCheckedRowIds((prev) => {
-        const next = new Set(prev);
-        if (shiftKey && anchorId) {
-          const a = visibleOrder.indexOf(anchorId);
-          const b = visibleOrder.indexOf(rowId);
-          if (a >= 0 && b >= 0) {
-            const [start, end] = a <= b ? [a, b] : [b, a];
-            for (let i = start; i <= end; i++) {
-              const id = visibleOrder[i]!;
-              if (checked) next.add(id);
-              else next.delete(id);
-            }
-            return next;
-          }
-        }
-        if (checked) next.add(rowId);
-        else next.delete(rowId);
-        return next;
-      });
+      setCheckedRowIds((prev) =>
+        applyRowCheckToggle(prev, visibleOrder, anchorId, rowId, checked, shiftKey),
+      );
     },
     [projection?.flatRows],
   );
@@ -801,12 +790,19 @@ export function TablesPage({
                           return;
                         }
                         executeCommand(plan.value.command);
-                        toast(
-                          'success',
-                          plan.value.addedRowCount > 0
-                            ? `已粘贴写入 ${plan.value.updatedCellCount} 项并自动新增 ${plan.value.addedRowCount} 行（可按 ⌘Z 撤销）`
-                            : `已粘贴写入 ${plan.value.updatedCellCount} 个单元格（可按 ⌘Z 撤销）`,
-                        );
+                        if (plan.value.skippedInvalidCount > 0) {
+                          toast(
+                            'error',
+                            `已写入 ${plan.value.updatedCellCount} 项；跳过 ${plan.value.skippedInvalidCount} 个格式不匹配的值（如 ${plan.value.invalidSamples.join('、')}），原值已保留`,
+                          );
+                        } else {
+                          toast(
+                            'success',
+                            plan.value.addedRowCount > 0
+                              ? `已粘贴写入 ${plan.value.updatedCellCount} 项并自动新增 ${plan.value.addedRowCount} 行（可按 ⌘Z 撤销）`
+                              : `已粘贴写入 ${plan.value.updatedCellCount} 个单元格（可按 ⌘Z 撤销）`,
+                          );
+                        }
                       }}
                     />
 
@@ -879,21 +875,21 @@ export function TablesPage({
           request={longTextModal}
           onClose={() => setLongTextModal(null)}
           onSave={(nextValue) => {
-            if (longTextModal.target === 'note') {
-              dispatchCommand({
-                kind: 'row.updateNote',
-                rowId: longTextModal.rowId,
-                note: nextValue,
-              });
-            } else {
-              dispatchCommand({
-                kind: 'row.updateCell',
-                rowId: longTextModal.rowId,
-                columnId: longTextModal.target,
-                value: nextValue === '' ? null : nextValue,
-              });
-            }
-            setLongTextModal(null);
+            const ok =
+              longTextModal.target === 'note'
+                ? dispatchCommand({
+                    kind: 'row.updateNote',
+                    rowId: longTextModal.rowId,
+                    note: nextValue,
+                  })
+                : dispatchCommand({
+                    kind: 'row.updateCell',
+                    rowId: longTextModal.rowId,
+                    columnId: longTextModal.target,
+                    value: nextValue === '' ? null : nextValue,
+                  });
+            if (ok) setLongTextModal(null);
+            return ok;
           }}
         />
       )}

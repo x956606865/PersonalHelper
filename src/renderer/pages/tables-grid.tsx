@@ -25,6 +25,33 @@ export interface GridCellCoord {
   columnId: FieldTarget;
 }
 
+export function applyRowCheckToggle(
+  prev: ReadonlySet<string>,
+  visibleOrder: readonly string[],
+  anchorId: string | null,
+  rowId: string,
+  checked: boolean,
+  shiftKey: boolean,
+): Set<string> {
+  const next = new Set(prev);
+  if (shiftKey && anchorId) {
+    const a = visibleOrder.indexOf(anchorId);
+    const b = visibleOrder.indexOf(rowId);
+    if (a >= 0 && b >= 0) {
+      const [start, end] = a <= b ? [a, b] : [b, a];
+      for (let i = start; i <= end; i++) {
+        const id = visibleOrder[i]!;
+        if (checked) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    }
+  }
+  if (checked) next.add(rowId);
+  else next.delete(rowId);
+  return next;
+}
+
 export interface RowDragPreviewState {
   dragRowId: string;
   targetRowId: string;
@@ -100,7 +127,12 @@ export function TablesGrid({
   onCopyText?: (text: string) => void;
   onOpenColumnManager?: (focusColumnId: string | null) => void;
   onOpenLongText?: (req: LongTextModalRequest) => void;
-  onToggleCheckRow?: (rowId: string, checked: boolean, shiftKey: boolean) => void;
+  onToggleCheckRow?: (
+    rowId: string,
+    checked: boolean,
+    shiftKey: boolean,
+    visibleRowIds?: readonly string[],
+  ) => void;
   onToggleCheckAllVisible?: (visibleRowIds: readonly string[], checked: boolean) => void;
   onGridPasteText?: (
     visibleRowIds: readonly string[],
@@ -125,6 +157,18 @@ export function TablesGrid({
   } | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const editingDraftsRef = useRef<Map<string, string>>(new Map());
+  const editingKey = editingCell ? `${editingCell.rowId}:${editingCell.columnId}` : null;
+
+  useEffect(() => {
+    if (!editingKey) {
+      editingDraftsRef.current.clear();
+      return;
+    }
+    for (const k of editingDraftsRef.current.keys()) {
+      if (k !== editingKey) editingDraftsRef.current.delete(k);
+    }
+  }, [editingKey]);
 
   const [justMovedRowId, flashMovedRow] = useSettleHighlight();
   const [justMovedColId, flashMovedCol] = useSettleHighlight();
@@ -416,6 +460,11 @@ export function TablesGrid({
     return list;
   }, [projection.flatRows, projection.groups, collapsedGroups]);
 
+  const visibleRowIds = useMemo(
+    () => visibleRowsInOrder.map((r) => r.row.id),
+    [visibleRowsInOrder],
+  );
+
   const rowFlipOrderKey = useMemo(
     () => visibleRowsInOrder.map((r) => `${r.row.id}:${r.depth}`).join('|'),
     [visibleRowsInOrder],
@@ -459,7 +508,18 @@ export function TablesGrid({
   };
 
   const handleGridKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (editingCell || e.nativeEvent.isComposing) return;
+    if (editingCell || contextMenu || headerContextMenu || e.nativeEvent.isComposing) return;
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable ||
+        Boolean(target.closest('[role="menu"]')))
+    ) {
+      return;
+    }
     if (!activeCell && visibleRowsInOrder[0]) {
       if (['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Enter'].includes(e.key)) {
         e.preventDefault();
@@ -728,7 +788,7 @@ export function TablesGrid({
               aria-checked={isRowChecked}
               onClick={(e) => {
                 e.stopPropagation();
-                onToggleCheckRow?.(row.id, !isRowChecked, e.shiftKey);
+                onToggleCheckRow?.(row.id, !isRowChecked, e.shiftKey, visibleRowIds);
               }}
               onDoubleClick={(e) => e.stopPropagation()}
             >
@@ -777,8 +837,12 @@ export function TablesGrid({
 
             {titleEditing ? (
               <TitleInlineInput
-                initial={row.title}
+                initial={editingDraftsRef.current.get(`${row.id}:title`) ?? row.title}
+                onDraftChange={(next) => {
+                  editingDraftsRef.current.set(`${row.id}:title`, next);
+                }}
                 onCommit={(next) => {
+                  editingDraftsRef.current.delete(`${row.id}:title`);
                   if (next !== row.title) {
                     onCommand({ kind: 'row.updateCell', rowId: row.id, columnId: 'title', value: next });
                   }
@@ -787,6 +851,7 @@ export function TablesGrid({
                 }}
                 onStepTab={(delta) => stepCellHorizontally(row.id, 'title', delta)}
                 onCancel={() => {
+                  editingDraftsRef.current.delete(`${row.id}:title`);
                   onStopEdit();
                   gridRef.current?.focus({ preventScroll: true });
                 }}
@@ -873,8 +938,13 @@ export function TablesGrid({
                   column={col}
                   allColumns={doc.columns}
                   value={row.cells[col.id]}
+                  initialDraft={editingDraftsRef.current.get(`${row.id}:${col.id}`)}
+                  onDraftChange={(next) => {
+                    editingDraftsRef.current.set(`${row.id}:${col.id}`, next);
+                  }}
                   onCommand={onCommand}
                   onDone={() => {
+                    editingDraftsRef.current.delete(`${row.id}:${col.id}`);
                     onStopEdit();
                     gridRef.current?.focus({ preventScroll: true });
                   }}
@@ -1041,10 +1111,6 @@ export function TablesGrid({
     );
   };
 
-  const visibleRowIds = useMemo(
-    () => visibleRowsInOrder.map((r) => r.row.id),
-    [visibleRowsInOrder],
-  );
   const checkedVisibleCount = useMemo(() => {
     if (!checkedRowIds || checkedRowIds.size === 0) return 0;
     return visibleRowIds.filter((id) => checkedRowIds.has(id)).length;
@@ -1073,14 +1139,11 @@ export function TablesGrid({
         ) {
           return;
         }
-        const start =
-          activeCell ??
-          (visibleRowsInOrder[0] ? { rowId: visibleRowsInOrder[0].row.id, columnId: 'title' as const } : null);
-        if (!start || !onGridPasteText) return;
+        if (!activeCell || !onGridPasteText) return;
         const text = e.clipboardData.getData('text/plain');
         if (!text) return;
         e.preventDefault();
-        onGridPasteText(visibleRowIds, fieldOrder, start, text);
+        onGridPasteText(visibleRowIds, fieldOrder, activeCell, text);
       }}
     >
       <style>{widthRules}</style>
@@ -1625,11 +1688,13 @@ function ColumnHeaderCell({
 
 function TitleInlineInput({
   initial,
+  onDraftChange,
   onCommit,
   onStepTab,
   onCancel,
 }: {
   initial: string;
+  onDraftChange?: (next: string) => void;
   onCommit: (next: string) => void;
   onStepTab?: (delta: 1 | -1) => void;
   onCancel: () => void;
@@ -1644,12 +1709,15 @@ function TitleInlineInput({
       aria-label="编辑行标题"
       placeholder="输入标题…"
       value={draft}
-      onChange={(e) => setDraft(e.target.value)}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        onDraftChange?.(e.target.value);
+      }}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.stopPropagation()}
-      onBlur={() => {
-        if (doneRef.current) return;
+      onBlur={(e) => {
+        if (!e.currentTarget.isConnected || doneRef.current) return;
         doneRef.current = true;
         onCommit(draft);
       }}

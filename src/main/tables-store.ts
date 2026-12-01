@@ -314,7 +314,14 @@ export class FileTablesStore implements TablesStore {
           },
         };
       }
-      const next: TableDocument = { ...restored, updatedAt: new Date().toISOString() };
+      const next: TableDocument = {
+        ...restored,
+        name: current.name,
+        icon: current.icon,
+        group: current.group,
+        projectId: current.projectId,
+        updatedAt: new Date().toISOString(),
+      };
       try {
         await writeJsonFile(this.docPath(next.id), next);
         this.cache.set(next.id, next);
@@ -344,7 +351,14 @@ export class FileTablesStore implements TablesStore {
           },
         };
       }
-      const next: TableDocument = { ...restored, updatedAt: new Date().toISOString() };
+      const next: TableDocument = {
+        ...restored,
+        name: current.name,
+        icon: current.icon,
+        group: current.group,
+        projectId: current.projectId,
+        updatedAt: new Date().toISOString(),
+      };
       try {
         await writeJsonFile(this.docPath(next.id), next);
         this.cache.set(next.id, next);

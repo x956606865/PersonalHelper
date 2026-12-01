@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { createTablesClient } from '../src/client/tables-client';
+import { newTableEntityId } from '../src/contracts/tables';
 import { FileTablesStore } from '../src/main/tables-store';
 import { TablesHost } from '../src/main/tables-host';
 import { createMockTablesClient } from '../src/mocks/tables';
@@ -209,6 +210,38 @@ describe('FileTablesStore & TablesHost persistence and wire roundtrip', () => {
       assert.ok(delTpl.ok);
       const tplListAfter = await client2.listTemplates();
       assert.ok(tplListAfter.ok && tplListAfter.value.length === 0);
+
+      // Review c44b9c9 #14: Editing a row, then updating table name & projectId via updateMeta, then undoing row edit
+      // must NOT revert the table name or projectId (including after reloading from disk)!
+      const boundProjId = newTableEntityId();
+      const rowEdit = await client2.apply(fromCsv.value.id, {
+        kind: 'row.add',
+        parentId: null,
+        title: '临时新增行',
+      });
+      assert.ok(rowEdit.ok);
+      assert.equal(rowEdit.value.rows.length, 3);
+
+      const metaRes = await client2.updateMeta({
+        tableId: fromCsv.value.id,
+        name: '2026 正式年度账单',
+        projectId: boundProjId,
+      });
+      assert.ok(metaRes.ok);
+      assert.equal(metaRes.value.name, '2026 正式年度账单');
+      assert.equal(metaRes.value.projectId, boundProjId);
+
+      const undoRes = await client2.undo(fromCsv.value.id);
+      assert.ok(undoRes.ok);
+      assert.equal(undoRes.value.rows.length, 2, 'row edit is undone');
+      assert.equal(undoRes.value.name, '2026 正式年度账单', '#14: undo must preserve updated table name');
+      assert.equal(undoRes.value.projectId, boundProjId, '#14: undo must preserve updated projectId');
+
+      const store3 = new FileTablesStore(root);
+      const reopenedDoc = await store3.get(fromCsv.value.id);
+      assert.ok(reopenedDoc.ok);
+      assert.equal(reopenedDoc.value.name, '2026 正式年度账单', '#14: persisted doc on disk keeps updated name');
+      assert.equal(reopenedDoc.value.projectId, boundProjId, '#14: persisted doc on disk keeps updated projectId');
     } finally {
       await rm(root, { recursive: true, force: true });
     }

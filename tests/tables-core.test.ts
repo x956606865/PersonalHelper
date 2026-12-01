@@ -30,6 +30,7 @@ import {
   BUILTIN_TABLE_TEMPLATES,
   createTableFromBuiltinTemplate,
   extractCustomTemplate,
+  formatSaveTemplateRowLabel,
   instantiateCustomTemplate,
 } from '../src/core/tables-templates';
 
@@ -728,5 +729,151 @@ describe('tables-projection tree, rollups, multi-level grouping, board, and expo
       500 * 38,
       'preserves exact total scroll height across top spacer + rendered slice + bottom spacer',
     );
+  });
+
+  it('Review c44b9c9 #6, #7, #8, #9, #10, #11 & #12: comma select labels, ifEmpty order independence, >5000 CSV guard, full-column type inference, rollup-free CSV roundtrip, invalid paste preservation, and template sample label', () => {
+    // #6: Select options containing commas (`Portland, OR` / `Portland, ME`) survive select -> text -> select AND multiSelect -> select!
+    let cityDoc = createBlankTable({ name: '门店城市', now: NOW });
+    const statusCol = cityDoc.columns.find((c) => c.type === 'select')!;
+    const r0 = cityDoc.rows[0]!;
+    const addR1 = applyTableCommand(cityDoc, { kind: 'row.add', parentId: null, title: '缅因分店' }, NOW);
+    assert.ok(addR1.ok);
+    cityDoc = addR1.value;
+    const r1 = cityDoc.rows.find((r) => r.title === '缅因分店')!;
+
+    const optOr = newTableEntityId();
+    const optMe = newTableEntityId();
+    for (const cmd of [
+      { kind: 'column.addOption' as const, columnId: statusCol.id, optionId: optOr, label: 'Portland, OR' },
+      { kind: 'column.addOption' as const, columnId: statusCol.id, optionId: optMe, label: 'Portland, ME' },
+      { kind: 'row.updateCell' as const, rowId: r0.id, columnId: statusCol.id, value: optOr },
+      { kind: 'row.updateCell' as const, rowId: r1.id, columnId: statusCol.id, value: optMe },
+      { kind: 'column.update' as const, columnId: statusCol.id, type: 'text' as const },
+      { kind: 'column.update' as const, columnId: statusCol.id, type: 'select' as const },
+    ]) {
+      const res = applyTableCommand(cityDoc, cmd, NOW);
+      assert.ok(res.ok);
+      cityDoc = res.value;
+    }
+    const rebuiltSelectCol = cityDoc.columns.find((c) => c.id === statusCol.id)!;
+    const optLabelsByRow = cityDoc.rows.map((row) => {
+      const optId = row.cells[statusCol.id];
+      return rebuiltSelectCol.options?.find((o) => o.id === optId)?.label;
+    });
+    assert.deepEqual(optLabelsByRow, ['Portland, OR', 'Portland, ME'], '#6: comma-bearing select labels must not truncate to Portland');
+
+    // #7: `{单价} + ifEmpty({运费}, 5)` equals `ifEmpty({运费}, 5) + {单价}` when {单价}=120, {运费}=16 (136, NOT 125!)
+    let orderDoc = createBlankTable({ name: '订单运费', now: NOW });
+    const priceId = newTableEntityId();
+    const shipId = newTableEntityId();
+    const f1Id = newTableEntityId();
+    const f2Id = newTableEntityId();
+    const ordRowId = orderDoc.rows[0]!.id;
+    for (const cmd of [
+      { kind: 'column.add' as const, id: priceId, name: '单价', type: 'number' as const },
+      { kind: 'column.add' as const, id: shipId, name: '运费', type: 'number' as const },
+      { kind: 'column.add' as const, id: f1Id, name: '总价A', type: 'formula' as const, formula: '{单价}+ifEmpty({运费},5)' },
+      { kind: 'column.add' as const, id: f2Id, name: '总价B', type: 'formula' as const, formula: 'ifEmpty({运费},5)+{单价}' },
+      { kind: 'row.updateCell' as const, rowId: ordRowId, columnId: priceId, value: 120 },
+      { kind: 'row.updateCell' as const, rowId: ordRowId, columnId: shipId, value: 16 },
+    ]) {
+      const res = applyTableCommand(orderDoc, cmd, NOW);
+      assert.ok(res.ok);
+      orderDoc = res.value;
+    }
+    const ordRow = orderDoc.rows[0]!;
+    assert.deepEqual(evaluateFormulaForRow('{单价}+ifEmpty({运费},5)', ordRow, orderDoc.columns), { ok: true, value: 136 });
+    assert.deepEqual(evaluateFormulaForRow('ifEmpty({运费},5)+{单价}', ordRow, orderDoc.columns), { ok: true, value: 136 });
+    // Also verify fallback still works when {运费} is empty (null) -> 120 + 5 = 125
+    const clearedShip = applyTableCommand(orderDoc, { kind: 'row.updateCell', rowId: ordRowId, columnId: shipId, value: null }, NOW);
+    assert.ok(clearedShip.ok);
+    assert.deepEqual(
+      evaluateFormulaForRow('{单价}+ifEmpty({运费},5)', clearedShip.value.rows[0]!, clearedShip.value.columns),
+      { ok: true, value: 125 },
+    );
+
+    // #8: CSV with 5,005 data rows (< 2 MB) must NOT silently import only 5,000 rows and report clean success!
+    const csv5005 = ['标题,金额', ...Array.from({ length: 5005 }, (_, i) => `订单-${i + 1},${i + 10}`)].join('\n');
+    const overRes = createTableFromCsv({ name: '超限订单', csvText: csv5005, hasHeader: true, now: NOW });
+    assert.equal(overRes.ok, false, '#8: >5,000 data rows must reject rather than silently dropping 5 rows');
+    if (!overRes.ok) {
+      assert.match(overRes.error.message, /5,000|5000/);
+      assert.match(overRes.error.message, /5/);
+    }
+
+    // #9: SKU column where first 120 rows are numeric ('1001'..'1120') and row 121 is 'A-315' must infer 'text' and preserve 'A-315'!
+    const skuCsv = [
+      '标题,库存编号',
+      ...Array.from({ length: 120 }, (_, i) => `商品-${i + 1},${1001 + i}`),
+      '商品-121,A-315',
+    ].join('\n');
+    const skuRes = createTableFromCsv({ name: '库存清单', csvText: skuCsv, hasHeader: true, now: NOW });
+    assert.ok(skuRes.ok);
+    const skuCol = skuRes.value.columns.find((c) => c.name === '库存编号')!;
+    assert.equal(skuCol.type, 'text', '#9: mixed numeric + alphanumeric column must stay text');
+    assert.equal(skuRes.value.rows[120]!.cells[skuCol.id], 'A-315', '#9: row 121 A-315 must survive intact');
+
+    // #10: Parent row with empty self amount and two children (80, 20) exported to CSV and re-imported keeps parent rollup at 100 (NOT 200)!
+    let rollupDoc = createBlankTable({ name: '预算汇总', now: NOW });
+    const amtId = newTableEntityId();
+    const pRowId = rollupDoc.rows[0]!.id;
+    const c1Id = newTableEntityId();
+    const c2Id = newTableEntityId();
+    for (const cmd of [
+      { kind: 'column.add' as const, id: amtId, name: '预算金额', type: 'number' as const, numberFormat: 'plain' as const },
+      { kind: 'row.updateCell' as const, rowId: pRowId, columnId: 'title' as const, value: '总预算' },
+      { kind: 'row.add' as const, id: c1Id, parentId: pRowId, title: '子项一' },
+      { kind: 'row.add' as const, id: c2Id, parentId: pRowId, title: '子项二' },
+      { kind: 'row.updateCell' as const, rowId: c1Id, columnId: amtId, value: 80 },
+      { kind: 'row.updateCell' as const, rowId: c2Id, columnId: amtId, value: 20 },
+    ]) {
+      const res = applyTableCommand(rollupDoc, cmd, NOW);
+      assert.ok(res.ok);
+      rollupDoc = res.value;
+    }
+    const beforeProj = projectTableView(rollupDoc, rollupDoc.views[0]!, '');
+    assert.equal(beforeProj.flatRows[0]!.rollups[amtId], '100');
+    const exportedCsv = exportTableAsCsv(rollupDoc, beforeProj);
+    const reimportedRes = createTableFromCsv({ name: '重导预算', csvText: exportedCsv, hasHeader: true, now: NOW });
+    assert.ok(reimportedRes.ok);
+    const reAmtCol = reimportedRes.value.columns.find((c) => c.name === '预算金额')!;
+    assert.equal(reimportedRes.value.rows[0]!.cells[reAmtCol.id] ?? null, null, '#10: parent own cell must remain empty after roundtrip');
+    const afterProj = projectTableView(reimportedRes.value, reimportedRes.value.views[0]!, '');
+    assert.equal(afterProj.flatRows[0]!.rollups[reAmtCol.id], '100', '#10: parent rollup must stay 100, NOT double to 200');
+
+    // #11: 2D paste of "816元" and "25" onto numeric cells [816, 20] must NOT wipe 816 to null; keeps 816, updates 20 -> 25, and flags skipped invalid cell!
+    const pasteTargetDoc = rollupDoc;
+    const set816 = applyTableCommand(pasteTargetDoc, { kind: 'row.updateCell', rowId: c1Id, columnId: amtId, value: 816 }, NOW);
+    assert.ok(set816.ok);
+    const pasteRes = buildGridPasteCommand(set816.value, {
+      visibleRowIds: [pRowId, c1Id, c2Id],
+      fieldOrder: ['title', amtId],
+      start: { rowId: c1Id, columnId: amtId },
+      text: '816元\n25',
+    });
+    assert.ok(pasteRes.ok);
+    assert.equal(pasteRes.value.updatedCellCount, 1, '#11: only valid cell 25 counts as updated');
+    assert.equal((pasteRes.value as { skippedInvalidCount?: number }).skippedInvalidCount, 1, '#11: reports 1 skipped invalid cell');
+    const appliedPaste = applyTableCommand(set816.value, pasteRes.value.command, NOW);
+    assert.ok(appliedPaste.ok);
+    assert.equal(appliedPaste.value.rows.find((r) => r.id === c1Id)!.cells[amtId], 816, '#11: invalid "816元" must NOT wipe 816 to null');
+    assert.equal(appliedPaste.value.rows.find((r) => r.id === c2Id)!.cells[amtId], 25, '#11: valid "25" updates second row');
+
+    // Intentional empty cell in 2D paste STILL clears the cell!
+    const clearPaste = buildGridPasteCommand(appliedPaste.value, {
+      visibleRowIds: [pRowId, c1Id, c2Id],
+      fieldOrder: ['title', amtId],
+      start: { rowId: c2Id, columnId: amtId },
+      text: '\t', // first cell empty on amtId
+    });
+    assert.ok(clearPaste.ok);
+    const afterClearPaste = applyTableCommand(appliedPaste.value, clearPaste.value.command, NOW);
+    assert.ok(afterClearPaste.ok);
+    assert.equal(afterClearPaste.value.rows.find((r) => r.id === c2Id)!.cells[amtId] ?? null, null, '#11: empty paste still clears cell');
+
+    // #12: SaveTemplateDialog row label honestly states 1,000-row sample cap when source table has > 1,000 rows
+    assert.match(formatSaveTemplateRowLabel(5000), /1,000/);
+    assert.match(formatSaveTemplateRowLabel(5000), /5,000/);
+    assert.match(formatSaveTemplateRowLabel(42), /当前 42 行/);
   });
 });

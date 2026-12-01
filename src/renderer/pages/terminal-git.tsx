@@ -401,6 +401,77 @@ export function TerminalGitPanelBody({
   );
 }
 
+export function TerminalGitConfirmDialogBody({
+  host,
+  repo,
+  target,
+  preserveChanges,
+  rollingBack,
+  dialogError,
+  onPreserveChangesChange,
+}: {
+  host: string;
+  repo: Extract<TerminalGitView, { kind: 'repository' }>;
+  target: TerminalGitCommit;
+  preserveChanges: boolean;
+  rollingBack: boolean;
+  dialogError: string;
+  onPreserveChangesChange: (checked: boolean) => void;
+}) {
+  return (
+    <div className="terminal-git-dialog-body">
+      <dl className="terminal-git-target-dl">
+        <dt>主机</dt>
+        <dd>{host}</dd>
+        <dt>仓库目录</dt>
+        <dd>{repo.repoRoot}</dd>
+        <dt>当前指向</dt>
+        <dd>{repo.head.shortSha} · {repo.head.subject}</dd>
+        <dt>回退目标</dt>
+        <dd>{target.shortSha} · {target.subject}</dd>
+      </dl>
+
+      <div className="terminal-git-dirty-box">
+        <strong>
+          {repo.dirtyCount > 0
+            ? `检测到 ${repo.dirtyCount} 处未提交的本地修改${repo.untrackedCount > 0 ? `（含 ${repo.untrackedCount} 个未跟踪文件）` : ''}`
+            : '未提交修改保护'}
+        </strong>
+        {repo.dirtyCount > 0 && repo.dirtyFiles.length > 0 && (
+          <pre className="terminal-git-dirty-files">
+            {repo.dirtyFiles.join('\n')}
+            {repo.dirtyCount > repo.dirtyFiles.length
+              ? `\n…共 ${repo.dirtyCount} 项`
+              : ''}
+          </pre>
+        )}
+        <label className="terminal-git-preserve-toggle">
+          <input
+            type="checkbox"
+            checked={preserveChanges}
+            disabled={rollingBack}
+            onChange={event => onPreserveChangesChange(event.target.checked)}
+          />
+          <span>
+            保留未提交的本地修改（执行时若存在未提交改动则先自动 Stash 暂存，回退后若无冲突自动恢复；若有冲突则保留在 stash@{'{0}'}）
+          </span>
+        </label>
+        {!preserveChanges && (
+          <p className="terminal-git-discard-note">
+            取消勾选后，已跟踪文件的未提交修改将被 git reset --hard 直接覆盖丢弃。
+          </p>
+        )}
+      </div>
+
+      {dialogError && (
+        <p role="alert" className="danger-text">
+          {dialogError}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function TerminalGit({
   client,
   pane,
@@ -508,7 +579,7 @@ export function TerminalGit({
         repoRoot: view.repoRoot,
         expectedHead: view.head.sha,
         targetSha: pendingTarget.sha,
-        preserveChanges: view.dirtyCount > 0 ? preserveChanges : false,
+        preserveChanges,
       });
       const refreshed = await client
         .gitRequest(pane, { kind: 'inspect', cwd: view.repoRoot })
@@ -594,57 +665,15 @@ export function TerminalGit({
             </>
           }
         >
-          <div className="terminal-git-dialog-body">
-            <dl className="terminal-git-target-dl">
-              <dt>主机</dt>
-              <dd>{host}</dd>
-              <dt>仓库目录</dt>
-              <dd>{repo.repoRoot}</dd>
-              <dt>当前指向</dt>
-              <dd>{repo.head.shortSha} · {repo.head.subject}</dd>
-              <dt>回退目标</dt>
-              <dd>{pendingTarget.shortSha} · {pendingTarget.subject}</dd>
-            </dl>
-
-            {repo.dirtyCount > 0 && (
-              <div className="terminal-git-dirty-box">
-                <strong>
-                  检测到 {repo.dirtyCount} 处未提交的本地修改
-                  {repo.untrackedCount > 0 ? `（含 ${repo.untrackedCount} 个未跟踪文件）` : ''}
-                </strong>
-                {repo.dirtyFiles.length > 0 && (
-                  <pre className="terminal-git-dirty-files">
-                    {repo.dirtyFiles.join('\n')}
-                    {repo.dirtyCount > repo.dirtyFiles.length
-                      ? `\n…共 ${repo.dirtyCount} 项`
-                      : ''}
-                  </pre>
-                )}
-                <label className="terminal-git-preserve-toggle">
-                  <input
-                    type="checkbox"
-                    checked={preserveChanges}
-                    disabled={rollingBack}
-                    onChange={event => setPreserveChanges(event.target.checked)}
-                  />
-                  <span>
-                    保留未提交的本地修改（先自动 Stash 暂存，回退后若无冲突自动恢复到工作区；若有冲突则保留在 stash@{'{0}'}）
-                  </span>
-                </label>
-                {!preserveChanges && (
-                  <p className="terminal-git-discard-note">
-                    取消勾选后，已跟踪文件的未提交修改将被 git reset --hard 直接覆盖丢弃。
-                  </p>
-                )}
-              </div>
-            )}
-
-            {dialogError && (
-              <p role="alert" className="danger-text">
-                {dialogError}
-              </p>
-            )}
-          </div>
+          <TerminalGitConfirmDialogBody
+            host={host}
+            repo={repo}
+            target={pendingTarget}
+            preserveChanges={preserveChanges}
+            rollingBack={rollingBack}
+            dialogError={dialogError}
+            onPreserveChangesChange={setPreserveChanges}
+          />
         </Dialog>
       )}
     </>

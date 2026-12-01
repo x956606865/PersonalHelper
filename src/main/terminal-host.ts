@@ -491,6 +491,13 @@ export class TerminalHost {
       const routeError=exitCode===255 ? session.remote?.jumpFailure() : undefined;
       onExit?.();
       this.sessions.delete(id);
+      if (
+        session.containerShell &&
+        session.agentTarget &&
+        ![...this.sessions.values()].some(other => other.agentTarget === session.agentTarget)
+      ) {
+        session.agentTarget.closePersistent();
+      }
       output.dispose();
       exit.dispose();
       const code = signal ? 128 + signal : exitCode;

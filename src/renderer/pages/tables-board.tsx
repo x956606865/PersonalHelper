@@ -8,6 +8,24 @@ import { useFlipElements, useSettleHighlight } from './tables-motion';
 
 type BoardLaneItem = TableProjection['boardLanes'][number];
 
+export function resolveBoardCardHoverTarget(opts: {
+  draggedParentId: string | null;
+  draggedOptionId: string | null;
+  laneKey: string;
+  laneOptionId: string | null;
+  targetCardId: string;
+  targetParentId: string | null;
+  side: 'before' | 'after';
+}): { laneKey: string; cardId: string | null; side: 'before' | 'after' | 'end' } | null {
+  if (opts.draggedParentId === opts.targetParentId) {
+    return { laneKey: opts.laneKey, cardId: opts.targetCardId, side: opts.side };
+  }
+  if (opts.draggedOptionId !== opts.laneOptionId) {
+    return { laneKey: opts.laneKey, cardId: null, side: 'end' };
+  }
+  return null;
+}
+
 export function TablesBoard({
   doc,
   projection,
@@ -47,6 +65,11 @@ export function TablesBoard({
     axis: 'both',
   });
 
+  const draggedRow = useMemo(
+    () => (dragCardId ? doc.rows.find((r) => r.id === dragCardId) ?? null : null),
+    [doc.rows, dragCardId],
+  );
+
   const boardCol = projection.boardColumn;
   if (!boardCol || boardCol.type !== 'select') {
     return (
@@ -77,14 +100,21 @@ export function TablesBoard({
     const nextOptionId = lane.optionId;
     if (targetCardId === dragCardId && currentLaneOpt === nextOptionId) return;
 
-    const laneCards = lane.rows.map((item) => item.row).filter((r) => r.id !== dragCardId);
+    const targetRow = targetCardId ? doc.rows.find((r) => r.id === targetCardId) ?? null : null;
+    const canReorderAgainstTarget =
+      Boolean(targetRow && targetRow.id !== dragCardId && targetRow.parentId === dragged.parentId);
+    if (!canReorderAgainstTarget && currentLaneOpt === nextOptionId) return;
+
+    const sameParentLaneCards = lane.rows
+      .map((item) => item.row)
+      .filter((r) => r.id !== dragCardId && r.parentId === dragged.parentId);
     let beforeRowId: string | null = null;
-    if (targetCardId && targetCardId !== dragCardId) {
+    if (canReorderAgainstTarget && targetCardId) {
       if (side === 'before') {
         beforeRowId = targetCardId;
       } else {
-        const idx = laneCards.findIndex((r) => r.id === targetCardId);
-        beforeRowId = idx >= 0 ? laneCards[idx + 1]?.id ?? null : null;
+        const idx = sameParentLaneCards.findIndex((r) => r.id === targetCardId);
+        beforeRowId = idx >= 0 ? sameParentLaneCards[idx + 1]?.id ?? null : null;
       }
     }
 
@@ -165,7 +195,7 @@ export function TablesBoard({
                         setDragCardId(row.id);
                       }}
                       onDragOver={(e) => {
-                        if (!dragCardId) return;
+                        if (!dragCardId || !draggedRow) return;
                         e.preventDefault();
                         e.stopPropagation();
                         e.dataTransfer.dropEffect = 'move';
@@ -173,11 +203,28 @@ export function TablesBoard({
                         const rect = e.currentTarget.getBoundingClientRect();
                         const side: 'before' | 'after' =
                           e.clientY - rect.top < rect.height / 2 ? 'before' : 'after';
-                        setDropTarget((cur) =>
-                          cur && cur.laneKey === laneKey && cur.cardId === row.id && cur.side === side
+                        const draggedOpt =
+                          typeof draggedRow.cells[boardCol.id] === 'string'
+                            ? (draggedRow.cells[boardCol.id] as string)
+                            : null;
+                        const resolved = resolveBoardCardHoverTarget({
+                          draggedParentId: draggedRow.parentId,
+                          draggedOptionId: draggedOpt,
+                          laneKey,
+                          laneOptionId: lane.optionId,
+                          targetCardId: row.id,
+                          targetParentId: row.parentId,
+                          side,
+                        });
+                        setDropTarget((cur) => {
+                          if (!resolved) return null;
+                          return cur &&
+                            cur.laneKey === resolved.laneKey &&
+                            cur.cardId === resolved.cardId &&
+                            cur.side === resolved.side
                             ? cur
-                            : { laneKey, cardId: row.id, side },
-                        );
+                            : resolved;
+                        });
                       }}
                       onDrop={(e) => {
                         if (!dragCardId) return;

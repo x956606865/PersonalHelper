@@ -397,15 +397,14 @@ export function TableCellContextMenu({
   };
 
   const handleMenuKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    e.stopPropagation();
     if (e.key === 'Escape') {
       e.preventDefault();
-      e.stopPropagation();
       onClose();
       return;
     }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      e.stopPropagation();
       moveMenuFocus(e.currentTarget, e.key === 'ArrowDown' ? 1 : -1);
     }
   };
@@ -546,9 +545,9 @@ export function TableHeaderContextMenu({
   };
 
   const handleMenuKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    e.stopPropagation();
     if (e.key === 'Escape') {
       e.preventDefault();
-      e.stopPropagation();
       skipRenameCommitRef.current = true;
       onClose();
       return;
@@ -557,14 +556,12 @@ export function TableHeaderContextMenu({
     if (targetEl?.tagName === 'INPUT') {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        e.stopPropagation();
         moveMenuFocus(e.currentTarget, 1);
       }
       return;
     }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      e.stopPropagation();
       moveMenuFocus(e.currentTarget, e.key === 'ArrowDown' ? 1 : -1);
     }
   };
@@ -1129,9 +1126,9 @@ export function TableViewContextMenu({
           e.stopPropagation();
         }}
         onKeyDown={(e) => {
+          e.stopPropagation();
           if (e.key === 'Escape') {
             e.preventDefault();
-            e.stopPropagation();
             skipRenameRef.current = true;
             onClose();
             return;
@@ -1140,14 +1137,12 @@ export function TableViewContextMenu({
           if (targetEl?.tagName === 'INPUT') {
             if (e.key === 'ArrowDown') {
               e.preventDefault();
-              e.stopPropagation();
               moveMenuFocus(e.currentTarget, 1);
             }
             return;
           }
           if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             e.preventDefault();
-            e.stopPropagation();
             moveMenuFocus(e.currentTarget, e.key === 'ArrowDown' ? 1 : -1);
           }
         }}

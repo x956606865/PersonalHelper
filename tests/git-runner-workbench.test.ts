@@ -3526,4 +3526,32 @@ test('Review ca2b482 #1, #3, #4, #5 & #11: blocks incomplete replacement, re-che
   const emptyShow = take(await runner.stashShow(target, { index: 0, path: '.gitkeep', compare: 'current' }));
   assert.equal(emptyShow.fileSyncState, 'pending', '#11: missing .gitkeep must be pending');
   assert.equal(emptyShow.diff?.status, 'A', '#11: current diff status must remain A');
+  git(work, 'stash', 'clear');
+
+  // Review c44b9c9 #13: Index-only stash after `stash apply --index` must evaluate against `:0:<path>` in BOTH stashList and stashShow!
+  writeFileSync(path.join(work, 'cfg.env'), 'INDEX_ONLY_APPLIED=1\n');
+  git(work, 'add', 'cfg.env');
+  writeFileSync(path.join(work, 'cfg.env'), 'TOP=1\nFEATURE=off\nBOT=1\n'); // revert worktree back to HEAD
+  assert.equal(kind(await runner.stashPush(target, { message: 'stash-index-only-sync', includeUntracked: false })), 'done');
+
+  // Apply with `--index` so `:0:cfg.env` holds `INDEX_ONLY_APPLIED=1`, while worktree stays at HEAD
+  git(work, 'stash', 'apply', '--index', '-q', 'stash@{0}');
+  const idxOnlyList = take(await runner.stashList(target, { includeSync: true }));
+  assert.equal(idxOnlyList[0]!.sync?.state, 'synced', '#13: stashList must report synced for applied index-only stash');
+  const idxOnlyShow = take(await runner.stashShow(target, { index: 0, path: 'cfg.env', compare: 'current' }));
+  assert.equal(idxOnlyShow.sync?.state, 'synced', '#13: stashShow summary must report synced');
+  assert.equal(idxOnlyShow.fileSyncState, 'synced', '#13: stashShow fileSyncState must agree with files[].syncState');
+  assert.equal(idxOnlyShow.files[0]?.syncState, 'synced', '#13: files[0].syncState must report synced');
+
+  // Pre-existing P1: Single-stash `stashDrop` with `requireSynced: true` must abort if staged index is reset before confirm!
+  const idxOnlyHash = idxOnlyList[0]!.hash;
+  git(work, 'reset', '-q', 'HEAD', '--', 'cfg.env');
+  const guardedSingleDrop = await runner.stashDrop(target, {
+    index: 0,
+    expectedHash: idxOnlyHash,
+    requireSynced: true,
+  });
+  assert.equal(kind(guardedSingleDrop), 'rejected:git-failed', 'single stashDrop with requireSynced must reject when no longer synced');
+  assert.equal(take(await runner.stashList(target)).length, 1);
+  git(work, 'stash', 'clear');
 });

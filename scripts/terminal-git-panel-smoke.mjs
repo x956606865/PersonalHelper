@@ -135,9 +135,19 @@ try {
   assert.ok(await panel.getByText(v1Short).first().isVisible());
   await page.screenshot({ path: path.join(shotsDir, '02-after-pull-previous-target.png'), animations: 'disabled' });
 
-  // Create local uncommitted server edits (tracked + untracked) and refresh panel
+  // #5 regression: While panel snapshot still shows "工作区干净" (dirtyCount === 0), save a new edit on disk WITHOUT refreshing!
+  // Confirmation dialog must still display the checked preserveChanges toggle and preserve the edit across rollback!
   await writeFile(path.join(deployRepo, 'config.prod.json'), '{\n  "timeoutMs": 9500\n}\n');
   await writeFile(path.join(deployRepo, 'local-ops.env'), 'FEATURE_FLAG_CANARY=1\n');
+  await panel.getByRole('button', { name: '回退到此指向', exact: true }).click();
+  const cleanSnapDialog = page.getByRole('dialog', { name: '回退 Git 提交指向？' });
+  await cleanSnapDialog.waitFor();
+  const preserveCheck = cleanSnapDialog.getByRole('checkbox');
+  assert.equal(await preserveCheck.isChecked(), true, '#5: preserveChanges checkbox must be visible & checked even on clean snapshot');
+  await page.screenshot({ path: path.join(shotsDir, '03-rollback-confirm-clean-snapshot-preserve.png'), animations: 'disabled' });
+  await cleanSnapDialog.getByRole('button', { name: '取消', exact: true }).click();
+
+  // Refresh panel to also verify dirty file list display in confirmation dialog
   await panel.getByRole('button', { name: '刷新 Git 状态', exact: true }).click();
   await panel.getByText('2 处未提交修改').waitFor();
 
@@ -147,7 +157,7 @@ try {
   await dialog.waitFor();
   await dialog.getByText(/config\.prod\.json/).waitFor();
   await dialog.getByText(/local-ops\.env/).waitFor();
-  await page.screenshot({ path: path.join(shotsDir, '03-rollback-confirm-dirty.png'), animations: 'disabled' });
+  await page.screenshot({ path: path.join(shotsDir, '03b-rollback-confirm-dirty.png'), animations: 'disabled' });
 
   // Confirm rollback -> automatically stashes, resets to v1, and cleanly pops local changes
   const headCard = panel.getByRole('group', { name: '当前提交指向' });

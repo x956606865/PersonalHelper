@@ -380,9 +380,16 @@ export function evaluateFormulaForRow(
         }
         if (node.fn === 'ifempty') {
           if (node.args.length !== 2) throw new Error('ifEmpty 需要 2 个参数。');
-          const beforeFilled = sawFilledRef;
+          const prevRef = sawRef;
+          const prevFilled = sawFilledRef;
+          sawRef = false;
+          sawFilledRef = false;
           const primary = evalNode(node.args[0]!);
-          if (primary !== null && (sawFilledRef !== beforeFilled || node.args[0]!.kind !== 'ref')) {
+          const arg0SawRef = sawRef;
+          const arg0SawFilledRef = sawFilledRef;
+          sawRef = prevRef || arg0SawRef;
+          sawFilledRef = prevFilled || arg0SawFilledRef;
+          if (primary !== null && (!arg0SawRef || arg0SawFilledRef)) {
             return primary;
           }
           const fallback = evalNode(node.args[1]!);

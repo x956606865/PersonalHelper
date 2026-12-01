@@ -282,7 +282,7 @@ export function convertColumnValues(
       }
       case 'select': {
         const first = tokens[0];
-        const firstLabel = first ? first.text.split(/[,，]/)[0]?.trim() ?? '' : '';
+        const firstLabel = first ? first.text.trim() : '';
         nextVal = firstLabel ? ensureOption(firstLabel, first?.color) : null;
         break;
       }

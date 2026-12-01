@@ -152,3 +152,17 @@ test('SSH remembers a selected file for its role across restarts', async () => {
     }));
   }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('closing a container shell pane disposes its persistent exec channel (#15)', () => {
+  const { host, processes } = harness();
+  host.create(1, 'container-pane', 80, 24);
+  const sessions = (host as unknown as {
+    sessions: Map<string, { containerShell?: unknown; agentTarget?: { closePersistent(): void } }>;
+  }).sessions;
+  const session = sessions.get('container-pane')!;
+  let persistentClosed = 0;
+  session.containerShell = { id: 'deadbeef1234', target: {} };
+  session.agentTarget = { closePersistent: () => { persistentClosed += 1; } };
+  processes[0]!.finish(0);
+  assert.equal(persistentClosed, 1, '#15: container shell exit must close its persistent exec channel');
+});

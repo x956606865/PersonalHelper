@@ -495,6 +495,15 @@ export function toCustomTemplateSummary(tpl: TableCustomTemplate): TableCustomTe
   };
 }
 
+export const MAX_TEMPLATE_SAMPLE_ROWS = 1000;
+
+export function formatSaveTemplateRowLabel(rowCount: number): string {
+  if (rowCount > MAX_TEMPLATE_SAMPLE_ROWS) {
+    return `同时保留前 ${MAX_TEMPLATE_SAMPLE_ROWS.toLocaleString('en-US')} 行数据作为模板示例行（当前共 ${rowCount.toLocaleString('en-US')} 行；不勾选则新建干净空表）`;
+  }
+  return `同时保留当前 ${rowCount} 行数据作为模板示例行（不勾选则新建干净空表）`;
+}
+
 /**
  * TABLE-R22: Snapshots a `TableDocument`'s schema, views, and (optionally) skeleton rows into a reusable template.
  */
@@ -510,7 +519,7 @@ export function extractCustomTemplate(
 ): TableCustomTemplate {
   const clonedCols = structuredClone(source.columns);
   const clonedViews = source.views.map((v) => ({ ...structuredClone(v), id: newTableEntityId() }));
-  const rows = opts.includeRows ? structuredClone(source.rows).slice(0, 1000) : [];
+  const rows = opts.includeRows ? structuredClone(source.rows).slice(0, MAX_TEMPLATE_SAMPLE_ROWS) : [];
   return {
     version: 1,
     id: opts.id ?? newTableEntityId(),

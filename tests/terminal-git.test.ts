@@ -209,3 +209,113 @@ test('PaneGit handles non-repository paths and detects previous deployment commi
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('PaneGit rollback preserves index-only changes (#1) and protects ignored local config files from overwrite or clean deletion (#2)', async () => {
+  const base = path.resolve('.cache/terminal-git-tests');
+  await mkdir(base, { recursive: true });
+  const root = await realpath(await mkdtemp(path.join(base, 'safety-')));
+  try {
+    const repo = path.join(root, 'repo');
+    await mkdir(repo, { recursive: true });
+    const ceilingEnv = { HOME: root, GIT_CEILING_DIRECTORIES: root };
+
+    git(root, ['init', '-b', 'main', repo], ceilingEnv);
+
+    // v1 tracks local.env (before it was moved to .gitignore) and has base app.ts
+    await writeFile(path.join(repo, 'app.ts'), 'line1\nline2\n');
+    await writeFile(path.join(repo, 'local.env'), 'DB=old-tracked-value\n');
+    git(repo, ['add', '.'], ceilingEnv);
+    git(repo, ['commit', '-m', 'v1 tracked local.env'], { ...ceilingEnv, ...authorEnv });
+    const v1 = git(repo, ['rev-parse', 'HEAD'], ceilingEnv);
+
+    // v2 untracks local.env and adds local.env to .gitignore (without private.conf yet)
+    git(repo, ['rm', '--cached', 'local.env'], ceilingEnv);
+    await writeFile(path.join(repo, '.gitignore'), 'local.env\n');
+    await writeFile(path.join(repo, 'app.ts'), 'line1\nline2-v2\n');
+    git(repo, ['add', '.gitignore', 'app.ts'], ceilingEnv);
+    git(repo, ['commit', '-m', 'v2 ignore local.env'], { ...ceilingEnv, ...authorEnv });
+    const v2 = git(repo, ['rev-parse', 'HEAD'], ceilingEnv);
+
+    // v3 adds private.conf to .gitignore and updates app.ts
+    await writeFile(path.join(repo, '.gitignore'), 'local.env\nprivate.conf\n');
+    await writeFile(path.join(repo, 'app.ts'), 'line1\nline2-v3\n');
+    git(repo, ['add', '.gitignore', 'app.ts'], ceilingEnv);
+    git(repo, ['commit', '-m', 'v3 ignore private.conf'], { ...ceilingEnv, ...authorEnv });
+    const v3 = git(repo, ['rev-parse', 'HEAD'], ceilingEnv);
+
+    // Put real production secrets in ignored files on disk
+    await writeFile(path.join(repo, 'local.env'), 'DB=REAL_PROD_SECRET\n');
+    await writeFile(path.join(repo, 'private.conf'), 'KEY=KEEP_ALIVE\n');
+
+    const remote = makeShRemote({
+      HOME: root,
+      PATH: '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CEILING_DIRECTORIES: root,
+    });
+    const paneGit = new PaneGit(remote);
+
+    // #2a: Rolling back from v3 to v1 must BLOCK because v1 tracks `local.env` which is currently ignored on disk!
+    await assert.rejects(
+      () =>
+        paneGit.request({
+          kind: 'rollback',
+          repoRoot: repo,
+          expectedHead: v3,
+          targetSha: v1,
+          preserveChanges: true,
+        }),
+      /local\.env/
+    );
+    assert.equal(await readFile(path.join(repo, 'local.env'), 'utf8'), 'DB=REAL_PROD_SECRET\n');
+
+    // #2b: Rolling back from v3 to v2 with a conflicting edit on app.ts + an untracked temp.txt:
+    // v2's .gitignore does NOT ignore `private.conf`, yet conflict cleanup must ONLY clean `temp.txt`, NEVER `private.conf`!
+    await writeFile(path.join(repo, 'app.ts'), 'line1\nline2-server-conflict\n');
+    await writeFile(path.join(repo, 'temp-untracked.txt'), 'stash me\n');
+    const conflictRes = await paneGit.request({
+      kind: 'rollback',
+      repoRoot: repo,
+      expectedHead: v3,
+      targetSha: v2,
+      preserveChanges: true,
+    });
+    assert.equal(conflictRes.kind, 'rolledBack');
+    assert.equal(conflictRes.stashOutcome, 'kept_in_stash');
+    assert.equal(
+      await readFile(path.join(repo, 'private.conf'), 'utf8'),
+      'KEY=KEEP_ALIVE\n',
+      '#2b: ignored private.conf must survive conflict cleanup even when target .gitignore lacks it'
+    );
+    assert.equal(existsSync(path.join(repo, 'temp-untracked.txt')), false);
+    git(repo, ['stash', 'drop', 'stash@{0}'], ceilingEnv);
+    await rm(path.join(repo, 'private.conf'));
+
+    // #1: Index-only modification where `stash apply --index` fails (because target v2 conflicts with staged index),
+    // while worktree matches v3 HEAD so plain `stash apply` would falsely succeed with 0 diff and drop the stash!
+    git(repo, ['reset', '--hard', v3], ceilingEnv);
+    await writeFile(path.join(repo, 'app.ts'), 'line1\nline2-staged-unique\n');
+    git(repo, ['add', 'app.ts'], ceilingEnv);
+    // Revert working tree back to v3 HEAD, leaving unique content ONLY in the index!
+    await writeFile(path.join(repo, 'app.ts'), 'line1\nline2-v3\n');
+
+    const indexOnlyRes = await paneGit.request({
+      kind: 'rollback',
+      repoRoot: repo,
+      expectedHead: v3,
+      targetSha: v2,
+      preserveChanges: true,
+    });
+    assert.equal(indexOnlyRes.kind, 'rolledBack');
+    assert.equal(
+      indexOnlyRes.stashOutcome,
+      'kept_in_stash',
+      '#1: when --index restore fails, stash must NOT be dropped via plain apply fallback'
+    );
+    assert.match(git(repo, ['stash', 'list'], ceilingEnv), /reipanel-rollback-to-/);
+    assert.match(git(repo, ['show', 'stash@{0}^2:app.ts'], ceilingEnv), /line2-staged-unique/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

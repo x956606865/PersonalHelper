@@ -323,3 +323,78 @@ module.exports = { custom: CustomPM2 };
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('RemoteShell persistent queue isolates queued call timeouts (#17) and PanePm2 deduplicates merged log file (#16)', async () => {
+  const root = await mkdtemp('/tmp/rei-pm2-q-');
+  const socketServer = net.createServer();
+  try {
+    const bashrcLog = path.join(root, 'bashrc.log');
+    const remote = new MockSshShell({ PATH: '/usr/bin:/bin', HOME: root }, bashrcLog);
+    try {
+      // #17: Slow command takes 250ms with 2000ms budget; queued fast sample has 80ms budget.
+      // Queued call must NOT start its execution timer until dispatched, nor kill the slow in-flight command!
+      const [slowRes, fastRes] = await Promise.all([
+        remote.execPersistent('sleep 0.25; printf slow-ok', [], { timeout: 2000 }),
+        remote.execPersistent('printf fast-ok', [], { timeout: 120 }),
+      ]);
+      assert.equal(slowRes.stdout, 'slow-ok');
+      assert.equal(fastRes.stdout, 'fast-ok');
+    } finally {
+      remote.closePersistent();
+    }
+
+    // #16: PM2 process configured with identical pm_out_log_path and pm_err_log_path must not duplicate lines in 'all'
+    const home = path.join(root, 'home');
+    const pm2Home = path.join(home, '.pm2');
+    const nodeBin = path.join(home, 'bin');
+    const pm2Pkg = path.join(home, 'lib/node_modules/pm2');
+    const sharedLog = path.join(pm2Home, 'logs/combined.log');
+    await mkdir(path.dirname(sharedLog), { recursive: true });
+    await mkdir(nodeBin, { recursive: true });
+    await mkdir(path.join(pm2Pkg, 'bin'), { recursive: true });
+    await new Promise<void>(resolve => socketServer.listen(path.join(pm2Home, 'rpc.sock'), resolve));
+    await writeFile(path.join(pm2Home, 'pm2.pid'), String(process.pid) + '\n');
+    await writeFile(sharedLog, 'line-A\nline-B\n');
+    await writeFile(path.join(nodeBin, 'node'), `#!/bin/sh\nexec "${process.execPath}" "$@"\n`);
+    await chmod(path.join(nodeBin, 'node'), 0o755);
+    await writeFile(path.join(pm2Pkg, 'package.json'), JSON.stringify({ name: 'pm2', main: 'index.js' }));
+    await writeFile(
+      path.join(pm2Pkg, 'index.js'),
+      `class CustomPM2 {
+  connect(cb) { cb(null); }
+  disconnect(cb) { if (cb) cb(null); }
+  list(cb) {
+    cb(null, [{
+      pm_id: 0,
+      name: 'merged-app',
+      monit: { cpu: 0, memory: 1024 },
+      pm2_env: { status: 'online', restart_time: 0, pm_out_log_path: ${JSON.stringify(sharedLog)}, pm_err_log_path: ${JSON.stringify(sharedLog)} }
+    }]);
+  }
+}
+module.exports = { custom: CustomPM2 };
+`
+    );
+    await writeFile(path.join(pm2Pkg, 'bin/pm2'), '#!/usr/bin/env node\n');
+    await chmod(path.join(pm2Pkg, 'bin/pm2'), 0o755);
+    execFileSync('/bin/ln', ['-s', '../lib/node_modules/pm2/bin/pm2', path.join(nodeBin, 'pm2')]);
+
+    const pm2Remote = new MockSshShell({ HOME: home, PATH: `${nodeBin}:/usr/bin:/bin` }, bashrcLog);
+    const pm2 = new PanePm2(pm2Remote);
+    try {
+      const view = await pm2.request({
+        kind: 'list',
+        home: pm2Home,
+        logs: { id: 0, name: 'merged-app', channel: 'all' },
+      });
+      assert.equal(view.kind, 'list');
+      assert.equal(view.logs?.output, 'line-A\nline-B', '#16: shared log file must not duplicate lines');
+    } finally {
+      pm2.dispose();
+      pm2Remote.closePersistent();
+    }
+  } finally {
+    await new Promise<void>(resolve => socketServer.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  }
+});

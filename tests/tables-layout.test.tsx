@@ -6,10 +6,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { newTableEntityId } from '../src/contracts/tables';
 import { applyTableCommand, createStarterTable } from '../src/core/tables-commands';
 import { projectTableView } from '../src/core/tables-projection';
-import { TablesGrid, TablesBatchBar } from '../src/renderer/pages/tables-grid';
+import { applyRowCheckToggle, TablesGrid, TablesBatchBar } from '../src/renderer/pages/tables-grid';
 import { TableViewContextMenu } from '../src/renderer/pages/tables-context-menu';
-import { TablesBoard } from '../src/renderer/pages/tables-board';
-import { TablesDrawer } from '../src/renderer/pages/tables-drawer';
+import { resolveBoardCardHoverTarget, TablesBoard } from '../src/renderer/pages/tables-board';
+import { LongTextEditorDialog, TablesDrawer } from '../src/renderer/pages/tables-drawer';
 import { TablesToolbar } from '../src/renderer/pages/tables-toolbar';
 
 type ElementNode = DefaultTreeAdapterMap['element'];
@@ -564,5 +564,87 @@ describe('Tables UI components: multi-level hierarchy, board, drawer, CSP, and n
       !/inset\s+0\s+[+-]?[1-9]\d*px\s+0|inset\s+[+-]?[1-9]\d*px\s+0\s+0/i.test(css),
       'must not use single-side inset box-shadow bars for drop targets or focus',
     );
+  });
+
+  it('Review c44b9c9 #4, #18 & #21: LongTextEditorDialog inline limit alert, honest cross-parent leaf board drop target, and collapsed-group visible Shift range check', () => {
+    const overText = '字'.repeat(4020);
+    const html = renderToStaticMarkup(
+      <LongTextEditorDialog
+        request={{
+          rowId: newTableEntityId(),
+          target: newTableEntityId(),
+          fieldLabel: '简注',
+          rowTitle: 'iCloud+ 2TB',
+          initialValue: overText,
+        }}
+        onSave={() => true}
+        onClose={() => {}}
+      />,
+    );
+    assert.match(html, /role="alert"/, '#4: over-limit draft must render inline alert inside LongTextEditorDialog');
+    assert.match(html, /4,000/);
+    walkElements(parseFragment(html).childNodes, (el) => {
+      assert.equal(
+        el.attrs.find((a) => a.name === 'style'),
+        undefined,
+        'LongTextEditorDialog must not use inline styles',
+      );
+    });
+
+    // #18: Cross-parent hover inside the same status lane shows NO false intra-lane card drop seam;
+    // cross-parent hover into a DIFFERENT status lane highlights the lane (`cardId: null`);
+    // same-parent hover shows the exact `before`/`after` card seam!
+    assert.equal(
+      resolveBoardCardHoverTarget({
+        draggedParentId: 'parent-b',
+        draggedOptionId: 'opt-doing',
+        laneKey: 'opt-doing',
+        laneOptionId: 'opt-doing',
+        targetCardId: 'card-a1',
+        targetParentId: 'parent-a',
+        side: 'before',
+      }),
+      null,
+      '#18: cross-parent hover within same lane must not show false reorder seam',
+    );
+    assert.deepEqual(
+      resolveBoardCardHoverTarget({
+        draggedParentId: 'parent-b',
+        draggedOptionId: 'opt-todo',
+        laneKey: 'opt-doing',
+        laneOptionId: 'opt-doing',
+        targetCardId: 'card-a1',
+        targetParentId: 'parent-a',
+        side: 'before',
+      }),
+      { laneKey: 'opt-doing', cardId: null, side: 'end' },
+      '#18: cross-parent hover into another lane highlights lane status drop',
+    );
+    assert.deepEqual(
+      resolveBoardCardHoverTarget({
+        draggedParentId: 'parent-a',
+        draggedOptionId: 'opt-doing',
+        laneKey: 'opt-doing',
+        laneOptionId: 'opt-doing',
+        targetCardId: 'card-a1',
+        targetParentId: 'parent-a',
+        side: 'before',
+      }),
+      { laneKey: 'opt-doing', cardId: 'card-a1', side: 'before' },
+      '#18: same-parent hover preserves exact sibling reorder seam',
+    );
+
+    // #21: Shift-clicking across a collapsed middle group (where visibleRowIds excludes hidden rows g2-a, g2-b, g2-c)
+    // selects ONLY the two visually adjacent rows!
+    const visibleWithoutCollapsedGroup = ['g1-last', 'g3-first'];
+    const checked = applyRowCheckToggle(
+      new Set(['g1-last']),
+      visibleWithoutCollapsedGroup,
+      'g1-last',
+      'g3-first',
+      true,
+      true,
+    );
+    assert.deepEqual([...checked], ['g1-last', 'g3-first'], '#21: hidden rows in collapsed group must not be selected');
   });
 });

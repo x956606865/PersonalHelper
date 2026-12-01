@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { TableColumn, TableCommand, TableDocument, TableRow } from '../../contracts/tables';
 import { evaluateFormulaForRow } from '../../core/tables-formula';
@@ -356,15 +356,36 @@ export function LongTextEditorDialog({
   onClose,
 }: {
   request: LongTextModalRequest;
-  onSave: (nextValue: string) => void;
+  onSave: (nextValue: string) => boolean | void;
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState(request.initialValue);
   const [mode, setMode] = useState<'edit' | 'preview'>('edit');
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const areaRef = useRef<HTMLTextAreaElement>(null);
+  const maxLength = request.target === 'note' ? 24_000 : request.target === 'title' ? 300 : 4_000;
   const charCount = draft.length;
+  const overLimitCount = Math.max(0, charCount - maxLength);
   const paragraphCount = draft.trim()
     ? draft.split(/\r?\n/).filter((line) => line.trim().length > 0).length
     : 0;
+
+  const limitMessage =
+    overLimitCount > 0
+      ? `内容长度超出上限（当前 ${charCount.toLocaleString('en-US')} / 最多 ${maxLength.toLocaleString('en-US')} 字符，超出 ${overLimitCount.toLocaleString('en-US')} 字符），请精简后再保存。`
+      : saveError;
+
+  const attemptSave = () => {
+    if (overLimitCount > 0) {
+      setMode('edit');
+      areaRef.current?.focus();
+      return;
+    }
+    const ok = onSave(draft);
+    if (ok === false) {
+      setSaveError('保存未通过校验，请检查内容长度后重试。');
+    }
+  };
 
   return (
     <Dialog
@@ -377,13 +398,15 @@ export function LongTextEditorDialog({
         <>
           <span className="caption muted tbl-dialog-foot-hint">支持换行与多段文章 · 按 ⌘Enter 快速保存</span>
           <button type="button" className="btn btn-ghost" onClick={onClose}>取消</button>
-          <button type="button" className="btn btn-primary" onClick={() => onSave(draft)}>保存内容</button>
+          <button type="button" className="btn btn-primary" onClick={attemptSave}>保存内容</button>
         </>
       }
     >
       <div className="tbl-longtext-dialog">
         <div className="tbl-longtext-bar">
-          <span className="caption muted num">{charCount} 字符 · {paragraphCount} 段落</span>
+          <span className={`caption num${overLimitCount > 0 ? ' danger-text' : ' muted'}`}>
+            {charCount.toLocaleString('en-US')} / {maxLength.toLocaleString('en-US')} 字符 · {paragraphCount} 段落
+          </span>
           <div className="segmented tbl-mini-seg" role="group" aria-label="长文显示模式">
             <button
               type="button"
@@ -402,20 +425,30 @@ export function LongTextEditorDialog({
           </div>
         </div>
 
+        {limitMessage && (
+          <p role="alert" className="danger-text">
+            {limitMessage}
+          </p>
+        )}
+
         {mode === 'edit' ? (
           <textarea
+            ref={areaRef}
             autoFocus
             className="textarea tbl-longtext-area"
             aria-label={`长文编辑 ${request.fieldLabel}`}
             rows={14}
             placeholder="在此舒适撰写多段文字、对比笔记或完整文章（支持 # 标题 与 - 列表排版预览）…"
             value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => {
+              setSaveError(null);
+              setDraft(e.target.value);
+            }}
             onKeyDown={(e) => {
               if (!e.nativeEvent.isComposing && (e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                 e.preventDefault();
                 e.stopPropagation();
-                onSave(draft);
+                attemptSave();
               }
             }}
           />
