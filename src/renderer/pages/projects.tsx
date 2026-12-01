@@ -23,6 +23,8 @@ import { GitPanel } from './git';
 import { ProjectLinksSection } from './project-links';
 import { DirectoryPicker, ProjectDirectoryBar, applyNewProjectDirectory, directoryName } from './project-directory';
 import type { ChosenDirectory } from './project-directory';
+import type { WorkspaceTab, WorkspaceTarget, ProjectGroup } from '../../contracts/project-groups';
+import { ProjectGroupDialog } from '../workspace/project-group-dialog';
 import type { Navigate, ProjectTab } from '../app';
 
 type Category = Project['category'];
@@ -33,13 +35,25 @@ function readSidebar(): boolean {
   try { return localStorage.getItem(SIDEBAR_KEY) !== 'closed'; } catch { return true; }
 }
 
-export function ProjectsPage({ zone, projectId, tab = 'overview', navigate }: { zone: string; projectId?: string; tab?: ProjectTab; navigate: Navigate }) {
+export function ProjectsPage({
+  zone,
+  projectId,
+  tab = 'overview',
+  navigate,
+  onEnterWorkspace,
+}: {
+  zone: string;
+  projectId?: string;
+  tab?: ProjectTab;
+  navigate: Navigate;
+  onEnterWorkspace?: (target: WorkspaceTarget, tab?: WorkspaceTab) => void;
+}) {
   const [sidebar, setSidebar] = useState(readSidebar);
   const toggle = (open: boolean) => { setSidebar(open); try { localStorage.setItem(SIDEBAR_KEY, open ? 'open' : 'closed'); } catch { /* per-viewer convenience only */ } };
-  if (!projectId) return <ProjectList navigate={navigate} />;
+  if (!projectId) return <ProjectList navigate={navigate} onEnterWorkspace={onEnterWorkspace} />;
   return <>
     {sidebar && <ProjectSidebar current={projectId} tab={tab} navigate={navigate} onCollapse={() => toggle(false)} />}
-    <ProjectDetail key={projectId} zone={zone} projectId={projectId} tab={tab} navigate={navigate} onExpand={sidebar ? undefined : () => toggle(true)} />
+    <ProjectDetail key={projectId} zone={zone} projectId={projectId} tab={tab} navigate={navigate} onEnterWorkspace={onEnterWorkspace} onExpand={sidebar ? undefined : () => toggle(true)} />
   </>;
 }
 
@@ -69,23 +83,47 @@ function ServiceDot({ projectId }: { projectId: string }) {
   return null;
 }
 
-function ProjectList({ navigate }: { navigate: Navigate }) {
+function ProjectList({
+  navigate,
+  onEnterWorkspace,
+}: {
+  navigate: Navigate;
+  onEnterWorkspace?: (target: WorkspaceTarget, tab?: WorkspaceTab) => void;
+}) {
   const [status, setStatus] = useState<'active' | 'archived'>('active');
   const [category, setCategory] = useState<Category | null>(null);
   const [creating, setCreating] = useState(false);
+  const [groupDialog, setGroupDialog] = useState<'create' | ProjectGroup | null>(null);
+  const toast = useToast();
   const page = useLive(() => api.projects.list({ status, category, limit: 200 }), [(l) => api.projects.subscribe(l)], [status, category]);
+  const allActive = useLive(() => api.projects.list({ status: 'active', category: null, limit: 200 }), [(l) => api.projects.subscribe(l)], []);
+  const groupsClient = api.projectGroups;
+  const groupsState = useLive(
+    () => (groupsClient ? groupsClient.list() : Promise.resolve({ ok: true as const, value: [] as ProjectGroup[] })),
+    groupsClient ? [(l) => groupsClient.subscribe(() => l())] : [],
+    [],
+  );
+  const groups = groupsState.data ?? [];
+  const activeProjects = allActive.data?.items ?? [];
+  const activeById = new Map(activeProjects.map((p) => [p.id, p]));
+
   return <div className="page">
     <div className="page-inner narrow">
       <header className="page-head">
         <div>
           <h1 className="page-title">项目</h1>
-          <p className="page-desc">软件开发、学习、旅行……每件持续一段时间的事都可以是一个项目</p>
+          <p className="page-desc">软件开发、学习、旅行……每件持续一段时间的事都可以是一个项目；多仓库前后端可编为项目组</p>
         </div>
         <div className="head-actions">
           <div className="segmented" role="group" aria-label="状态">
             <button type="button" aria-pressed={status === 'active'} onClick={() => setStatus('active')}>进行中</button>
             <button type="button" aria-pressed={status === 'archived'} onClick={() => setStatus('archived')}>已归档</button>
           </div>
+          {groupsClient && status === 'active' && (
+            <button type="button" className="btn btn-secondary" onClick={() => setGroupDialog('create')}>
+              <Icon name="folderTree" />新建项目组
+            </button>
+          )}
           <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}><Icon name="plus" />新建项目</button>
         </div>
       </header>
@@ -93,24 +131,126 @@ function ProjectList({ navigate }: { navigate: Navigate }) {
         <button type="button" className="chip" aria-pressed={category === null} onClick={() => setCategory(null)}>全部分类</button>
         {categories.map(([c, label]) => <button key={c} type="button" className="chip" aria-pressed={category === c} onClick={() => setCategory(c)}>{label}</button>)}
       </div>
+      {groupsClient && status === 'active' && category === null && groups.length > 0 && (
+        <section className="ws-groups-section" aria-label="项目组">
+          <div className="ws-groups-head">
+            <h2 className="ws-groups-title"><Icon name="folderTree" size={16} />项目组</h2>
+            <span className="caption muted">进入项目视角后可在组内前后端仓库、服务、接口、数据库与终端间一键切换</span>
+          </div>
+          <div className="project-grid">
+            {groups.map((group) => {
+              const members = group.projectIds.flatMap((id) => {
+                const p = activeById.get(id);
+                return p ? [p] : [];
+              });
+              const primary = activeById.get(group.primaryProjectId) ?? members[0];
+              return (
+                <article key={group.id} className="ws-group-card">
+                  <div className="ws-group-card-top">
+                    <div className="ws-group-card-title">
+                      <span className="ellipsis" title={group.name}>{group.name}</span>
+                      <span className="badge">{members.length} 个项目</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-ghost btn-icon subtle"
+                      aria-label={`编辑项目组 ${group.name}`}
+                      title="编辑项目组"
+                      onClick={() => setGroupDialog(group)}
+                    >
+                      <Icon name="pencil" size={14} />
+                    </button>
+                  </div>
+                  <div className="ws-group-card-members">
+                    {members.length > 0 ? (
+                      members.map((m) => (
+                        <span key={m.id} className={`badge${primary?.id === m.id ? ' badge-accent' : ''}`}>
+                          {primary?.id === m.id ? `主 · ${m.name}` : m.name}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="caption muted">组内项目均已归档</span>
+                    )}
+                  </div>
+                  <div className="ws-group-card-foot">
+                    <span className="caption muted">默认归属：{primary?.name ?? '无可用主项目'}</span>
+                    {onEnterWorkspace && members.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        onClick={() => onEnterWorkspace({ kind: 'group', groupId: group.id })}
+                      >
+                        <Icon name="folderTree" size={14} />进入项目视角
+                      </button>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
       {page.error && <LoadError message={errorText(page.error)} onRetry={page.reload} />}
       {!page.data && !page.error && <Skeleton rows={3} />}
       {page.data && <div className="project-grid">
-        {page.data.items.map((p) => <ProjectCard key={p.id} project={p} onOpen={(tab) => navigate({ page: 'projects', projectId: p.id, tab })} />)}
+        {page.data.items.map((p) => <ProjectCard key={p.id} project={p}
+          onOpen={(tab) => navigate({ page: 'projects', projectId: p.id, tab })}
+          onEnterWorkspace={p.status === 'active' && onEnterWorkspace ? () => onEnterWorkspace({ kind: 'project', projectId: p.id }) : undefined} />)}
       </div>}
       {page.data && !page.data.items.length && <div className="empty"><Icon name="folder" size={40} />
         <p>{status === 'archived' ? '没有已归档的项目' : '还没有项目，新建一个开始吧'}</p></div>}
     </div>
     {creating && <CreateProjectDialog onClose={() => setCreating(false)} onCreated={(id) => navigate({ page: 'projects', projectId: id })} />}
+    {groupDialog && groupsClient && (
+      <ProjectGroupDialog
+        initial={groupDialog === 'create' ? undefined : groupDialog}
+        projects={activeProjects}
+        onClose={() => setGroupDialog(null)}
+        onSave={async (payload) => {
+          const r = groupDialog === 'create' ? await groupsClient.create(payload) : await groupsClient.update(payload);
+          if (!r.ok) {
+            toast('error', errorText(r.error));
+            return false;
+          }
+          toast('success', groupDialog === 'create' ? '项目组已创建' : '项目组已保存');
+          groupsState.reload();
+          if (groupDialog === 'create' && onEnterWorkspace) {
+            onEnterWorkspace({ kind: 'group', groupId: r.value.id });
+          }
+          return true;
+        }}
+        onDelete={
+          groupDialog === 'create'
+            ? undefined
+            : async (id) => {
+                const r = await groupsClient.delete({ id });
+                if (!r.ok) {
+                  toast('error', errorText(r.error));
+                  return false;
+                }
+                toast('success', '已解散项目组，原项目数据均完整保留');
+                groupsState.reload();
+                return true;
+              }
+        }
+      />
+    )}
   </div>;
 }
 
-function ProjectCard({ project, onOpen }: { project: Project; onOpen: (tab?: ProjectTab) => void }) {
+function ProjectCard({ project, onOpen, onEnterWorkspace }: { project: Project; onOpen: (tab?: ProjectTab) => void; onEnterWorkspace?: () => void }) {
   return <article className="project-card">
-    <button type="button" className="project-card-head" onClick={() => onOpen()}>
-      <span className="title-row"><span className="card-title grow ellipsis" style={{ fontSize: 16 }}>{project.name}</span><span className="badge">{projectCategories[project.category]}</span></span>
-      <ProjectStats projectId={project.id} />
-    </button>
+    <div className="project-card-top-bar">
+      <button type="button" className="project-card-head grow" onClick={() => onOpen()}>
+        <span className="title-row"><span className="card-title project-card-title grow ellipsis">{project.name}</span><span className="badge">{projectCategories[project.category]}</span></span>
+        <ProjectStats projectId={project.id} />
+      </button>
+      {onEnterWorkspace && (
+        <button type="button" className="btn btn-xs btn-secondary project-card-ws-btn" title="在项目视角打开全部模块" onClick={onEnterWorkspace}>
+          <Icon name="folderTree" size={12} />项目视角
+        </button>
+      )}
+    </div>
     {project.status === 'active' && <ProjectStatus projectId={project.id} onOpen={onOpen} />}
   </article>;
 }
@@ -264,7 +404,21 @@ function DockPinButton({ projectId }: { projectId: string }) {
     {pending.pin ? <Spinner /> : <Icon name="pin" />}{pinned ? '取消固定' : '固定到边缘'}</button>;
 }
 
-function ProjectDetail({ zone, projectId, tab, navigate, onExpand }: { zone: string; projectId: string; tab: ProjectTab; navigate: Navigate; onExpand?: () => void }) {
+function ProjectDetail({
+  zone,
+  projectId,
+  tab,
+  navigate,
+  onEnterWorkspace,
+  onExpand,
+}: {
+  zone: string;
+  projectId: string;
+  tab: ProjectTab;
+  navigate: Navigate;
+  onEnterWorkspace?: (target: WorkspaceTarget, tab?: WorkspaceTab) => void;
+  onExpand?: () => void;
+}) {
   const httpEnabled=usePageEnabled('http');
   const project = useLive(() => api.projects.get({ id: projectId }), [(l) => api.projects.subscribe(l)], [projectId]);
   // The tab lives in the route so switching projects from the sidebar keeps it (PROJECT-R43).
@@ -300,6 +454,11 @@ function ProjectDetail({ zone, projectId, tab, navigate, onExpand }: { zone: str
             <ProjectDirectoryBar projectId={p.id} revision={p.revision} />
           </div>
           <div className="head-actions">
+            {!archived && onEnterWorkspace && (
+              <button type="button" className="btn btn-primary" onClick={() => onEnterWorkspace({ kind: 'project', projectId: p.id }, tab)}>
+                <Icon name="folderTree" />项目视角
+              </button>
+            )}
             {httpEnabled && api.http && <button className="btn btn-secondary" onClick={() => navigate({page:'http',projectId:p.id})}><Icon name="link" />项目接口</button>}
             {!archived && <DockPinButton projectId={p.id} />}
             <button type="button" className="btn btn-ghost subtle" onClick={() => setDialog('rename')}><Icon name="pencil" />改名</button>
@@ -493,7 +652,7 @@ function ProjectTablesCard({
   );
 }
 
-function MilestoneDialog({ projectId, onClose }: { projectId: string; onClose: () => void }) {
+export function MilestoneDialog({ projectId, onClose }: { projectId: string; onClose: () => void }) {
   const [title, setTitle] = useState('');
   const [date, setDate] = useState('');
   const [error, setError] = useState<string>();
@@ -523,12 +682,12 @@ function MilestoneDialog({ projectId, onClose }: { projectId: string; onClose: (
   </Dialog>;
 }
 
-const updatedLabel = (d: ProjectDocumentSummary, zone: string, today: string) => {
+export const updatedLabel = (d: ProjectDocumentSummary, zone: string, today: string) => {
   const shown = displayTaskDate({ kind: 'datetime', instant: d.updatedAt, timeZone: zone }, zone);
   return shown.date === today ? `今天 ${shown.time}` : relativeDay(shown.date, today);
 };
 
-async function importFiles(owner: ContentOwner, startRevision: number, toast: ReturnType<typeof useToast>, reload: () => void) {
+export async function importFiles(owner: ContentOwner, startRevision: number, toast: ReturnType<typeof useToast>, reload: () => void) {
   const picked = await api.projectContent.chooseFiles();
   if (!picked.ok) { toast('error', errorText(picked.error)); return; }
   let revision = startRevision;
@@ -569,7 +728,7 @@ function Documents({ projectId, zone }: { projectId: string; zone: string }) {
   </div>;
 }
 
-function DocumentView({ id, onDeleted, zone }: { id: string; onDeleted: () => void; zone: string }) {
+export function DocumentView({ id, onDeleted, zone }: { id: string; onDeleted: () => void; zone: string }) {
   const doc = useLive(() => api.projectContent.getDocument({ id }), [(l) => api.projectContent.subscribe(l)], [id]);
   const toast = useToast();
   const { run, pending } = useAction();

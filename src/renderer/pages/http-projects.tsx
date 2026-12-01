@@ -1,6 +1,7 @@
 import {useEffect,useMemo,useState,type ReactNode} from 'react';
 import {listAllProjects} from '../lib/projects';
 import {defaultHttpProjectId} from '../../contracts/http-project';
+import type {Project} from '../../contracts/organization';
 import type {Navigate} from '../app';
 import {LoadError,Skeleton} from '../components/ui';
 import {api,errorText} from '../lib/bridge';
@@ -10,6 +11,12 @@ import {HttpProjectWorkspace} from './http';
 import {HttpProjectContext} from './http-project-context';
 
 const preference='reipanel.http.project';
+
+export interface HttpWorkspaceScope {
+  key: string;
+  projects: readonly Project[];
+  primaryProjectId: string;
+}
 
 async function listProjects(){
   // Opening the original library registers its owner with the Projects module.
@@ -24,26 +31,46 @@ function ProjectWorkspace({id,visible,picker}:{id:string;visible:boolean;picker:
   </HttpProjectContext.Provider>;
 }
 
-export function HttpPage({visible,requestedId,navigate}:{visible:boolean;requestedId?:string;navigate:Navigate}){
+export function HttpPage({visible,requestedId,navigate,workspaceScope}:{visible:boolean;requestedId?:string;navigate:Navigate;workspaceScope?:HttpWorkspaceScope}){
   const projects=useLive(listProjects,[listener=>api.projects.subscribe(listener)],[]);
   const [remembered,setRemembered]=useState(()=>localStorage.getItem(preference)??defaultHttpProjectId);
+  const [scopedSelected,setScopedSelected]=useState<Record<string,string>>({});
   const [opened,setOpened]=useState<string[]>([]);
   const [creating,setCreating]=useState(false);
-  const desired=requestedId??remembered;
-  const current=projects.data?.some(project=>project.id===desired)?desired:requestedId?undefined:projects.data?defaultHttpProjectId:undefined;
+
+  const scopedDesired = workspaceScope
+    ? (scopedSelected[workspaceScope.key] && workspaceScope.projects.some(p => p.id === scopedSelected[workspaceScope.key])
+        ? scopedSelected[workspaceScope.key]!
+        : workspaceScope.primaryProjectId)
+    : undefined;
+
+  const desired=workspaceScope ? scopedDesired : (requestedId??remembered);
+  const current=workspaceScope
+    ? desired
+    : (projects.data?.some(project=>project.id===desired)?desired:requestedId?undefined:projects.data?defaultHttpProjectId:undefined);
+
   useEffect(()=>{
     if(!current)return;
-    setRemembered(current);
-    localStorage.setItem(preference,current);
+    if(!workspaceScope){
+      setRemembered(current);
+      localStorage.setItem(preference,current);
+    }
     setOpened(ids=>ids.includes(current)?ids:[...ids,current]);
-  },[current]);
+  },[current,workspaceScope]);
+
   function select(id:string){
+    if(workspaceScope){
+      setScopedSelected(prev=>({...prev,[workspaceScope.key]:id}));
+      return;
+    }
     navigate({page:'http',projectId:id});
   }
-  const picker=<label className="http-project-picker">项目
+
+  const pickerProjects = workspaceScope ? workspaceScope.projects : projects.data;
+  const picker=<label className="http-project-picker">{workspaceScope && workspaceScope.projects.length > 1 ? '组内项目' : '项目'}
     <select className="select" aria-label="接口所属项目" value={current??''} onChange={e=>e.target.value==='new'?setCreating(true):select(e.target.value)}>
-      {projects.data?.map(p=><option key={p.id} value={p.id}>{p.name}{p.status==='archived'?'（已归档）':''}</option>)}
-      <option value="new">＋ 新建项目…</option>
+      {pickerProjects?.map(p=><option key={p.id} value={p.id}>{p.name}{workspaceScope && workspaceScope.projects.length > 1 && p.id === workspaceScope.primaryProjectId ? '（主项目）' : ''}{p.status==='archived'?'（已归档）':''}</option>)}
+      {!workspaceScope && <option value="new">＋ 新建项目…</option>}
     </select>
   </label>;
   return <>

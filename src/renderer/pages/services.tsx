@@ -158,7 +158,7 @@ export function ServicesPanel({ projectId, archived }: { projectId: string; arch
   </div>;
 }
 
-function ServiceView({ def, rt, archived, onEdit, onReload }: { def: ServiceDefinition; rt?: ServiceRuntime; archived: boolean; onEdit: () => void; onReload: () => void }) {
+export function ServiceView({ def, rt, archived, onEdit, onReload }: { def: ServiceDefinition; rt?: ServiceRuntime; archived: boolean; onEdit: () => void; onReload: () => void }) {
   const { run, pending } = useAction();
   const [confirm, setConfirm] = useState<{ kind: 'delete' } | { kind: 'release'; runId: string }>();
   const [logTab, setLogTab] = useState<string | null>(null);
@@ -425,7 +425,7 @@ function PackageScriptPicker({ projectId, selectionId, start, onPick }: {
     </select></div>;
 }
 
-function ServiceDialog({ projectId, def, running, onClose, onSaved, onReload }: { projectId: string; def?: ServiceDefinition; running: boolean;
+export function ServiceDialog({ projectId, def, running, onClose, onSaved, onReload }: { projectId: string; def?: ServiceDefinition; running: boolean;
   onClose: () => void; onSaved: (id: string) => void; onReload: () => void }) {
   const toast = useToast();
   const { run, pending } = useAction();

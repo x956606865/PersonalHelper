@@ -1,29 +1,64 @@
+import './workspace/workspace.css';
 import type { NavigationPage } from '../contracts/navigation';
-import { SettingsPage } from './pages/settings';
+import type { Project, ProjectDirectory } from '../contracts/organization';
+import type { ProjectGroup, WorkspaceTab, WorkspaceTarget } from '../contracts/project-groups';
+import { success } from '../contracts/result';
+import type { TaskView } from '../contracts/tasks';
 import type { TerminalReloadRequest } from '../contracts/terminal';
 import type { TerminalWorkspace } from '../contracts/terminal-workspace';
-import { NavigationContext } from './lib/navigation';
-import { useCallback, useContext, useEffect, useState } from 'react';
-import { PRODUCT_NAME } from '../contracts/product';
-import type { TaskView } from '../contracts/tasks';
-import { api } from './lib/bridge';
-import { currentZone } from './lib/time';
+import {
+  resolveActiveWorkspaceTab,
+  resolveWorkspace,
+  visibleWorkspaceTabs,
+  workspaceScopeKey,
+} from '../core/project-workspace';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './components/icon';
 import type { IconName } from './components/icon';
-import { Dialog, Notice, ToastHost } from './components/ui';
-import { TodayPage } from './pages/today';
+import { Dialog, Notice, ToastHost, useToast } from './components/ui';
+import { api, errorText } from './lib/bridge';
+import { useLive } from './lib/live';
+import { NavigationContext } from './lib/navigation';
+import { currentZone } from './lib/time';
 import { CalendarPage } from './pages/calendar';
-import { TodoPage } from './pages/todo';
-import { ProjectsPage } from './pages/projects';
-import { TablesPage } from './pages/tables';
 import { DashboardPage } from './pages/dashboard';
+import { DatabasePage } from './pages/database';
+import { DatabaseAccessDialog } from './pages/database-access';
+import { HttpPage } from './pages/http-projects';
 import { PinboardPage } from './pages/pinboard';
+import { ProjectsPage } from './pages/projects';
+import { RssPage } from './pages/rss';
+import { SettingsPage } from './pages/settings';
+import { TablesPage } from './pages/tables';
+import {
+  GLOBAL_TERMINAL_SCOPE,
+  TerminalPage,
+  type WorkspaceDirectoryLaunchRequest,
+  type WorkspaceTerminalQuickTargets,
+} from './pages/terminal';
+import { savedHosts } from './pages/terminal-ssh-hosts';
+import { TodoPage } from './pages/todo';
+import { TodayPage } from './pages/today';
 import { ToolsPage } from './pages/tools';
-import {RssPage} from './pages/rss';
-import {HttpPage} from './pages/http-projects';
-import {DatabaseAccessDialog} from './pages/database-access';
-import {DatabasePage} from './pages/database';
-import { TerminalPage } from './pages/terminal';
+import { ProjectGroupDialog } from './workspace/project-group-dialog';
+import { WorkspaceDocs } from './workspace/workspace-docs';
+import { WorkspaceEnv } from './workspace/workspace-env';
+import { WorkspaceGit } from './workspace/workspace-git';
+import {
+  readSavedPerspective,
+  readSavedWorkspaceTab,
+  readSavedWorkspaceTarget,
+  WORKSPACE_TAB_META,
+  writeSavedPerspective,
+  writeSavedWorkspaceTab,
+  writeSavedWorkspaceTarget,
+  type PerspectiveMode,
+} from './workspace/workspace-meta';
+import { WorkspaceOverview } from './workspace/workspace-overview';
+import { WorkspaceRail } from './workspace/workspace-rail';
+import { WorkspaceServices } from './workspace/workspace-services';
+import { WorkspaceSwitcherDialog } from './workspace/workspace-switcher';
+import { WorkspaceTasks } from './workspace/workspace-tasks';
 
 export type ProjectTab = 'overview' | 'tasks' | 'docs' | 'env' | 'services' | 'git';
 export type Route =
@@ -34,10 +69,10 @@ export type Route =
   | { page: 'projects'; projectId?: string; tab?: ProjectTab }
   | { page: 'tables'; tableId?: string }
   | { page: 'pinboard' }
-  | { page: 'settings'; section?:'ai' }
+  | { page: 'settings'; section?: 'ai' }
   | { page: 'tools' }
   | { page: 'rss' }
-  | { page: 'http'; projectId?:string }
+  | { page: 'http'; projectId?: string }
   | { page: 'database' }
   | { page: 'terminal' };
 export type Navigate = (route: Route) => void;
@@ -49,102 +84,558 @@ const nav: Array<{ page: NavigationPage; label: string; icon: IconName; key?: st
   { page: 'calendar', label: '日历', icon: 'calendar', key: '2' },
   { page: 'todo', label: '待办', icon: 'listChecks', key: '3' },
   { page: 'projects', label: '项目', icon: 'folder', key: '4' },
-  ...(api.tables ? [{ page: 'tables', label: '表格', icon: 'table' }] as const : []),
+  ...(api.tables ? ([{ page: 'tables', label: '表格', icon: 'table' }] as const) : []),
   { page: 'pinboard', label: '便利贴墙', icon: 'pin', key: '7' },
   { page: 'tools', label: '工具', icon: 'wrench', key: '5' },
-  ...(api.rss ? [{page:'rss',label:'RSS',icon:'rss'}] as const : []),
-  ...(api.http ? [{page:'http',label:'接口',icon:'link'}] as const : []),
-  ...(api.database ? [{ page:'database',label:'数据库',icon:'database',key:'9' }] as const : []),
-  ...(api.terminal ? [{ page: 'terminal', label: '终端', icon: 'terminal', key: '8' }] as const : []),
+  ...(api.rss ? ([{ page: 'rss', label: 'RSS', icon: 'rss' }] as const) : []),
+  ...(api.http ? ([{ page: 'http', label: '接口', icon: 'link' }] as const) : []),
+  ...(api.database ? ([{ page: 'database', label: '数据库', icon: 'database', key: '9' }] as const) : []),
+  ...(api.terminal ? ([{ page: 'terminal', label: '终端', icon: 'terminal', key: '8' }] as const) : []),
 ];
 
 export type Theme = 'system' | 'light' | 'dark';
 export const THEME_KEY = 'reipanel.theme';
 export function readTheme(): Theme {
-  try { const v = localStorage.getItem(THEME_KEY); return v === 'light' || v === 'dark' ? v : 'system'; } catch { return 'system'; }
+  try {
+    const v = localStorage.getItem(THEME_KEY);
+    return v === 'light' || v === 'dark' ? v : 'system';
+  } catch {
+    return 'system';
+  }
 }
 export function applyTheme(theme: Theme) {
   const root = document.documentElement;
   // Switching themes must not animate every colour across the screen.
   root.classList.add('no-transitions');
-  if (theme === 'system') delete root.dataset.theme; else root.dataset.theme = theme;
+  if (theme === 'system') delete root.dataset.theme;
+  else root.dataset.theme = theme;
   requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('no-transitions')));
 }
 
 export function App({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | null }) {
+  return (
+    <ToastHost>
+      <AppBody initialWorkspace={initialWorkspace} />
+    </ToastHost>
+  );
+}
+
+function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | null }) {
   const enabled = useContext(NavigationContext);
-  const [requested, setRoute] = useState<Route>(() => ({ page: initialWorkspace?.visible && enabled.includes('terminal') ? 'terminal' : enabled[0]! }));
+  const toast = useToast();
+  const [requested, setRoute] = useState<Route>(() => ({
+    page: initialWorkspace?.visible && enabled.includes('terminal') ? 'terminal' : enabled[0]!,
+  }));
   const route: Route = requested.page === 'settings' || enabled.includes(requested.page) ? requested : { page: enabled[0]! };
   if (route !== requested) setRoute(route);
-  const [accessProfile,setAccessProfile]=useState<string>();
-  const [accessTarget,setAccessTarget]=useState<{id:string}>();
-  useEffect(()=>api.database?.onAccessChanged(id=>{if(id){setAccessTarget({id});setAccessProfile(old=>old??'');}}),[]);
+
+  // Dual-perspective state (WORKSPACE-R3, R4, R5)
+  const [perspective, setPerspective] = useState<PerspectiveMode>(() =>
+    initialWorkspace?.visible ? 'feature' : readSavedPerspective(),
+  );
+  const [workspaceTarget, setWorkspaceTarget] = useState<WorkspaceTarget | null>(readSavedWorkspaceTarget);
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>(() => {
+    const savedTarget = readSavedWorkspaceTarget();
+    return (savedTarget && readSavedWorkspaceTab(workspaceScopeKey(savedTarget))) ?? 'overview';
+  });
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [groupDialog, setGroupDialog] = useState<'create' | ProjectGroup | null>(null);
+  const launchSeq = useRef(0);
+  const [pendingDirLaunch, setPendingDirLaunch] = useState<WorkspaceDirectoryLaunchRequest | null>(null);
+
+  const projectsState = useLive(
+    () => api.projects.list({ status: 'active', category: null, limit: 200 }),
+    [(l) => api.projects.subscribe(l)],
+    [],
+  );
+  const groupsClient = api.projectGroups;
+  const groupsState = useLive(
+    () => (groupsClient ? groupsClient.list() : Promise.resolve({ ok: true as const, value: [] as ProjectGroup[] })),
+    groupsClient ? [(l) => groupsClient.subscribe(() => l())] : [],
+    [],
+  );
+
+  const activeProjects = projectsState.data?.items ?? [];
+  const projectGroups = groupsState.data ?? [];
+  const dataReady = Boolean(projectsState.data && groupsState.data);
+
+  const resolvedWorkspace = useMemo(
+    () => (workspaceTarget ? resolveWorkspace(workspaceTarget, projectGroups, activeProjects) : null),
+    [workspaceTarget, projectGroups, activeProjects],
+  );
+
+  useEffect(() => {
+    if (perspective === 'workspace' && dataReady && !resolvedWorkspace) {
+      setPerspective('feature');
+      writeSavedPerspective('feature');
+    }
+  }, [perspective, dataReady, resolvedWorkspace]);
+
+  const workspaceVisibleTabs = useMemo(
+    () => (resolvedWorkspace ? visibleWorkspaceTabs(enabled, resolvedWorkspace.hiddenTabs) : []),
+    [enabled, resolvedWorkspace],
+  );
+  const activeWorkspaceTab = resolveActiveWorkspaceTab(workspaceTab, workspaceVisibleTabs);
+
+  const inWorkspace = perspective === 'workspace' && resolvedWorkspace !== null;
+  const settingsActive = route.page === 'settings';
+
+  // Workspace directories & SSH hosts for quick terminal launching (WORKSPACE-R12)
+  const wsProjectIdsKey = resolvedWorkspace?.projects.map((p) => p.id).join(',') ?? '';
+  const wsDirectoriesState = useLive(
+    async () => {
+      if (!resolvedWorkspace) return success<Array<{ project: Project; dir: ProjectDirectory }>>([]);
+      const results = await Promise.all(
+        resolvedWorkspace.projects.map((p) => api.projectDirectory.get({ id: p.id })),
+      );
+      const rows: Array<{ project: Project; dir: ProjectDirectory }> = [];
+      for (let i = 0; i < resolvedWorkspace.projects.length; i++) {
+        const res = results[i]!;
+        if (res.ok) rows.push({ project: resolvedWorkspace.projects[i]!, dir: res.value });
+      }
+      return success(rows);
+    },
+    [(l) => api.projects.subscribe(l)],
+    [wsProjectIdsKey],
+  );
+
+  const [sshHostVersion, setSshHostVersion] = useState(0);
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'reipanel.ssh.hosts' || e.key === null) setSshHostVersion((v) => v + 1);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  const workspaceQuickTargets = useMemo<WorkspaceTerminalQuickTargets | undefined>(() => {
+    if (!inWorkspace || !resolvedWorkspace) return undefined;
+    const dirs = (wsDirectoriesState.data ?? []).flatMap(({ project, dir }) =>
+      dir.state === 'ok' && dir.directory
+        ? [{ projectId: project.id, label: project.name, cwd: dir.directory }]
+        : [],
+    );
+    const primaryDir = dirs.find((d) => d.projectId === resolvedWorkspace.primaryProject.id) ?? dirs[0];
+    const memberNameById = new Map(resolvedWorkspace.projects.map((p) => [p.id, p.name]));
+    const hosts = savedHosts().flatMap((host) =>
+      host.projectId && memberNameById.has(host.projectId)
+        ? [{ host, projectLabel: memberNameById.get(host.projectId) }]
+        : [],
+    );
+    return {
+      defaultDirectory: primaryDir ? { label: primaryDir.label, cwd: primaryDir.cwd } : undefined,
+      directories: dirs,
+      sshHosts: hosts,
+    };
+  }, [inWorkspace, resolvedWorkspace, wsDirectoriesState.data, sshHostVersion]);
+
+  const [accessProfile, setAccessProfile] = useState<string>();
+  const [accessTarget, setAccessTarget] = useState<{ id: string }>();
+  useEffect(
+    () =>
+      api.database?.onAccessChanged((id) => {
+        if (id) {
+          setAccessTarget({ id });
+          setAccessProfile((old) => old ?? '');
+        }
+      }),
+    [],
+  );
+
   const [zone, setZone] = useState(currentZone);
-  const [terminalOpened, setTerminalOpened] = useState(false);
-  const httpVisible = route.page === 'http';
+  const httpVisible = !settingsActive && (inWorkspace ? activeWorkspaceTab === 'http' : route.page === 'http');
   const [httpOpened, setHttpOpened] = useState(httpVisible);
-  useEffect(() => { if (httpVisible) setHttpOpened(true); }, [httpVisible]);
+  useEffect(() => {
+    if (httpVisible) setHttpOpened(true);
+  }, [httpVisible]);
+
   const [reload, setReload] = useState<TerminalReloadRequest | null>(null);
   const cancelReload = useCallback(() => setReload(null), []);
-  useEffect(() => api.terminal?.onReloadRequested(request => setReload(current => current ?? request)), []);
-  const terminalVisible = route.page === 'terminal';
-  useEffect(() => { if (terminalVisible) setTerminalOpened(true); }, [terminalVisible]);
+  useEffect(() => api.terminal?.onReloadRequested((request) => setReload((current) => current ?? request)), []);
+
+  const terminalVisible = !settingsActive && (inWorkspace ? activeWorkspaceTab === 'terminal' : route.page === 'terminal');
+  const [terminalOpened, setTerminalOpened] = useState(terminalVisible);
+  useEffect(() => {
+    if (terminalVisible) setTerminalOpened(true);
+  }, [terminalVisible]);
+
   const [theme, setTheme] = useState<Theme>(readTheme);
   useEffect(() => applyTheme(theme), [theme]);
   useEffect(() => {
     // The Mac time zone can change while the app stays open (PLATFORM-R14 follows the Mac).
-    const id = setInterval(() => setZone((z) => { const next = currentZone(); return next === z ? z : next; }), 60_000);
+    const id = setInterval(() => setZone((z) => {
+      const next = currentZone();
+      return next === z ? z : next;
+    }), 60_000);
     return () => clearInterval(id);
   }, []);
-  const navigate = useCallback<Navigate>((next) => { if (next.page === 'settings' || enabled.includes(next.page)) setRoute(next); }, [enabled]);
+
+  const enterWorkspace = useCallback(
+    (target: WorkspaceTarget, preferredTab?: WorkspaceTab) => {
+      const key = workspaceScopeKey(target);
+      const nextTab = preferredTab ?? readSavedWorkspaceTab(key) ?? workspaceTab;
+      setWorkspaceTarget(target);
+      writeSavedWorkspaceTarget(target);
+      setWorkspaceTab(nextTab);
+      writeSavedWorkspaceTab(key, nextTab);
+      setPerspective('workspace');
+      writeSavedPerspective('workspace');
+      setRoute((prev) => (prev.page === 'settings' ? { page: enabled[0]! } : prev));
+    },
+    [enabled, workspaceTab],
+  );
+
+  const returnToFeature = useCallback(() => {
+    setPerspective('feature');
+    writeSavedPerspective('feature');
+    setRoute((prev) => (prev.page === 'settings' ? { page: enabled[0]! } : prev));
+  }, [enabled]);
+
+  const selectWorkspaceTab = useCallback(
+    (tab: WorkspaceTab) => {
+      setWorkspaceTab(tab);
+      if (resolvedWorkspace) writeSavedWorkspaceTab(resolvedWorkspace.key, tab);
+      setRoute((prev) => (prev.page === 'settings' ? { page: enabled[0]! } : prev));
+    },
+    [enabled, resolvedWorkspace],
+  );
+
+  const handleRailEnterWorkspace = useCallback(() => {
+    const candidate = workspaceTarget ?? readSavedWorkspaceTarget();
+    if (candidate && resolveWorkspace(candidate, projectGroups, activeProjects)) {
+      enterWorkspace(candidate);
+      return;
+    }
+    setSwitcherOpen(true);
+  }, [workspaceTarget, projectGroups, activeProjects, enterWorkspace]);
+
+  const navigate = useCallback<Navigate>(
+    (next) => {
+      if (next.page === 'settings') {
+        setRoute(next);
+        return;
+      }
+      if (enabled.includes(next.page)) {
+        setPerspective('feature');
+        writeSavedPerspective('feature');
+        setRoute(next);
+      }
+    },
+    [enabled],
+  );
+
+  const openTerminalForScope = useCallback(
+    (targetScope?: string) => {
+      if (targetScope && targetScope.startsWith('group:')) {
+        enterWorkspace({ kind: 'group', groupId: targetScope.slice('group:'.length) }, 'terminal');
+        return;
+      }
+      if (targetScope && targetScope.startsWith('project:')) {
+        enterWorkspace({ kind: 'project', projectId: targetScope.slice('project:'.length) }, 'terminal');
+        return;
+      }
+      navigate({ page: 'terminal' });
+    },
+    [enterWorkspace, navigate],
+  );
+
   // PROJECT-R38: "在 reiPanel 中打开" from the edge dock.
   useEffect(() => api.dock.onNavigate((projectId) => navigate({ page: 'projects', projectId })), [navigate]);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (reload || event.defaultPrevented || event.isComposing || (terminalVisible && !event.metaKey)) return;
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+      if (event.key === ',') {
+        event.preventDefault();
+        setRoute({ page: 'settings' });
+        return;
+      }
+      if (inWorkspace) {
+        const wsTab = workspaceVisibleTabs.find((tab) => WORKSPACE_TAB_META[tab].shortcut === event.key);
+        if (wsTab) {
+          event.preventDefault();
+          selectWorkspaceTab(wsTab);
+        }
+        return;
+      }
       const item = nav.find((n) => n.key === event.key);
-      if (item) { event.preventDefault(); navigate({ page: item.page }); }
-      if (event.key === ',') { event.preventDefault(); navigate({ page: 'settings' }); }
+      if (item && enabled.includes(item.page)) {
+        event.preventDefault();
+        navigate({ page: item.page });
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [navigate, terminalVisible, reload]);
-  return <ToastHost>
-    <div className="shell" inert={Boolean(reload)}>
-      <nav className="rail" aria-label="主导航">
-        <img className="rail-logo" src="./logo.png" alt={PRODUCT_NAME} width={44} height={44} draggable={false} />
-        {nav.filter(n => enabled.includes(n.page)).map((n) => <button key={n.page} type="button" className="rail-item" title={n.key?`${n.label}（⌘${n.key}）`:n.label}
-          aria-current={route.page === n.page ? 'page' : undefined} onClick={() => navigate({ page: n.page })}>
-          <Icon name={n.icon} size={20} />{n.label}
-        </button>)}
-        <div className="rail-spacer" />
-        <button type="button" className="rail-icon" title="设置（⌘,）" aria-label="设置" aria-current={route.page === 'settings' ? 'page' : undefined} onClick={() => navigate({ page: 'settings' })}><Icon name="settings" size={20} /></button>
-      </nav>
-      {route.page === 'today' && <TodayPage key="today" zone={zone} navigate={navigate} />}
-      {route.page === 'dashboard' && <DashboardPage key="dashboard" navigate={navigate} />}
-      {route.page === 'calendar' && <CalendarPage key="calendar" zone={zone} initialDate={route.date} />}
-      {route.page === 'todo' && <TodoPage key={`todo:${JSON.stringify(route.view ?? null)}:${route.taskId ?? ''}`} zone={zone} initialView={route.view} initialTaskId={route.taskId} />}
-      {route.page === 'projects' && <ProjectsPage key="projects" zone={zone} projectId={route.projectId} tab={route.tab} navigate={navigate} />}
-      {route.page === 'tables' && api.tables && <TablesPage key="tables" requestedTableId={route.tableId} navigate={navigate} />}
-      {route.page === 'pinboard' && <PinboardPage navigate={navigate} />}
-      {enabled.includes('http') && (httpVisible || httpOpened) && <HttpPage visible={httpVisible} requestedId={route.page==='http'?route.projectId:undefined} navigate={navigate}/>}
-      {route.page === 'rss' && <RssPage/>}
-      {route.page === 'database' && <DatabasePage openAccess={setAccessProfile}/>}
-      {route.page === 'tools' && <ToolsPage key="tools" zone={zone} />}
-      {(terminalVisible || terminalOpened) && <TerminalPage openTerminal={() => navigate({ page: 'terminal' })} visible={terminalVisible} shortcutsEnabled={route.page !== 'settings' && !reload} initialWorkspace={initialWorkspace} />}
-      {route.page === 'settings' && <SettingsPage initialSection={route.section} nav={nav} theme={theme} onTheme={(t) => { setTheme(t); try { localStorage.setItem(THEME_KEY, t); } catch { /* per-viewer convenience only */ } }}
-        zone={zone} />}
-    </div>
-    {accessProfile!==undefined && <DatabaseAccessDialog initial={accessProfile} target={accessTarget} close={()=>{setAccessProfile(undefined);setAccessTarget(undefined);}}/>}
-    {reload && <TerminalReloadDialog request={reload} cancel={cancelReload} />}
-  </ToastHost>;
+  }, [
+    reload,
+    terminalVisible,
+    inWorkspace,
+    workspaceVisibleTabs,
+    selectWorkspaceTab,
+    enabled,
+    navigate,
+  ]);
+
+  const featureNav = useMemo(() => nav.filter((n) => enabled.includes(n.page)), [enabled]);
+  const httpScope = useMemo(
+    () =>
+      inWorkspace && resolvedWorkspace
+        ? {
+            key: resolvedWorkspace.key,
+            projects: resolvedWorkspace.projects,
+            primaryProjectId: resolvedWorkspace.primaryProject.id,
+          }
+        : undefined,
+    [inWorkspace, resolvedWorkspace],
+  );
+  const databaseScope = useMemo(
+    () =>
+      inWorkspace && resolvedWorkspace
+        ? {
+            key: resolvedWorkspace.key,
+            name: resolvedWorkspace.name,
+            projects: resolvedWorkspace.projects,
+            primaryProjectId: resolvedWorkspace.primaryProject.id,
+          }
+        : undefined,
+    [inWorkspace, resolvedWorkspace],
+  );
+  const tablesScope = useMemo(
+    () =>
+      inWorkspace && resolvedWorkspace
+        ? {
+            key: resolvedWorkspace.key,
+            projects: resolvedWorkspace.projects,
+            primaryProjectId: resolvedWorkspace.primaryProject.id,
+          }
+        : undefined,
+    [inWorkspace, resolvedWorkspace],
+  );
+
+  return (
+    <>
+      <div className="shell" inert={Boolean(reload)}>
+        <WorkspaceRail
+          mode={inWorkspace ? 'workspace' : 'feature'}
+          featureNav={featureNav}
+          activeFeaturePage={route.page}
+          onSelectFeaturePage={(page) => navigate({ page })}
+          onOpenSettings={() => setRoute({ page: 'settings' })}
+          settingsActive={settingsActive}
+          workspace={resolvedWorkspace}
+          workspaceTabs={workspaceVisibleTabs}
+          activeWorkspaceTab={activeWorkspaceTab}
+          onSelectWorkspaceTab={selectWorkspaceTab}
+          onEnterWorkspacePerspective={handleRailEnterWorkspace}
+          onReturnToFeaturePerspective={returnToFeature}
+          onOpenWorkspaceSwitcher={() => setSwitcherOpen(true)}
+        />
+
+        {settingsActive && (
+          <SettingsPage
+            initialSection={route.section}
+            nav={nav}
+            theme={theme}
+            onTheme={(t) => {
+              setTheme(t);
+              try {
+                localStorage.setItem(THEME_KEY, t);
+              } catch {
+                /* per-viewer convenience only */
+              }
+            }}
+            zone={zone}
+          />
+        )}
+
+        {!settingsActive && !inWorkspace && (
+          <>
+            {route.page === 'today' && <TodayPage key="today" zone={zone} navigate={navigate} />}
+            {route.page === 'dashboard' && <DashboardPage key="dashboard" navigate={navigate} />}
+            {route.page === 'calendar' && <CalendarPage key="calendar" zone={zone} initialDate={route.date} />}
+            {route.page === 'todo' && (
+              <TodoPage
+                key={`todo:${JSON.stringify(route.view ?? null)}:${route.taskId ?? ''}`}
+                zone={zone}
+                initialView={route.view}
+                initialTaskId={route.taskId}
+              />
+            )}
+            {route.page === 'projects' && (
+              <ProjectsPage
+                key="projects"
+                zone={zone}
+                projectId={route.projectId}
+                tab={route.tab}
+                navigate={navigate}
+                onEnterWorkspace={enterWorkspace}
+              />
+            )}
+            {route.page === 'tables' && api.tables && (
+              <TablesPage key="tables" requestedTableId={route.tableId} navigate={navigate} />
+            )}
+            {route.page === 'pinboard' && <PinboardPage navigate={navigate} />}
+            {route.page === 'rss' && <RssPage />}
+            {route.page === 'database' && <DatabasePage key="db:global" openAccess={setAccessProfile} />}
+            {route.page === 'tools' && <ToolsPage key="tools" zone={zone} />}
+          </>
+        )}
+
+        {!settingsActive && inWorkspace && resolvedWorkspace && (
+          <>
+            {activeWorkspaceTab === 'overview' && (
+              <WorkspaceOverview
+                key={`overview:${resolvedWorkspace.key}`}
+                workspace={resolvedWorkspace}
+                zone={zone}
+                onSelectTab={selectWorkspaceTab}
+                onOpenTerminalAtDirectory={
+                  enabled.includes('terminal') && api.terminal
+                    ? (project, directory) => {
+                        setPendingDirLaunch({
+                          requestId: ++launchSeq.current,
+                          scopeKey: resolvedWorkspace.key,
+                          label: project.name,
+                          cwd: directory,
+                        });
+                        selectWorkspaceTab('terminal');
+                      }
+                    : undefined
+                }
+                onEditGroup={
+                  resolvedWorkspace.group ? () => setGroupDialog(resolvedWorkspace.group!) : undefined
+                }
+              />
+            )}
+            {activeWorkspaceTab === 'tasks' && (
+              <WorkspaceTasks key={`tasks:${resolvedWorkspace.key}`} workspace={resolvedWorkspace} zone={zone} />
+            )}
+            {activeWorkspaceTab === 'docs' && (
+              <WorkspaceDocs key={`docs:${resolvedWorkspace.key}`} workspace={resolvedWorkspace} zone={zone} />
+            )}
+            {activeWorkspaceTab === 'git' && (
+              <WorkspaceGit key={`git:${resolvedWorkspace.key}`} workspace={resolvedWorkspace} />
+            )}
+            {activeWorkspaceTab === 'services' && (
+              <WorkspaceServices key={`services:${resolvedWorkspace.key}`} workspace={resolvedWorkspace} />
+            )}
+            {activeWorkspaceTab === 'env' && (
+              <WorkspaceEnv key={`env:${resolvedWorkspace.key}`} workspace={resolvedWorkspace} />
+            )}
+            {activeWorkspaceTab === 'database' && api.database && (
+              <DatabasePage
+                key={`db:${resolvedWorkspace.key}`}
+                openAccess={setAccessProfile}
+                workspaceScope={databaseScope}
+              />
+            )}
+            {activeWorkspaceTab === 'tables' && api.tables && (
+              <TablesPage
+                key={`tables:${resolvedWorkspace.key}`}
+                navigate={navigate}
+                workspaceScope={tablesScope}
+              />
+            )}
+          </>
+        )}
+
+        {enabled.includes('http') && (httpVisible || httpOpened) && (
+          <HttpPage
+            visible={httpVisible}
+            requestedId={!inWorkspace && route.page === 'http' ? route.projectId : undefined}
+            navigate={navigate}
+            workspaceScope={httpScope}
+          />
+        )}
+
+        {(terminalVisible || terminalOpened) && (
+          <TerminalPage
+            openTerminal={openTerminalForScope}
+            visible={terminalVisible}
+            shortcutsEnabled={!settingsActive && !reload}
+            initialWorkspace={initialWorkspace}
+            scopeKey={inWorkspace && resolvedWorkspace ? resolvedWorkspace.key : GLOBAL_TERMINAL_SCOPE}
+            workspaceQuickTargets={workspaceQuickTargets}
+            pendingDirectoryRequest={pendingDirLaunch}
+          />
+        )}
+      </div>
+
+      {switcherOpen && (
+        <WorkspaceSwitcherDialog
+          groups={projectGroups}
+          projects={activeProjects}
+          currentKey={resolvedWorkspace?.key ?? null}
+          inWorkspaceMode={inWorkspace}
+          onSelectTarget={(target) => enterWorkspace(target)}
+          onCreateGroup={() => setGroupDialog('create')}
+          onEditGroup={(group) => setGroupDialog(group)}
+          onReturnToFeature={returnToFeature}
+          onClose={() => setSwitcherOpen(false)}
+        />
+      )}
+
+      {groupDialog && groupsClient && (
+        <ProjectGroupDialog
+          initial={groupDialog === 'create' ? undefined : groupDialog}
+          projects={activeProjects}
+          onClose={() => setGroupDialog(null)}
+          onSave={async (payload) => {
+            const res =
+              groupDialog === 'create'
+                ? await groupsClient.create(payload)
+                : await groupsClient.update(payload);
+            if (!res.ok) {
+              toast('error', errorText(res.error));
+              return false;
+            }
+            toast('success', groupDialog === 'create' ? '项目组已创建' : '项目组已保存');
+            groupsState.reload();
+            enterWorkspace({ kind: 'group', groupId: res.value.id });
+            return true;
+          }}
+          onDelete={
+            groupDialog === 'create'
+              ? undefined
+              : async (id) => {
+                  const res = await groupsClient.delete({ id });
+                  if (!res.ok) {
+                    toast('error', errorText(res.error));
+                    return false;
+                  }
+                  toast('success', '已解散项目组，原项目数据均完整保留');
+                  groupsState.reload();
+                  if (workspaceTarget?.kind === 'group' && workspaceTarget.groupId === id) {
+                    returnToFeature();
+                  }
+                  return true;
+                }
+          }
+        />
+      )}
+
+      {accessProfile !== undefined && (
+        <DatabaseAccessDialog
+          initial={accessProfile}
+          target={accessTarget}
+          close={() => {
+            setAccessProfile(undefined);
+            setAccessTarget(undefined);
+          }}
+        />
+      )}
+      {reload && <TerminalReloadDialog request={reload} cancel={cancelReload} />}
+    </>
+  );
 }
 
 function TerminalReloadDialog({ request, cancel }: { request: TerminalReloadRequest; cancel: () => void }) {
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState('');
-  const dismiss = useCallback(() => { if (!stopping) cancel(); }, [stopping, cancel]);
+  const dismiss = useCallback(() => {
+    if (!stopping) cancel();
+  }, [stopping, cancel]);
   async function confirm() {
     setStopping(true);
     try {
@@ -154,10 +645,23 @@ function TerminalReloadDialog({ request, cancel }: { request: TerminalReloadRequ
       setError(String(reason));
     }
   }
-  return <Dialog title="结束终端会话并刷新窗口？"
-    description={`刷新将关闭此窗口中的 ${request.count} 个终端会话，并中断其中运行的命令。`}
-    onClose={dismiss} footer={<>
-      <button className="btn btn-primary" disabled={stopping} onClick={dismiss}>取消</button>
-      <button className="btn btn-secondary" disabled={stopping} onClick={() => void confirm()}>结束会话并刷新</button>
-    </>}>{error && <Notice tone="error">{error}</Notice>}</Dialog>;
+  return (
+    <Dialog
+      title="结束终端会话并刷新窗口？"
+      description={`刷新将关闭此窗口中的 ${request.count} 个终端会话，并中断其中运行的命令。`}
+      onClose={dismiss}
+      footer={
+        <>
+          <button className="btn btn-primary" disabled={stopping} onClick={dismiss}>
+            取消
+          </button>
+          <button className="btn btn-secondary" disabled={stopping} onClick={() => void confirm()}>
+            结束会话并刷新
+          </button>
+        </>
+      }
+    >
+      {error && <Notice tone="error">{error}</Notice>}
+    </Dialog>
+  );
 }

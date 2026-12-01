@@ -54,6 +54,9 @@ import { DashboardHost } from './dashboard-host';
 import { FileTablesStore } from './tables-store';
 import { TablesHost } from './tables-host';
 import { tablesChannels, tablesOperationNames, TABLES_CHANGED_CHANNEL } from '../contracts/tables-wire';
+import { FileProjectGroupsStore } from './project-groups-store';
+import { ProjectGroupsHost } from './project-groups-host';
+import { projectGroupsChannels, projectGroupsOperationNames } from '../contracts/project-groups-wire';
 import { DockerHost } from './docker-host';
 import { LocalToolsHost } from './local-tools-host';
 import { localToolsChannels, localToolsOperationNames } from '../contracts/local-tools-wire';
@@ -1305,6 +1308,18 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.handle(tablesChannels[operation], (event, ...args: unknown[]) => {
         verifySender(event, args, 1);
         return tablesHost.request(operation, args[0]);
+      });
+    }
+    const projectGroupsHost = new ProjectGroupsHost({
+      store: new FileProjectGroupsStore(path.join(userData, 'project-groups.json')),
+      broadcast: (channel, payload) => {
+        for (const window of windows.keys()) if (trusted(window)) window.webContents.send(channel, payload);
+      },
+    });
+    for (const operation of projectGroupsOperationNames) {
+      ipcMain.handle(projectGroupsChannels[operation], (event, ...args: unknown[]) => {
+        verifySender(event, args, 1);
+        return projectGroupsHost.request(operation, args[0]);
       });
     }
     // DASH-R8: `docker` usually lives on the login PATH, which a Finder-launched app does not have; read it on first use.

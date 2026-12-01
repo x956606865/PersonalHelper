@@ -14,6 +14,6 @@ const layout: z.ZodType<SavedLayout> = z.lazy(() => z.discriminatedUnion('kind',
 ]));
 export const terminalWorkspaceSchema = z.object({
   visible: z.boolean(), current: z.uuid().optional(),
-  tabs: z.array(z.object({ id: z.uuid(), number: z.number().int().positive(), customTitle: z.string().optional(), focused: z.uuid(), layout })),
+  tabs: z.array(z.object({ id: z.uuid(), number: z.number().int().positive(), customTitle: z.string().optional(), scope: z.string().min(1).max(120).optional(), focused: z.uuid(), layout })),
 });
 export type TerminalWorkspace = z.infer<typeof terminalWorkspaceSchema>;

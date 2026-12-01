@@ -35,7 +35,23 @@ import '@xterm/xterm/css/xterm.css';
 import './terminal.css';
 import './terminal-git.css';
 
-interface TerminalTab { id: string; number: number; customTitle?: string; focused: string; layout: Layout; maximized?: boolean }
+interface TerminalTab { id: string; number: number; customTitle?: string; scope?: string; focused: string; layout: Layout; maximized?: boolean }
+export const GLOBAL_TERMINAL_SCOPE = 'global';
+const normalizeScope = (scope?: string) => scope || GLOBAL_TERMINAL_SCOPE;
+
+export interface WorkspaceTerminalQuickTargets {
+  defaultDirectory?: { label: string; cwd: string };
+  directories: ReadonlyArray<{ projectId: string; label: string; cwd: string }>;
+  sshHosts: ReadonlyArray<{ host: SshHost; projectLabel?: string }>;
+}
+
+export interface WorkspaceDirectoryLaunchRequest {
+  requestId: number;
+  scopeKey: string;
+  label: string;
+  cwd: string;
+}
+
 const fullPane = { x: 0, y: 0, width: 100, height: 100 };
 function tabTitle(tab: TerminalTab) {
   const pane=placeLayout(tab.layout).panes.find(item=>item.pane.id===tab.focused)?.pane;
@@ -61,9 +77,10 @@ const directions: Partial<Record<string, PaneDirection>> = {
 const defaultFonts = '"MesloLGS NF", "Hack Nerd Font Mono", Menlo, Monaco, "PingFang SC", monospace';
 type TabDirectory = 'home' | 'current';
 const tabDirectoryKey = 'reipanel.terminal.tabDirectory';
-const makeTab = (number: number, directoryFrom?: string): TerminalTab => {
-  const pane = newPane(directoryFrom);
-  return { id: pane.id, number, focused: pane.id, layout: pane };
+const makeTab = (number: number, directoryFrom?: string, scope?: string, cwd?: string, customTitle?: string): TerminalTab => {
+  const pane = cwd ? { ...newPane(directoryFrom), cwd } : newPane(directoryFrom);
+  const normalized = scope && scope !== GLOBAL_TERMINAL_SCOPE ? scope : undefined;
+  return { id: pane.id, number, ...(customTitle ? { customTitle } : {}), ...(normalized ? { scope: normalized } : {}), focused: pane.id, layout: pane };
 };
 
 function restoreTab(tab: TerminalWorkspace['tabs'][number]): TerminalTab {
@@ -107,11 +124,44 @@ function Splitter({ divider: { split, rect }, change }: { divider: Divider; chan
 }
 
 interface CloseTarget { label: string; panes: Pane[] }
-export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialWorkspace }: {
-  openTerminal: () => void; visible: boolean; shortcutsEnabled: boolean; initialWorkspace: TerminalWorkspace | null;
+export function TerminalPage({
+  openTerminal,
+  visible,
+  shortcutsEnabled,
+  initialWorkspace,
+  scopeKey = GLOBAL_TERMINAL_SCOPE,
+  workspaceQuickTargets,
+  pendingDirectoryRequest,
+}: {
+  openTerminal: (targetScope?: string) => void;
+  visible: boolean;
+  shortcutsEnabled: boolean;
+  initialWorkspace: TerminalWorkspace | null;
+  scopeKey?: string;
+  workspaceQuickTargets?: WorkspaceTerminalQuickTargets;
+  pendingDirectoryRequest?: WorkspaceDirectoryLaunchRequest | null;
 }) {
+  const activeScope = normalizeScope(scopeKey);
+  const scopeField = activeScope === GLOBAL_TERMINAL_SCOPE ? undefined : activeScope;
   const [tabs, setTabs] = useState<TerminalTab[]>(() => initialWorkspace ? initialWorkspace.tabs.map(restoreTab) : [makeTab(1)]);
-  const [current, setCurrent] = useState<string | undefined>(() => initialWorkspace?.current ?? tabs[0]?.id);
+  const [currentByScope, setCurrentByScope] = useState<Record<string, string | undefined>>(() => {
+    const map: Record<string, string | undefined> = {
+      [GLOBAL_TERMINAL_SCOPE]: initialWorkspace?.current ?? tabs.find(t => normalizeScope(t.scope) === GLOBAL_TERMINAL_SCOPE)?.id,
+    };
+    for (const tab of tabs) {
+      const sc = normalizeScope(tab.scope);
+      if (!map[sc]) map[sc] = tab.id;
+    }
+    return map;
+  });
+  const current = currentByScope[activeScope];
+  const setCurrent = useCallback((next: string | undefined | ((prev: string | undefined) => string | undefined)) => {
+    setCurrentByScope(prev => ({
+      ...prev,
+      [activeScope]: typeof next === 'function' ? next(prev[activeScope]) : next,
+    }));
+  }, [activeScope]);
+  const scopeTabs = useMemo(() => tabs.filter(tab => normalizeScope(tab.scope) === activeScope), [tabs, activeScope]);
   const [restoreLayout, setRestoreLayout] = useState(Boolean(initialWorkspace));
   const [renaming, setRenaming] = useState<{ id: string; initialTitle: string } | null>(null);
   const [confirm, setConfirm] = useState<CloseTarget | null>(null);
@@ -173,6 +223,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   }, []);
   const nextNumber = useRef(Math.max(0, ...tabs.map(tab => tab.number)) + 1);
   const toast = useToast();
+  const globalCurrent = currentByScope[GLOBAL_TERMINAL_SCOPE];
   const workspace = useMemo(() => {
     if (!restoreLayout) return null;
     // Container exec sessions belong to the current Docker connection.
@@ -183,12 +234,13 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
       const panes=placeLayout(layout).panes;
       return [{...tab,layout,focused:panes.some(p=>p.pane.id===tab.focused) ? tab.focused : panes[0]!.pane.id}];
     });
-    return terminalWorkspaceSchema.parse({visible,current:saved.some(tab=>tab.id===current)?current:saved[0]?.id,tabs:saved});
-  }, [restoreLayout, visible, current, tabs]);
+    const globalSaved = saved.filter(tab => normalizeScope(tab.scope) === GLOBAL_TERMINAL_SCOPE);
+    return terminalWorkspaceSchema.parse({visible,current:globalSaved.some(tab=>tab.id===globalCurrent)?globalCurrent:globalSaved[0]?.id,tabs:saved});
+  }, [restoreLayout, visible, globalCurrent, tabs]);
   useEffect(() => {
     void api.terminal?.setWorkspace(workspace).catch(error => toast('error', String(error)));
   }, [workspace, toast]);
-  const activeTab = tabs.find(tab => tab.id === current) ?? tabs[0];
+  const activeTab = scopeTabs.find(tab => tab.id === current) ?? scopeTabs[0];
   const focusedPane = activeTab && placeLayout(activeTab.layout).panes.find(({ pane }) => pane.id === activeTab.focused)?.pane;
   const dockerOpen=dockerPanels.some(panel=>panel.id===focusedPane?.id);
   const directorySource = focusedPane?.state === 'running' && !focusedPane.container ? focusedPane.id : undefined;
@@ -210,23 +262,49 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   }, []);
   function addContainerTab(container:ContainerShellTarget,cwd?:string) {
     const pane={...newPane(),container,cwd};
-    const tab={id:pane.id,number:nextNumber.current++,focused:pane.id,layout:pane};
+    const tab: TerminalTab={id:pane.id,number:nextNumber.current++, ...(scopeField ? { scope: scopeField } : {}), focused:pane.id,layout:pane};
     setTabs(previous=>[...previous,tab]);setCurrent(tab.id);setSearchPane(null);
   }
+  const addDirectoryTab = useCallback((cwd: string, customTitle?: string, targetScope = activeScope) => {
+    const tab = makeTab(nextNumber.current++, undefined, targetScope, cwd, customTitle);
+    setTabs(previous => [...previous, tab]);
+    setCurrentByScope(prev => ({ ...prev, [targetScope]: tab.id }));
+    setSearchPane(null);
+  }, [activeScope]);
+  const initializedScopes = useRef<Set<string>>(new Set());
+  const handledLaunchRef = useRef(0);
+  useEffect(() => {
+    if (!pendingDirectoryRequest || pendingDirectoryRequest.requestId === handledLaunchRef.current) return;
+    handledLaunchRef.current = pendingDirectoryRequest.requestId;
+    initializedScopes.current.add(pendingDirectoryRequest.scopeKey);
+    addDirectoryTab(pendingDirectoryRequest.cwd, pendingDirectoryRequest.label, pendingDirectoryRequest.scopeKey);
+  }, [pendingDirectoryRequest, addDirectoryTab]);
+  useEffect(() => {
+    if (!visible || activeScope === GLOBAL_TERMINAL_SCOPE) return;
+    if (pendingDirectoryRequest && pendingDirectoryRequest.scopeKey === activeScope) return;
+    if (initializedScopes.current.has(activeScope)) return;
+    initializedScopes.current.add(activeScope);
+    if (tabs.some(tab => normalizeScope(tab.scope) === activeScope)) return;
+    const def = workspaceQuickTargets?.defaultDirectory;
+    const tab = makeTab(nextNumber.current++, undefined, activeScope, def?.cwd, def?.label);
+    setTabs(previous => [...previous, tab]);
+    setCurrentByScope(prev => ({ ...prev, [activeScope]: tab.id }));
+  }, [visible, activeScope, tabs, workspaceQuickTargets, pendingDirectoryRequest]);
   const addTab = (directory: TabDirectory = localStorage.getItem(tabDirectoryKey) === 'current' ? 'current' : 'home') => {
     if (directory === 'current' && focusedPane?.container && focusedPane.state==='running' && focusedPane.remoteDirectory) {
       addContainerTab({...focusedPane.container,source:focusedPane.id},focusedPane.remoteDirectory);
       return;
     }
     if (directory === 'current' && focusedPane?.ssh) { connectSsh(focusedPane.ssh,focusedPane.remoteDirectory); return; }
-    const tab = makeTab(nextNumber.current++, directory === 'current' ? directorySource : undefined);
+    const def = directory === 'home' && activeScope !== GLOBAL_TERMINAL_SCOPE && scopeTabs.length === 0 ? workspaceQuickTargets?.defaultDirectory : undefined;
+    const tab = makeTab(nextNumber.current++, directory === 'current' ? directorySource : undefined, activeScope, def?.cwd, def?.label);
     setTabs(previous => [...previous, tab]);
     setCurrent(tab.id);
     setSearchPane(null);
   };
   function connectSsh(host:SshHost,cwd?:string,activate=true) {
     const pane={...newPane(),ssh:host,cwd};
-    const tab={id:pane.id,number:nextNumber.current++,customTitle:host.name || sshLabel(host),focused:pane.id,layout:pane};
+    const tab: TerminalTab={id:pane.id,number:nextNumber.current++,customTitle:host.name || sshLabel(host), ...(scopeField ? { scope: scopeField } : {}), focused:pane.id,layout:pane};
     setTabs(previous=>[...previous,tab]);
     if(activate){setCurrent(tab.id);setSearchPane(null);setSshList(false);}
     return pane.id;
@@ -253,8 +331,9 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     editTab(tab.id, currentTab => ({ ...currentTab, focused: id }));
   };
   const revealPane = (tab:TerminalTab,paneId:string) => {
-    openTerminal();
-    setCurrent(tab.id);
+    const targetScope = normalizeScope(tab.scope);
+    openTerminal(targetScope);
+    setCurrentByScope(prev => ({ ...prev, [targetScope]: tab.id }));
     selectPane(tab,paneId);
     setSearchPane(null);
     setPreferencesOpen(false);
@@ -358,7 +437,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     endDrag();
     if (tab.layout.kind!=='split') return;
     const layout=replaceNode(tab.layout,pane.id,()=>null)!;
-    const detached:TerminalTab={id:crypto.randomUUID(),number:nextNumber.current++,layout:pane,focused:pane.id};
+    const detached:TerminalTab={id:crypto.randomUUID(),number:nextNumber.current++, ...(tab.scope ? { scope: tab.scope } : {}), layout:pane,focused:pane.id};
     const focused=tab.focused===pane.id ? placeLayout(layout).panes[0]!.pane.id : tab.focused;
     setTabs(previous=>previous.flatMap(item=>item.id===tab.id ? [{...item,layout,focused,maximized:false},detached] : [item]));
     setCurrent(detached.id);setSearchPane(null);focusMovedPane(pane.id);
@@ -454,9 +533,9 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
         };
       } else if (!e.altKey && key === 'd' && activeTab) {
         action = () => splitPane(e.shiftKey ? 'column' : 'row');
-      } else if (e.shiftKey && !e.altKey && ['BracketLeft', 'BracketRight'].includes(e.code) && activeTab) {
+      } else if (e.shiftKey && !e.altKey && ['BracketLeft', 'BracketRight'].includes(e.code) && activeTab && scopeTabs.length > 0) {
         const step = e.code === 'BracketLeft' ? -1 : 1;
-        action = () => selectTab(tabs[(tabs.indexOf(activeTab) + tabs.length + step) % tabs.length]!);
+        action = () => selectTab(scopeTabs[(scopeTabs.indexOf(activeTab) + scopeTabs.length + step) % scopeTabs.length]!);
       } else if (!e.shiftKey && !e.altKey) {
         if (key === 't') action = addTab;
         if (key === 'f') action = openSearch;
@@ -535,7 +614,7 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
   return <main className="terminal-page" aria-label="终端" hidden={!visible}>
     <div className="terminal-bar">
       <div className="terminal-tablist" role="tablist" aria-label="终端标签">
-        {tabs.map(tab => {
+        {scopeTabs.map(tab => {
           const panes = placeLayout(tab.layout).panes.map(item => item.pane);
           const label = tab.customTitle ?? panes.find(p=>p.id===tab.focused)?.container?.name ?? '终端 ' + tab.number;
           const title = tabTitle(tab);
@@ -586,16 +665,43 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
           <Icon name="plus" size={16} />
         </button>
         {drag?.pane && <span className="terminal-detach-label">拆为新标签</span>}
-        <label className="terminal-icon terminal-location" title="选择新标签的起始目录">
+        <label className="terminal-icon terminal-location" title="选择新标签的起始目录或项目目标">
           <Icon name="chevronDown" size={12} />
           <select value="" aria-label="新标签起始目录" onChange={event => {
-            const directory = event.target.value === 'current' ? 'current' : 'home';
+            const raw = event.target.value;
+            if (raw.startsWith('dir:')) {
+              const entry = workspaceQuickTargets?.directories[Number(raw.slice(4))];
+              if (entry) addDirectoryTab(entry.cwd, entry.label);
+              return;
+            }
+            if (raw.startsWith('ssh:')) {
+              const entry = workspaceQuickTargets?.sshHosts[Number(raw.slice(4))];
+              if (entry) connectSsh(entry.host);
+              return;
+            }
+            const directory = raw === 'current' ? 'current' : 'home';
             localStorage.setItem(tabDirectoryKey, directory);
             addTab(directory);
           }}>
             <option value="" hidden disabled>新标签起始目录</option>
             <option value="current" disabled={!directorySource && !(focusedPane?.container && focusedPane.state==='running' && focusedPane.remoteDirectory)}>从当前目录新建标签</option>
-            <option value="home">从主目录新建标签</option>
+            <option value="home">从个人主目录新建标签</option>
+            {workspaceQuickTargets && workspaceQuickTargets.directories.length > 0 && (
+              <optgroup label="本项目组目录">
+                {workspaceQuickTargets.directories.map((d, idx) => (
+                  <option key={d.projectId} value={'dir:' + idx}>{d.label} · {d.cwd}</option>
+                ))}
+              </optgroup>
+            )}
+            {workspaceQuickTargets && workspaceQuickTargets.sshHosts.length > 0 && (
+              <optgroup label="本项目组 SSH 主机">
+                {workspaceQuickTargets.sshHosts.map((h, idx) => (
+                  <option key={(h.host.id ?? idx) + ':' + idx} value={'ssh:' + idx}>
+                    {(h.host.name || sshLabel(h.host)) + (h.projectLabel ? ' · ' + h.projectLabel : '')}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
         </label>
       </div>
@@ -652,11 +758,11 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
     {performanceOpen && !focusedPane?.container && <TerminalPerformance sort={processSort} setSort={setProcessSort} key={focusedPane?.ssh ? focusedPane.id : 'local'} visible={visible}
       openDisk={directorySource ? ()=>setDiskOpen(true) : undefined} remotePane={focusedPane?.ssh ? focusedPane.id : undefined} host={focusedPane?.ssh && sshLabel(focusedPane.ssh)}
       available={!focusedPane?.ssh || focusedPane.state==='running'}/>}
-    {activeTab && <div id="terminal-workspace" role="tabpanel" aria-labelledby={'tab-'+activeTab.id}
-      data-split={activeTab.layout.kind==='split' && !activeTab.maximized} className="terminal-workspace">
+    {tabs.length > 0 && <div id="terminal-workspace" hidden={!activeTab} role="tabpanel" aria-labelledby={activeTab ? 'tab-'+activeTab.id : undefined}
+      data-split={Boolean(activeTab && activeTab.layout.kind==='split' && !activeTab.maximized)} className="terminal-workspace">
       {tabs.flatMap(tab=>{
         const {panes}=placeLayout(tab.layout);
-        const active=visible && tab.id===activeTab.id;
+        const active=visible && Boolean(activeTab) && tab.id===activeTab?.id;
         return panes.map(({pane,rect},index)=><TerminalPane key={pane.id} pane={pane}
           moveHandle={panes.length>1 && <button type="button" draggable className="terminal-icon terminal-pane-grip"
             title="拖到 + 或点击，拆为独立标签" aria-label={'拆出窗格 '+(index+1)}
@@ -684,13 +790,26 @@ export function TerminalPage({ openTerminal, visible, shortcutsEnabled, initialW
           searching={searchPane === pane.id} update={update} restart={() => restart(tab.id, pane)}
           select={() => selectPane(tab, pane.id)} endSearch={() => setSearchPane(null)} />);
       })}
-      {!activeTab.maximized && placeLayout(activeTab.layout).dividers.map(divider=><Splitter key={divider.split.id} divider={divider} change={ratio=>{
+      {activeTab && !activeTab.maximized && placeLayout(activeTab.layout).dividers.map(divider=><Splitter key={divider.split.id} divider={divider} change={ratio=>{
         editTab(activeTab.id,old=>({...old,layout:replaceNode(old.layout,divider.split.id,
           node=>node.kind==='split' ? {...node,ratio:Math.min(0.9,Math.max(0.1,ratio))} : node)!}));
       }}/>)}
     </div>}
-    {!tabs.length && <div className="terminal-empty"><button type="button" className="btn btn-secondary" onClick={() => addTab()}>
-      <Icon name="plus" />新建终端</button></div>}
+    {!scopeTabs.length && <div className="terminal-empty">
+      {workspaceQuickTargets?.directories.map((d) => (
+        <button key={d.projectId} type="button" className="btn btn-primary" onClick={() => addDirectoryTab(d.cwd, d.label)}>
+          <Icon name="folder" size={14} />打开 {d.label} 终端
+        </button>
+      ))}
+      {workspaceQuickTargets?.sshHosts.map((h, idx) => (
+        <button key={(h.host.id ?? idx) + ':ssh'} type="button" className="btn btn-secondary" onClick={() => connectSsh(h.host)}>
+          <Icon name="server" size={14} />连接 {h.host.name || sshLabel(h.host)}
+        </button>
+      ))}
+      <button type="button" className="btn btn-secondary" onClick={() => addTab()}>
+        <Icon name="plus" />新建终端
+      </button>
+    </div>}
     {asking && <TerminalAiDialog visible={visible && !agentCollapsed} target={asking} close={closeQuestion}
       openCommandPane={(ticket, cwd) => {
         if (!agentTab || !agentPane) return;

@@ -45,6 +45,8 @@ import { createDashboardClient } from '../client/dashboard-client';
 import { dashboardChannels } from '../contracts/dashboard-wire';
 import { createTablesClient } from '../client/tables-client';
 import { tablesChannels, TABLES_CHANGED_CHANNEL } from '../contracts/tables-wire';
+import { createProjectGroupsClient } from '../client/project-groups-client';
+import { projectGroupsChannels, PROJECT_GROUPS_CHANGED_CHANNEL } from '../contracts/project-groups-wire';
 import { createDockerClient } from '../client/docker-client';
 import { dockerChannels } from '../contracts/docker-wire';
 import { createLocalToolsClient } from '../client/local-tools-client';
@@ -310,6 +312,10 @@ const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
   tables: createTablesClient({
     invoke: (operation, input) => ipcRenderer.invoke(tablesChannels[operation], input),
     onChanged: listener => onChanged(TABLES_CHANGED_CHANNEL, listener),
+  }),
+  projectGroups: createProjectGroupsClient({
+    invoke: (operation, input) => ipcRenderer.invoke(projectGroupsChannels[operation], input),
+    onChanged: listener => onChanged(PROJECT_GROUPS_CHANGED_CHANNEL, listener),
   }),
   docker: createDockerClient({ invoke: (operation, input) => ipcRenderer.invoke(dockerChannels[operation], input) }),
   localTools: createLocalToolsClient({ invoke: (operation, input) => ipcRenderer.invoke(localToolsChannels[operation], input) }),

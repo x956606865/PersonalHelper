@@ -1,0 +1,681 @@
+/* Project Workspace & Dual-Perspective Rail styles.
+   Strictly adheres to AGENTS.md: NO single-side color bars anywhere; full-surface fills & clear focus rings only. */
+
+.ws-rail {
+  padding: 12px 0 10px;
+  gap: 4px;
+}
+
+.ws-rail-logo {
+  margin-bottom: 2px;
+  flex: 0 0 44px;
+}
+
+.ws-rail .rail-item {
+  padding: 5px 0;
+  gap: 2px;
+}
+
+.rail-mode-pill {
+  width: 68px;
+  padding: 6px 4px;
+  border: 1px solid var(--sidebar-border);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  color: var(--foreground);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 600;
+  flex: 0 0 auto;
+  transition: background-color var(--dur-fast), color var(--dur-fast), transform var(--dur-fast) var(--ease-out);
+}
+
+.rail-mode-pill:hover {
+  background: var(--sidebar-accent);
+  color: var(--sidebar-accent-foreground);
+  border-color: transparent;
+}
+
+.rail-mode-pill:active {
+  transform: scale(0.95);
+}
+
+.rail-ws-trigger {
+  width: 68px;
+  padding: 7px 5px;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--sidebar-accent);
+  color: var(--sidebar-accent-foreground);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  transition: background-color var(--dur-fast), transform var(--dur-fast) var(--ease-out);
+}
+
+.rail-ws-trigger:hover {
+  background: color-mix(in oklch, var(--sidebar-accent) 82%, var(--primary));
+}
+
+.rail-ws-trigger:active {
+  transform: scale(0.95);
+}
+
+.rail-ws-trigger-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.rail-ws-name {
+  max-width: 100%;
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-divider {
+  width: 44px;
+  height: 1px;
+  background: var(--sidebar-border);
+  flex: 0 0 1px;
+  margin: 2px 0;
+}
+
+.rail-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 0;
+}
+
+.rail-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.rail-foot {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding-top: 4px;
+}
+
+.rail-return-btn {
+  padding: 6px 0;
+  font-size: 11px;
+  background: var(--muted);
+  opacity: 0.9;
+}
+
+.rail-return-btn:hover {
+  opacity: 1;
+  background: var(--secondary-hover);
+}
+
+/* Switcher & Project Group Dialogs */
+.ws-dialog-spacer {
+  flex: 1 1 auto;
+}
+
+.ws-switcher-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-height: 62vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 2px;
+}
+
+.ws-switcher-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ws-switcher-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ws-switcher-heading {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ws-switcher-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ws-switcher-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-lg);
+  background: var(--muted);
+  transition: background-color var(--dur-fast);
+}
+
+.ws-switcher-row:hover {
+  background: var(--secondary-hover);
+}
+
+.ws-switcher-row.is-current {
+  background: var(--accent);
+}
+
+.ws-switcher-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  padding: 2px;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  border-radius: var(--radius-md);
+}
+
+.ws-switcher-icon {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  border-radius: var(--radius-md);
+  background: var(--card);
+  color: var(--muted-foreground);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ws-switcher-icon.group {
+  color: var(--primary);
+}
+
+.ws-switcher-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ws-switcher-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.ws-switcher-name {
+  font-size: 14px;
+  font-weight: 600;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.ws-switcher-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.ws-group-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-height: 64vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 2px;
+}
+
+.ws-member-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.ws-member-option {
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  font-size: 13px;
+  transition: background-color var(--dur-fast), border-color var(--dur-fast);
+}
+
+.ws-member-option:hover {
+  background: var(--muted);
+}
+
+.ws-member-option.checked {
+  background: var(--accent);
+  border-color: transparent;
+}
+
+.ws-selected-members {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ws-selected-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-lg);
+  background: var(--muted);
+  font-size: 13px;
+}
+
+.ws-selected-index {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  border-radius: 50%;
+  background: var(--card);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ws-primary-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Project Groups section on the Projects overview page */
+.ws-groups-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ws-groups-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ws-groups-title {
+  font-size: 15px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ws-group-card {
+  background: var(--card);
+  border-radius: var(--radius-xl);
+  box-shadow: 0 0 0 1px var(--hairline);
+  padding: 16px;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ws-group-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ws-group-card-title {
+  font-size: 16px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ws-group-card-members {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ws-group-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.project-card-top-bar {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.project-card-ws-btn {
+  margin: 14px 14px 0 0;
+}
+
+.project-card-title {
+  font-size: 16px;
+}
+
+/* Workspace Shell & Full-Screen Module Views */
+.ws-page {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 28px 36px 44px;
+  animation: page-in var(--dur-slow) var(--ease-out);
+}
+
+.ws-page.flush {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ws-inner {
+  max-width: 1360px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.ws-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ws-header-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ws-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ws-member-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ws-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ws-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ws-target-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+
+/* Overview directory cards */
+.ws-dir-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 12px;
+}
+
+.ws-dir-card {
+  background: var(--card);
+  border-radius: var(--radius-xl);
+  box-shadow: 0 0 0 1px var(--hairline);
+  padding: 14px 16px;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ws-dir-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ws-dir-name {
+  font-size: 14px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ws-dir-path {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+
+.ws-dir-actions {
+  display: flex;
+  flex-wrap: wrap;
+  flex: 0 0 auto;
+  gap: 6px;
+}
+
+/* Split-pane workspace layouts (Tasks / Docs / Services / Env / Git) */
+.ws-split {
+  display: flex;
+  gap: 20px;
+  align-items: flex-start;
+  min-height: 0;
+}
+
+.ws-split-side {
+  flex: 0 0 288px;
+  max-width: 288px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ws-target-btn {
+  align-items: stretch;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  gap: 4px;
+}
+
+.ws-target-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.ws-target-name {
+  font-size: 13px;
+  font-weight: 500;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-target-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--muted-foreground);
+}
+
+.ws-split-main {
+  flex: 1 1 560px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ws-git-host {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 20px 24px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ws-git-host .git-repo-pill {
+  max-width: 320px;
+}
+
+.ws-git-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ws-subproject-tag {
+  font-size: 11px;
+  height: 18px;
+  line-height: 18px;
+  padding: 0 7px;
+  max-width: 168px;
+  display: inline-block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+/* Terminal quick-launch popover in project workspace scope */
+.term-ws-quick {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.term-ws-menu {
+  position: fixed;
+  z-index: 90;
+  min-width: 240px;
+  max-width: 340px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: var(--radius-lg);
+  background: var(--popover);
+  box-shadow: var(--shadow-soft), 0 0 0 1px var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.term-ws-menu-label {
+  padding: 4px 8px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+
+.term-ws-menu-item {
+  width: 100%;
+  border: 0;
+  padding: 7px 10px;
+  border-radius: var(--radius-md);
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  font-size: 13px;
+}
+
+.term-ws-menu-item:hover {
+  background: var(--muted);
+}
+
+.term-ws-menu-sub {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}

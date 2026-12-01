@@ -193,7 +193,7 @@ function presetOf(task: Task): Preset | 'custom' {
   return r.schedule.unit === 'week' && r.schedule.weekdays ? 'custom' : r.schedule.unit;
 }
 
-function TaskDetail({ taskId, zone, projects, lists, onGone }: { taskId: string; zone: string; projects: Project[]; lists: TaskList[]; onGone: () => void }) {
+export function TaskDetail({ taskId, zone, projects, lists, onGone }: { taskId: string; zone: string; projects: Project[]; lists: TaskList[]; onGone: () => void }) {
   const task = useLive(() => api.tasks.get({ id: taskId }), [(l) => api.tasks.subscribe(l)], [taskId]);
   const note = useLive(() => api.taskNotes.get({ taskId }), [(l) => api.tasks.subscribe(l)], [taskId]);
   const { run, pending } = useAction();

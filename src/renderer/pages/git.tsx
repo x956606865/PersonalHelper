@@ -249,9 +249,13 @@ export function GitPanel({ projectId }: { projectId: string }) {
   );
 }
 
+export type GitStatusEntry = StatusEntry;
+export { GitLoadingRows, RepoWorkbench };
+
 function RepoWorkbench({
   repos,
   repo,
+  repoProjectLabels,
   statuses,
   entry,
   changes,
@@ -265,6 +269,7 @@ function RepoWorkbench({
 }: {
   repos: GitRepository[];
   repo: GitRepository;
+  repoProjectLabels?: ReadonlyMap<string, string>;
   statuses: Map<string, StatusEntry>;
   entry?: StatusEntry;
   changes?: GitChanges;
@@ -1052,6 +1057,7 @@ function RepoWorkbench({
           <div className="git-repo-pills" role="tablist" aria-label="已登记仓库">
             {repos.map((r) => {
               const st = summary(statuses.get(r.id));
+              const projectLabel = repoProjectLabels?.get(r.id);
               return (
                 <button
                   key={r.id}
@@ -1059,10 +1065,11 @@ function RepoWorkbench({
                   className="git-repo-pill"
                   aria-current={r.id === repo.id ? 'true' : undefined}
                   onClick={() => onSelectRepo(r.id)}
-                  title={`${r.name} (${st.text})`}
+                  title={projectLabel ? `${projectLabel} · ${r.name} (${st.text})` : `${r.name} (${st.text})`}
                 >
                   <span className={`status-dot ${st.tone}`} />
                   <span className="ellipsis">{r.name}</span>
+                  {projectLabel && <span className="badge ws-subproject-tag">{projectLabel}</span>}
                 </button>
               );
             })}

@@ -266,7 +266,14 @@ function ConnectionBrowser({profile,profiles,project,edit,view,setView}:{profile
   </section>;
 }
 
-export function DatabasePage({openAccess}:{openAccess:(profile:string)=>void}){
+export interface DatabaseWorkspaceScope {
+  key: string;
+  name: string;
+  projects: readonly Project[];
+  primaryProjectId: string;
+}
+
+export function DatabasePage({openAccess,workspaceScope}:{openAccess:(profile:string)=>void;workspaceScope?:DatabaseWorkspaceScope}){
   const projects=useLive(listAllProjects,[listener=>api.projects.subscribe(listener)],[]);
   const lastSqlConnection='reipanel.database.lastSqlConnection';
   const [view,setView]=useState<DatabaseView>('tables');
@@ -280,20 +287,47 @@ export function DatabasePage({openAccess}:{openAccess:(profile:string)=>void}){
     const restored=r.profiles.find(p=>p.id===previous);
     setProfiles(r.profiles);setSelected(restored?.id??r.profiles[0]?.id??'');setView(restored?'sql':'tables');setLoaded(true);}},
     e=>{if(live)setError(message(e));});return ()=>{live=false;};},[]);
-  const profile=profiles.find(p=>p.id===selected);
+  const scopedMemberIds = workspaceScope ? new Set(workspaceScope.projects.map(p => p.id)) : null;
+  const visibleProfiles = scopedMemberIds ? profiles.filter(p => Boolean(p.projectId && scopedMemberIds.has(p.projectId))) : profiles;
+  const bindableProfiles = scopedMemberIds ? profiles.filter(p => !p.projectId) : [];
+  const profile = visibleProfiles.find(p=>p.id===selected) ?? visibleProfiles[0];
   useEffect(()=>{
-    if(!loaded)return;
+    if(!loaded || workspaceScope)return;
     if(profile && view==='sql')localStorage.setItem(lastSqlConnection,profile.id);
     else localStorage.removeItem(lastSqlConnection);
-  },[loaded,profile,view]);
-  return <main className="page db-page"><div className="page-inner"><header className="page-head"><h1 className="page-title">数据库</h1>
-    <div className="db-access-actions"><button className="btn btn-secondary" onClick={()=>setManual('overview')}>临时授权总览</button>{profile&&<button className="btn btn-secondary" onClick={()=>setManual(profile)}>临时只读连接</button>}<button className="btn btn-secondary" onClick={()=>openAccess(selected)}>AI 访问</button>
-    <button className="btn btn-primary" onClick={()=>setEditing(newProfile())}><Icon name="plus" size={16}/>新建连接</button></div></header>
+  },[loaded,profile,view,workspaceScope]);
+  async function bindToPrimary(candidate: DatabaseProfile) {
+    if (!workspaceScope) return;
+    try {
+      const result = await db!.request({ kind: 'save', profile: { ...candidate, projectId: workspaceScope.primaryProjectId } });
+      if (result.kind === 'profiles') {
+        setProfiles(result.profiles);
+        setSelected(candidate.id);
+      }
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+  const createSeed = () => workspaceScope ? { ...newProfile(), projectId: workspaceScope.primaryProjectId } : newProfile();
+  return <main className="page db-page"><div className="page-inner"><header className="page-head"><h1 className="page-title">{workspaceScope ? `${workspaceScope.name} · 数据库` : '数据库'}</h1>
+    <div className="db-access-actions"><button className="btn btn-secondary" onClick={()=>setManual('overview')}>临时授权总览</button>{profile&&<button className="btn btn-secondary" onClick={()=>setManual(profile)}>临时只读连接</button>}<button className="btn btn-secondary" onClick={()=>openAccess(profile?.id ?? '')}>AI 访问</button>
+    <button className="btn btn-primary" onClick={()=>setEditing(createSeed())}><Icon name="plus" size={16}/>新建连接</button></div></header>
     {error && <Notice tone="error">{error}</Notice>}
-    {profiles.length>0 && <nav className="db-connections" aria-label="数据库连接">{profiles.map(p=><button key={p.id} aria-pressed={p.id===selected}
-      onClick={()=>setSelected(p.id)}><Icon name="database" size={16}/>{p.name}{profiles.some(other=>other.id!==p.id && other.name===p.name) &&
+    {visibleProfiles.length>0 && <nav className="db-connections" aria-label="数据库连接">{visibleProfiles.map(p=><button key={p.id} aria-pressed={p.id===profile?.id}
+      onClick={()=>setSelected(p.id)}><Icon name="database" size={16}/>{p.name}{((workspaceScope && workspaceScope.projects.length > 1) || visibleProfiles.some(other=>other.id!==p.id && other.name===p.name)) &&
         <small>{p.projectId?(projects.data?.find(project=>project.id===p.projectId)?.name??'已关联项目'):'未关联项目'}</small>}</button>)}</nav>}
-    {profile ? <ConnectionBrowser key={JSON.stringify({...profile,projectId:undefined})} profile={profile} profiles={profiles} project={projects.data?.find(p=>p.id===profile.projectId)} view={view} setView={setView} edit={()=>setEditing(profile)}/> : loaded && <div className="db-empty"><Icon name="database" size={40}/><h2>还没有数据库连接</h2><p>添加 PostgreSQL 连接以浏览表和数据。</p></div>}
+    {profile ? <ConnectionBrowser key={JSON.stringify({...profile,projectId:undefined})} profile={profile} profiles={visibleProfiles} project={projects.data?.find(p=>p.id===profile.projectId)} view={view} setView={setView} edit={()=>setEditing(profile)}/> : loaded && <div className="db-empty"><Icon name="database" size={40}/><h2>{workspaceScope ? '当前项目还没有关联数据库连接' : '还没有数据库连接'}</h2><p>{workspaceScope ? '可以为本项目组新建 PostgreSQL 连接，或将已有的未关联连接一键绑定到主项目。' : '添加 PostgreSQL 连接以浏览表和数据。'}</p>
+      {workspaceScope && (
+        <div className="field-row">
+          <button type="button" className="btn btn-primary btn-sm" onClick={()=>setEditing(createSeed())}><Icon name="plus" size={14}/>新建本项目连接</button>
+          {bindableProfiles.map(item => (
+            <button key={item.id} type="button" className="btn btn-secondary btn-sm" onClick={()=>void bindToPrimary(item)}>
+              <Icon name="link" size={14}/>绑定「{item.name}」
+            </button>
+          ))}
+        </div>
+      )}
+    </div>}
     {manual && <DatabaseAccessDialog initial={manual==='overview'?'':manual.id} overview={manual==='overview'} manualProfile={manual==='overview'?undefined:manual} close={()=>setManual(undefined)}/>}
     {editing && <ConnectionForm initial={editing} existing={profiles.some(p=>p.id===editing.id)} projects={projects.data??[]} close={()=>setEditing(undefined)}
       saved={rows=>{setProfiles(rows);setSelected(editing.id);setEditing(undefined);}}/>}

@@ -49,12 +49,20 @@ function readSidebarOpen(): boolean {
   }
 }
 
+export interface TablesWorkspaceScope {
+  key: string;
+  projects: ReadonlyArray<{ id: string; name: string }>;
+  primaryProjectId: string;
+}
+
 export function TablesPage({
   requestedTableId,
   navigate,
+  workspaceScope,
 }: {
   requestedTableId?: string;
   navigate: Navigate;
+  workspaceScope?: TablesWorkspaceScope;
 }) {
   const tablesClient = api.tables!;
   const [sidebarOpen, setSidebarOpen] = useState(readSidebarOpen);
@@ -103,7 +111,12 @@ export function TablesPage({
     [],
   );
 
-  const summaries = listState.data ?? [];
+  const summaries = useMemo(() => {
+    const all = listState.data ?? [];
+    if (!workspaceScope) return all;
+    const ids = new Set(workspaceScope.projects.map((p) => p.id));
+    return all.filter((item) => item.projectId !== null && ids.has(item.projectId));
+  }, [listState.data, workspaceScope]);
   const effectiveTableId = useMemo(() => {
     if (selectedTableId && summaries.some((s) => s.id === selectedTableId)) return selectedTableId;
     return summaries[0]?.id;
@@ -898,6 +911,7 @@ export function TablesPage({
         <TableMetaDialog
           mode="create"
           projects={projectsState.data?.items ?? []}
+          defaultProjectId={workspaceScope?.primaryProjectId}
           customTemplates={customTemplates}
           onDeleteCustomTemplate={(templateId) => {
             void run('delTpl', () => tablesClient.deleteTemplate(templateId), {
@@ -941,7 +955,7 @@ export function TablesPage({
           onCreateNewTable={({ name, csvText, hasHeader }) => {
             void run(
               'importCsvTable',
-              () => tablesClient.create({ name, csvImport: { csvText, hasHeader } }),
+              () => tablesClient.create({ name, ...(workspaceScope ? { projectId: workspaceScope.primaryProjectId } : {}), csvImport: { csvText, hasHeader } }),
               { success: '已从 CSV 创建新表格' },
             ).then((created) => {
               if (created) {
@@ -1127,6 +1141,7 @@ function TableMetaDialog({
   mode,
   initial,
   projects,
+  defaultProjectId,
   customTemplates = [],
   onDeleteCustomTemplate,
   onClose,
@@ -1135,6 +1150,7 @@ function TableMetaDialog({
   mode: 'create' | 'edit';
   initial?: TableSummary;
   projects: ReadonlyArray<{ id: string; name: string }>;
+  defaultProjectId?: string;
   customTemplates?: readonly TableCustomTemplateSummary[];
   onDeleteCustomTemplate?: (templateId: string) => void;
   onClose: () => void;
@@ -1145,7 +1161,7 @@ function TableMetaDialog({
   const [icon, setIcon] = useState<TableIcon>(initial?.icon ?? 'table');
   const [group, setGroup] = useState(initial?.group ?? '');
   const [groupTouched, setGroupTouched] = useState(Boolean(initial?.group));
-  const [projectId, setProjectId] = useState(initial?.projectId ?? '');
+  const [projectId, setProjectId] = useState(initial?.projectId ?? defaultProjectId ?? '');
   const [selectedSource, setSelectedSource] = useState<
     { kind: 'builtin'; id: BuiltinTableTemplateId } | { kind: 'custom'; id: string }
   >({ kind: 'builtin', id: 'blank' });
