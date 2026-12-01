@@ -28,6 +28,8 @@ import type { ChangeViewMode, GitWorkbenchTab, SelectedGitFile } from './git-cha
 import { GitDiffView } from './git-diff-view';
 import type { DiffLayoutMode, SelectedDiffLines } from './git-diff-view';
 import { buildHunkPatch, buildSelectedLinesPatch, isFormattingOnlyChange } from '../../core/git-diff';
+import { sanitizeGeneratedCommitMessage } from '../../core/git-commit-message';
+import { chatErrorText } from '../chat/chat-models';
 import {
   addPathToIgnoreRules,
   canRepresentInLocalIgnore,
@@ -297,6 +299,9 @@ function RepoWorkbench({
   const [filter, setFilter] = useState('');
   const [commitMessage, setCommitMessage] = useState('');
   const [amend, setAmend] = useState(false);
+  const [generatingCommitMessage, setGeneratingCommitMessage] = useState(false);
+  const [prevCommitDraft, setPrevCommitDraft] = useState<string | null>(null);
+  const aiCommitSessionRef = useRef<{ requestId: string; rawText: string; fallbackDraft: string } | null>(null);
   const [selectedFile, setSelectedFile] = useState<SelectedGitFile | null>(null);
 
   // Diff & Merge state
@@ -374,6 +379,29 @@ function RepoWorkbench({
 
   useEffect(() => {
     mergeDraftsRef.current.clear();
+  }, [repositoryId]);
+
+  // Stream AI-generated commit messages into the commit composer
+  useEffect(() => {
+    return api.ai.onText((delta) => {
+      const session = aiCommitSessionRef.current;
+      if (!session || delta.requestId !== session.requestId || !('text' in delta)) return;
+      session.rawText += delta.text;
+      const cleaned = sanitizeGeneratedCommitMessage(session.rawText);
+      setCommitMessage(cleaned || session.rawText.trimStart());
+    });
+  }, []);
+
+  useEffect(() => {
+    setGeneratingCommitMessage(false);
+    setPrevCommitDraft(null);
+    return () => {
+      const active = aiCommitSessionRef.current;
+      if (active) {
+        aiCommitSessionRef.current = null;
+        void api.ai.request({ kind: 'cancelGeneration', requestId: active.requestId }).catch(() => {});
+      }
+    };
   }, [repositoryId]);
 
   useEffect(() => {
@@ -797,6 +825,74 @@ function RepoWorkbench({
     }
   };
 
+  const handleGenerateCommitMessage = async () => {
+    if (generatingCommitMessage) return;
+    const totalStaged = changes?.staged.length ?? 0;
+    if (!amend && totalStaged === 0) {
+      toast('info', '暂存区为空，请先暂存要提交的更改后再生成提交说明。');
+      return;
+    }
+    const priorDraft = commitMessage;
+    const trimmedHint = priorDraft.trim();
+    if (trimmedHint) {
+      setPrevCommitDraft(priorDraft);
+    }
+    const requestId = newTaskId();
+    const session = { requestId, rawText: '', fallbackDraft: priorDraft };
+    aiCommitSessionRef.current = session;
+    setGeneratingCommitMessage(true);
+    try {
+      await api.ai.request({
+        kind: 'generateCommitMessage',
+        requestId,
+        repositoryId,
+        amend,
+        ...(trimmedHint ? { userHint: trimmedHint } : {}),
+      });
+      if (aiCommitSessionRef.current?.requestId === requestId) {
+        const finalCleaned = sanitizeGeneratedCommitMessage(session.rawText);
+        if (finalCleaned) {
+          setCommitMessage(finalCleaned);
+        } else if (session.fallbackDraft) {
+          setCommitMessage(session.fallbackDraft);
+        }
+      }
+    } catch (err) {
+      if (aiCommitSessionRef.current?.requestId === requestId) {
+        if (!session.rawText.trim() && session.fallbackDraft) {
+          setCommitMessage(session.fallbackDraft);
+        }
+        toast('error', chatErrorText(err));
+      }
+    } finally {
+      if (aiCommitSessionRef.current?.requestId === requestId) {
+        aiCommitSessionRef.current = null;
+        setGeneratingCommitMessage(false);
+      }
+    }
+  };
+
+  const handleCancelCommitMessage = () => {
+    const active = aiCommitSessionRef.current;
+    if (!active) return;
+    const partial = sanitizeGeneratedCommitMessage(active.rawText);
+    const fallback = active.fallbackDraft;
+    aiCommitSessionRef.current = null;
+    setGeneratingCommitMessage(false);
+    if (!partial && fallback) {
+      setCommitMessage(fallback);
+    } else if (partial) {
+      setCommitMessage(partial);
+    }
+    void api.ai.request({ kind: 'cancelGeneration', requestId: active.requestId }).catch(() => {});
+  };
+
+  const handleRestoreCommitDraft = () => {
+    if (prevCommitDraft === null) return;
+    setCommitMessage(prevCommitDraft);
+    setPrevCommitDraft(null);
+  };
+
   const buildDiscardTargetKinds = (paths: readonly string[]): Record<string, 'tracked' | 'untracked'> => {
     const byPath = new Map((changes?.unstaged ?? []).map((c) => [c.path, c.untracked]));
     const out: Record<string, 'tracked' | 'untracked'> = {};
@@ -855,6 +951,7 @@ function RepoWorkbench({
     );
     if (res?.kind === 'done') {
       setCommitMessage('');
+      setPrevCommitDraft(null);
       setAmend(false);
       if (alsoPush) {
         await write(() => api.git.push(ref), '已推送');
@@ -1096,6 +1193,8 @@ function RepoWorkbench({
                   commitMessage={commitMessage}
                   amend={amend}
                   busy={busy}
+                  generatingCommitMessage={generatingCommitMessage}
+                  canRestoreCommitDraft={prevCommitDraft !== null && prevCommitDraft !== commitMessage}
                   selectedFile={selectedFile}
                   locallyIgnoredPaths={locallyIgnoredPaths}
                   blockedIgnoredPaths={blockedIgnoredPaths}
@@ -1106,6 +1205,9 @@ function RepoWorkbench({
                   onToggleAmend={handleToggleAmend}
                   onCommit={() => void executeCommit(false)}
                   onCommitAndPush={() => void executeCommit(true)}
+                  onGenerateCommitMessage={() => void handleGenerateCommitMessage()}
+                  onCancelCommitMessage={handleCancelCommitMessage}
+                  onRestoreCommitDraft={handleRestoreCommitDraft}
                   onSelectFile={setSelectedFile}
                   onStagePaths={(paths, opts) =>
                     void write(() =>

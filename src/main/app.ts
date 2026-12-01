@@ -1122,7 +1122,7 @@ if (!app.requestSingleInstanceLock()) {
       return aiSettings.startApprovedPane(ticket,(cwd,command,signal,remote) => terminals.createCommand(owner.id,id,cols,rows,cwd,command,signal,remote));
     });
     app.once('will-quit', () => aiSettings.commandOutputs.close());
-    ipcMain.handle('ai:settings', (event, ...args: unknown[]) => {
+    ipcMain.handle('ai:settings', async (event, ...args: unknown[]) => {
       const owner = verifySender(event, args, 1);
       if (!mainWindows().includes(owner)) throw new Error('AI 设置仅可在主窗口使用。');
       const action = aiActionSchema.safeParse(args[0]);
@@ -1138,6 +1138,26 @@ if (!app.requestSingleInstanceLock()) {
         if ('approval' in delta) reminder.begin(owner,delta.approval);
         sender.send('ai:sample-text', delta);
       };
+      if (request.kind === 'generateCommitMessage') {
+        if (!gitHost) throw new Error('Git 功能暂不可用。');
+        const host = gitHost;
+        const loadCommitContext = async () => {
+          const ctxRes = await host.collectCommitContext(owner.id, request.repositoryId, request.amend);
+          if (!ctxRes.ok) throw new Error(ctxRes.error.message);
+          return ctxRes.value;
+        };
+        const cancel = () => {
+          void aiSettings.request({ kind: 'cancelGeneration', requestId: request.requestId }, deliver).catch(() => {});
+        };
+        sender.once('destroyed', cancel);
+        sender.once('render-process-gone', cancel);
+        sender.once('did-navigate', cancel);
+        return aiSettings.request(request, deliver, undefined, undefined, undefined, loadCommitContext).finally(() => {
+          sender.off('destroyed', cancel);
+          sender.off('render-process-gone', cancel);
+          sender.off('did-navigate', cancel);
+        });
+      }
       if (request.kind === 'askDockerLog' || request.kind==='askPm2Log' || request.kind==='askServiceJournal') {
         if(!terminals) throw new Error('终端不可用。');
         const snapshot=request.kind==='askServiceJournal' ? terminals.serviceJournal(owner.id,request.pane).evidence(request.revision)

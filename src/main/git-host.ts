@@ -7,6 +7,7 @@ import { GIT_CHANGED_CHANNEL, interruptedGit, interruptedGitCore, parseGitCoreRe
 import type { GitCoreOperation, GitOperation, GitValue } from '../contracts/git-wire';
 import { GitRunner } from './git-runner';
 import type { GitTarget, GitTimings } from './git-runner';
+import type { GitCommitAiContext } from '../core/git-commit-message';
 import { GitLocalIgnoreStore } from './git-local-ignore-store';
 
 export interface GitHostPorts {
@@ -45,6 +46,11 @@ export class GitHost {
 
   releaseWindow(windowId: number): void {
     for (const [id, selection] of this.selections) if (selection.windowId === windowId) this.selections.delete(id);
+  }
+
+  async collectCommitContext(windowId: number, repositoryId: string, amend?: boolean): Promise<Result<GitCommitAiContext>> {
+    if (this.closing || !this.ports.isWindowAlive(windowId)) return unavailable();
+    return this.read({ repositoryId }, target => this.runner.collectCommitContext(target, { amend }));
   }
 
   async request(windowId: number, operation: GitOperation, input: unknown): Promise<Result<GitValue>> {

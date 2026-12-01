@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { success } from '../contracts/result';
 import type { Result } from '../contracts/result';
+import { compactUnifiedDiffForPrompt, type GitCommitAiContext } from '../core/git-commit-message';
 import type {
   GitBranch,
   GitChanges,
@@ -232,6 +233,65 @@ export class GitRunner {
       ? rawMerge.split('\n').filter(line => !line.startsWith('#')).join('\n').trim() || null
       : null;
     return success({ headMessage, mergeMessage });
+  }
+
+  /** Collects token-compacted staged (or amend) diff context + recent commit style samples for AI commit generation. */
+  async collectCommitContext(target: GitTarget, opts?: { amend?: boolean }): Promise<Result<GitCommitAiContext>> {
+    if (typeof await this.locate(target) !== 'string') return notRepository();
+    const amend = Boolean(opts?.amend);
+    const [branchRun, recentRun, headVerify] = await Promise.all([
+      this.run(target.root, ['symbolic-ref', '--quiet', '--short', 'HEAD'], this.timings.localMs),
+      this.run(target.root, ['log', '-n', '6', '--pretty=format:%s'], this.timings.localMs),
+      this.run(target.root, ['rev-parse', '--verify', '--quiet', 'HEAD'], this.timings.localMs),
+    ]);
+    const branch = branchRun.code === 0 ? branchRun.stdout.trim() || null : null;
+    const recentSubjects =
+      recentRun.code === 0
+        ? recentRun.stdout
+            .split('\n')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [];
+    const hasHead = headVerify.code === 0;
+
+    let baseTreeArgs: string[] = [];
+    let headMessage: string | null = null;
+    if (amend && hasHead) {
+      const [parentVerify, headMsgRun] = await Promise.all([
+        this.run(target.root, ['rev-parse', '--verify', '--quiet', 'HEAD^'], this.timings.localMs),
+        this.run(target.root, ['log', '-1', '--format=%B'], this.timings.localMs),
+      ]);
+      headMessage = headMsgRun.code === 0 ? headMsgRun.stdout.trim() || null : null;
+      if (parentVerify.code === 0) {
+        baseTreeArgs = ['HEAD^'];
+      } else {
+        const emptyTreeRun = await this.run(target.root, ['hash-object', '-t', 'tree', '/dev/null'], this.timings.localMs);
+        const emptyTree = emptyTreeRun.stdout.trim() || '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+        baseTreeArgs = [emptyTree];
+      }
+    }
+
+    const commonPrefix = ['-c', 'core.quotepath=false', 'diff', '--cached', '--no-ext-diff', '--no-color'];
+    const [nameStatusRun, numstatRun, diffRun] = await Promise.all([
+      this.run(target.root, [...commonPrefix, '--name-status', ...baseTreeArgs], this.timings.localMs),
+      this.run(target.root, [...commonPrefix, '--numstat', ...baseTreeArgs], this.timings.localMs),
+      this.run(target.root, [...commonPrefix, '-U2', ...baseTreeArgs], this.timings.localMs),
+    ]);
+
+    const nameStatus = nameStatusRun.stdout.trim();
+    if (!nameStatus) {
+      return invalid('staged', '暂存区为空，请先暂存（Stage）要提交的文件后再使用 AI 生成提交说明。');
+    }
+
+    return success({
+      branch,
+      amend,
+      headMessage,
+      recentSubjects,
+      nameStatus,
+      numstat: numstatRun.stdout.trim(),
+      diffExcerpt: compactUnifiedDiffForPrompt(diffRun.stdout),
+    });
   }
 
   /** GIT-R21, R23: reads staged (`HEAD <-> :0:`) or unstaged (`:0: <-> worktree`) file snapshot with 1 MiB & NUL guards. */

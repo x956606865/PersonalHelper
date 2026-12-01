@@ -681,4 +681,103 @@ describe('Git Workbench V2 peer icon tabs, tooltips, local-ignore grouping and C
     assert.doesNotMatch(missingEmptyCanvasHtml, /已在当前工作区生效/, '#11: pending empty file must never claim synced');
     assert.match(missingEmptyCanvasHtml, /待恢复新增空文件/, '#11: must explicitly state empty file is pending creation');
   });
+
+  it('disables AI commit message generator when staged is empty (unless Amend), supports stop & restore states, and keeps zero inline styles', () => {
+    const emptyStagedChanges: GitChanges = {
+      repositoryId: sampleChanges.repositoryId,
+      ignoreCase: false,
+      conflicted: [],
+      staged: [],
+      unstaged: [{ path: 'src/dirty.ts', oldPath: null, status: 'M', score: null, untracked: false, modeChanged: false }],
+    };
+
+    const baseProps = {
+      status: { ...sampleStatus, conflicted: [] },
+      viewMode: 'list' as const,
+      filter: '',
+      commitMessage: '',
+      amend: false,
+      busy: false,
+      onFilterChange: () => {},
+      onViewModeChange: () => {},
+      onCommitMessageChange: () => {},
+      onToggleAmend: () => {},
+      onCommit: () => {},
+      onCommitAndPush: () => {},
+      onGenerateCommitMessage: () => {},
+      onCancelCommitMessage: () => {},
+      onRestoreCommitDraft: () => {},
+      onSelectFile: () => {},
+      onStagePaths: () => {},
+      onStageAll: () => {},
+      onUnstagePaths: () => {},
+      onUnstageAll: () => {},
+      onRequestDiscardPaths: () => {},
+      onRequestDiscardAll: () => {},
+      onCopyPath: () => {},
+      onContinueOperation: () => {},
+      onSkipOperation: () => {},
+      onAbortOperation: () => {},
+    };
+
+    // 1. Empty staged & amend=false -> disabled with clear hint
+    const emptyHtml = renderToStaticMarkup(<GitChangesSidebar {...baseProps} changes={emptyStagedChanges} />);
+    const emptyFrag = parseFragment(emptyHtml);
+    const disabledBtn = findElements(emptyFrag.childNodes, (el) => hasClass(el, 'git-ai-commit-btn'))[0];
+    assert.ok(disabledBtn, 'must render .git-ai-commit-btn');
+    assert.equal(getAttr(disabledBtn, 'disabled'), '', 'AI button must be disabled when staged is empty and amend is false');
+    assert.match(emptyHtml, /暂存区为空/, 'must explain why AI generation is disabled when staged is empty');
+
+    // 2. Empty staged & amend=true (with non-null HEAD) -> enabled
+    const amendFrag = parseFragment(
+      renderToStaticMarkup(<GitChangesSidebar {...baseProps} changes={emptyStagedChanges} amend={true} />),
+    );
+    const amendBtn = findElements(amendFrag.childNodes, (el) => hasClass(el, 'git-ai-commit-btn'))[0];
+    assert.ok(amendBtn);
+    assert.equal(getAttr(amendBtn, 'disabled'), undefined, 'AI button must enable when Amend is checked on non-empty repo');
+
+    // 3. Non-empty staged (even when search filter hides staged items) + draft restore visible
+    const stagedChanges: GitChanges = {
+      ...emptyStagedChanges,
+      staged: [{ path: 'src/core/git-commit-message.ts', oldPath: null, status: 'A', score: null, untracked: false, modeChanged: false }],
+    };
+    const stagedFrag = parseFragment(
+      renderToStaticMarkup(
+        <GitChangesSidebar
+          {...baseProps}
+          changes={stagedChanges}
+          filter="no-match-filter"
+          commitMessage="feat(git): add ai commit generator"
+          canRestoreCommitDraft={true}
+        />,
+      ),
+    );
+    const stagedBtn = findElements(stagedFrag.childNodes, (el) => hasClass(el, 'git-ai-commit-btn'))[0];
+    assert.ok(stagedBtn);
+    assert.equal(getAttr(stagedBtn, 'disabled'), undefined, 'unfiltered staged entries must keep AI button enabled');
+    const restoreBtn = findElements(stagedFrag.childNodes, (el) => hasClass(el, 'git-ai-restore-btn'))[0];
+    assert.ok(restoreBtn, 'must render restore draft button when canRestoreCommitDraft is true');
+
+    // 4. Generating state -> switches to Stop, hides restore button, zero inline style
+    const genFrag = parseFragment(
+      renderToStaticMarkup(
+        <GitChangesSidebar
+          {...baseProps}
+          changes={stagedChanges}
+          generatingCommitMessage={true}
+          canRestoreCommitDraft={true}
+        />,
+      ),
+    );
+    const genBtn = findElements(genFrag.childNodes, (el) => hasClass(el, 'git-ai-commit-btn'))[0];
+    assert.ok(genBtn && hasClass(genBtn, 'is-generating'));
+    assert.equal(getAttr(genBtn, 'disabled'), undefined, 'Stop button must remain clickable while generating');
+    assert.match(textContent(genBtn), /停止/);
+    assert.equal(
+      findElements(genFrag.childNodes, (el) => hasClass(el, 'git-ai-restore-btn')).length,
+      0,
+      'restore button hides while actively streaming',
+    );
+    assert.equal(findElements(genFrag.childNodes, (el) => getAttr(el, 'style') !== undefined).length, 0);
+  });
 });

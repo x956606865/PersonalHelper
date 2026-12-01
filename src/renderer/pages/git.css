@@ -397,12 +397,118 @@
   gap: 6px;
 }
 
-.git-commit-textarea {
-  min-height: 76px;
-  padding: 8px 10px;
+.git-commit-composer {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--input);
   border-radius: var(--radius-lg);
+  background: var(--card);
+  transition: border-color var(--dur-fast), background-color var(--dur-fast);
+}
+
+.git-commit-composer:focus-within {
+  border-color: var(--field-focus-border);
+}
+
+.git-commit-composer.is-generating {
+  border-color: oklch(from var(--primary) l c h / 55%);
+  background: oklch(from var(--primary) l c h / 3%);
+}
+
+.git-commit-composer .git-commit-textarea {
+  min-height: 66px;
+  padding: 8px 10px 4px;
+  border: 0;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  background: transparent;
   font-size: 13px;
   line-height: 19px;
+  resize: none;
+}
+
+.git-commit-composer .git-commit-textarea:focus {
+  border: 0;
+  box-shadow: none;
+}
+
+.git-commit-composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 3px 6px 6px 8px;
+}
+
+.git-commit-ai-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.git-ai-btn-slot {
+  display: inline-flex;
+}
+
+.git-ai-commit-btn,
+.git-ai-restore-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast);
+}
+
+.git-ai-commit-btn {
+  border: 1px solid oklch(from var(--primary) l c h / 28%);
+  background: oklch(from var(--primary) l c h / 10%);
+  color: var(--primary);
+}
+
+.git-ai-commit-btn:hover:not(:disabled) {
+  background: oklch(from var(--primary) l c h / 18%);
+  border-color: oklch(from var(--primary) l c h / 45%);
+}
+
+.git-ai-commit-btn:disabled {
+  border-color: var(--border);
+  background: var(--muted);
+  color: var(--muted-foreground);
+}
+
+.git-ai-commit-btn.is-generating {
+  border-color: oklch(from var(--destructive) l c h / 36%);
+  background: oklch(from var(--destructive) l c h / 12%);
+  color: var(--destructive);
+}
+
+.git-ai-commit-btn.is-generating:hover:not(:disabled) {
+  background: oklch(from var(--destructive) l c h / 20%);
+}
+
+.git-ai-restore-btn {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted-foreground);
+  padding: 0 7px;
+}
+
+.git-ai-restore-btn:hover:not(:disabled) {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.git-ai-commit-btn:focus-visible,
+.git-ai-restore-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 .git-commit-meta-row {

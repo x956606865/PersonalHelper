@@ -3554,4 +3554,25 @@ test('Review ca2b482 #1, #3, #4, #5 & #11: blocks incomplete replacement, re-che
   assert.equal(kind(guardedSingleDrop), 'rejected:git-failed', 'single stashDrop with requireSynced must reject when no longer synced');
   assert.equal(take(await runner.stashList(target)).length, 1);
   git(work, 'stash', 'clear');
+
+  // MINI-2026-12-01-git-ai-commit-message: collectCommitContext rejects when staged is empty (even with unstaged edits),
+  // compacts staged diffs (omitting lockfile bodies), and supports amend=true on clean index!
+  writeFileSync(path.join(work, 'cfg.env'), 'UNSTAGED_ONLY=1\n');
+  const emptyStagedCtx = await runner.collectCommitContext(target, { amend: false });
+  assert.equal(emptyStagedCtx.ok, false, 'empty staged area must refuse AI generation when amend=false');
+
+  writeFileSync(path.join(work, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\nimporters: {}\n');
+  git(work, 'add', 'cfg.env', 'pnpm-lock.yaml');
+  const stagedCtx = take(await runner.collectCommitContext(target, { amend: false }));
+  assert.equal(stagedCtx.branch, 'main');
+  assert.match(stagedCtx.nameStatus, /cfg\.env/);
+  assert.match(stagedCtx.nameStatus, /pnpm-lock\.yaml/);
+  assert.match(stagedCtx.diffExcerpt, /UNSTAGED_ONLY=1/);
+  assert.doesNotMatch(stagedCtx.diffExcerpt, /importers: \{\}/, 'lockfile body omitted from diffExcerpt');
+
+  git(work, 'commit', '-qm', 'feat(config): update cfg.env');
+  const amendCleanCtx = take(await runner.collectCommitContext(target, { amend: true }));
+  assert.equal(amendCleanCtx.amend, true);
+  assert.equal(amendCleanCtx.headMessage, 'feat(config): update cfg.env');
+  assert.match(amendCleanCtx.diffExcerpt, /UNSTAGED_ONLY=1/);
 });

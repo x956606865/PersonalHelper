@@ -435,6 +435,8 @@ export interface GitChangesSidebarProps {
   commitMessage: string;
   amend: boolean;
   busy: boolean;
+  generatingCommitMessage?: boolean;
+  canRestoreCommitDraft?: boolean;
   selectedFile?: SelectedGitFile | null;
   locallyIgnoredPaths?: ReadonlySet<string>;
   blockedIgnoredPaths?: ReadonlySet<string>;
@@ -445,6 +447,9 @@ export interface GitChangesSidebarProps {
   onToggleAmend: (next: boolean) => void;
   onCommit: () => void;
   onCommitAndPush: () => void;
+  onGenerateCommitMessage?: () => void;
+  onCancelCommitMessage?: () => void;
+  onRestoreCommitDraft?: () => void;
   onSelectFile: (selection: SelectedGitFile) => void;
   onStagePaths: (paths: string[], opts?: { allowConflicted?: boolean; respectLocalIgnore?: boolean }) => void;
   onStageAll: () => void;
@@ -471,6 +476,8 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
     commitMessage,
     amend,
     busy,
+    generatingCommitMessage,
+    canRestoreCommitDraft,
     selectedFile,
     locallyIgnoredPaths,
     blockedIgnoredPaths,
@@ -481,6 +488,9 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
     onToggleAmend,
     onCommit,
     onCommitAndPush,
+    onGenerateCommitMessage,
+    onCancelCommitMessage,
+    onRestoreCommitDraft,
     onSelectFile,
     onStagePaths,
     onStageAll,
@@ -534,9 +544,31 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
     .map((c) => c.path);
 
   const firstLineLen = (commitMessage.split('\n')[0] ?? '').length;
+  const estimatedVisualLines = commitMessage
+    .split('\n')
+    .reduce((sum, line) => sum + Math.max(1, Math.ceil((line.length || 1) / 34)), 0);
+  const composerRows = Math.min(7, Math.max(3, estimatedVisualLines));
   const hasConflicts = (changes?.conflicted.length ?? status.conflicted.length) > 0;
-  const canCommit = !busy && !hasConflicts && commitMessage.trim().length > 0;
+  const canCommit = !busy && !generatingCommitMessage && !hasConflicts && commitMessage.trim().length > 0;
   const canCommitAndPush = canCommit && status.branch !== null && status.inProgress === 'none';
+  const totalStagedCount = changes?.staged.length ?? 0;
+  const canGenerateAi =
+    Boolean(onGenerateCommitMessage) &&
+    !busy &&
+    !hasConflicts &&
+    (totalStagedCount > 0 || (amend && status.head !== null));
+  const aiButtonDisabled = !generatingCommitMessage && !canGenerateAi;
+  const aiButtonHint = generatingCommitMessage
+    ? '停止正在进行的 AI 提交说明生成'
+    : hasConflicts
+      ? '请先解决合并冲突后再生成提交说明'
+      : !amend && totalStagedCount === 0
+        ? '暂存区为空，请先暂存要提交的更改后再使用 AI 生成'
+        : busy
+          ? '正在执行 Git 操作，请稍候'
+          : commitMessage.trim()
+            ? '结合当前草稿提示与暂存区更改生成英文提交说明'
+            : '根据暂存区更改自动生成英文提交说明';
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && canCommit) {
@@ -828,32 +860,63 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
     <div className="git-scm-pane" aria-label="源代码管理">
       <div className="git-commit-box">
         <div className="git-commit-input-wrap">
-          <textarea
-            className="textarea git-commit-textarea"
-            rows={3}
-            placeholder={
-              status.inProgress === 'merge'
-                ? '输入合并提交说明（⌘Enter 提交合并）'
-                : '输入提交说明（⌘Enter / Ctrl+Enter 提交）'
-            }
-            aria-label="提交说明"
-            value={commitMessage}
-            onChange={(e) => onCommitMessageChange(e.target.value)}
-            onKeyDown={onKeyDown}
-          />
+          <div className={`git-commit-composer${generatingCommitMessage ? ' is-generating' : ''}`}>
+            <textarea
+              className="textarea git-commit-textarea"
+              rows={composerRows}
+              placeholder={
+                status.inProgress === 'merge'
+                  ? '输入合并提交说明（⌘Enter 提交合并）'
+                  : '输入提交说明，或输入简短意图后点击 AI 生成（⌘Enter 提交）'
+              }
+              aria-label="提交说明"
+              value={commitMessage}
+              onChange={(e) => onCommitMessageChange(e.target.value)}
+              onKeyDown={onKeyDown}
+            />
+            <div className="git-commit-composer-bar">
+              <span className={`git-char-count${firstLineLen > 72 ? ' is-over' : firstLineLen > 50 ? ' is-warn' : ''}`}>
+                首行 {firstLineLen} 字
+              </span>
+              <div className="git-commit-ai-actions">
+                {canRestoreCommitDraft && !generatingCommitMessage && onRestoreCommitDraft && (
+                  <button
+                    type="button"
+                    className="git-ai-restore-btn"
+                    aria-label="还原生成前的草稿"
+                    data-hint="还原 AI 生成前的草稿"
+                    onClick={onRestoreCommitDraft}
+                  >
+                    <Icon name="undo" size={12} />
+                    <span>还原</span>
+                  </button>
+                )}
+                <span className="git-ai-btn-slot" data-hint={aiButtonDisabled ? aiButtonHint : undefined}>
+                  <button
+                    type="button"
+                    className={`git-ai-commit-btn${generatingCommitMessage ? ' is-generating' : ''}`}
+                    disabled={aiButtonDisabled}
+                    aria-label={generatingCommitMessage ? '停止 AI 生成' : 'AI 生成 Commit Message'}
+                    data-hint={aiButtonDisabled ? undefined : aiButtonHint}
+                    onClick={generatingCommitMessage ? onCancelCommitMessage : onGenerateCommitMessage}
+                  >
+                    <Icon name={generatingCommitMessage ? 'square' : 'sparkles'} size={12} />
+                    <span>{generatingCommitMessage ? '停止' : 'AI 生成'}</span>
+                  </button>
+                </span>
+              </div>
+            </div>
+          </div>
           <div className="git-commit-meta-row">
             <label className="checkbox-label git-amend-toggle">
               <input
                 type="checkbox"
                 checked={amend}
-                disabled={busy || status.head === null || status.inProgress !== 'none'}
+                disabled={busy || Boolean(generatingCommitMessage) || status.head === null || status.inProgress !== 'none'}
                 onChange={(e) => onToggleAmend(e.target.checked)}
               />
               <span>修正上次提交 (Amend)</span>
             </label>
-            <span className={`git-char-count${firstLineLen > 72 ? ' is-over' : firstLineLen > 50 ? ' is-warn' : ''}`}>
-              首行 {firstLineLen} 字
-            </span>
           </div>
         </div>
 
