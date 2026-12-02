@@ -1335,6 +1335,11 @@
   gap: 8px;
 }
 
+.tbl-record-search { display: flex; align-items: center; gap: 6px; }
+.tbl-record-search select { width: 30%; }
+.tbl-record-search input { flex: 1; min-width: 0; }
+.tbl-record-link { max-width: 100%; align-self: flex-start; }
+.tbl-record-key { overflow-wrap: anywhere; user-select: text; }
 .tbl-drawer-section-title {
   font-size: 12px;
   font-weight: 600;

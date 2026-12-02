@@ -12,6 +12,9 @@ export const databaseProfile=z.object({
 export type DatabaseProfile=z.infer<typeof databaseProfile>;
 const secret=z.string().max(8192).optional();
 const filterValue=z.string().max(65536).refine(value=>!value.includes('\0'));
+const recordIdentity = { schema: text, table: text, keys: z.array(z.object({ column: text, value: filterValue })).min(1).max(32) };
+export const databaseRecordLink = z.strictObject({ profileId: z.uuid(), ...recordIdentity });
+export type DatabaseRecordLink = z.infer<typeof databaseRecordLink>;
 const tableFilter=z.discriminatedUnion('op',[
   z.object({column:text,op:z.enum(['equals','contains']),value:filterValue}),
   z.object({column:text,op:z.literal('isNull')}),
@@ -40,8 +43,7 @@ export const dbRequest=z.discriminatedUnion('kind',[
   z.object({kind:z.literal('tableSpace'),session:z.uuid()}),
   z.object({kind:z.literal('indexSpace'),session:z.uuid(),tableOid:z.number().int().positive().max(4294967295)}),
   z.object({kind:z.literal('activity'),session:z.uuid()}),
-  z.object({kind:z.literal('record'),session:z.uuid(),schema:text,table:text,
-    keys:z.array(z.object({column:text,value:filterValue})).min(1).max(32)}),
+  z.object({kind:z.literal('record'),session:z.uuid(),...recordIdentity}),
   z.object({kind:z.literal('table'),session:z.uuid(),schema:text,table:text,page:z.number().int().min(0).max(10000000),filter:tableFilter.optional(),sort:tableSort.optional()}),
 ]);
 export type DbRequest=z.infer<typeof dbRequest>;

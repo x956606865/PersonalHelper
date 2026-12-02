@@ -677,6 +677,12 @@ function applyRowCommand(doc: TableDocument, command: TableCommand, now: string)
     });
   }
 
+  if (command.kind === 'row.setDatabaseRecord') {
+    if (!doc.rows.some(row => row.id === command.rowId)) return rejected('找不到要关联的行。');
+    return success({ ...doc, rows: doc.rows.map(row => row.id === command.rowId
+      ? { ...row, databaseRecord: command.record ?? undefined, updatedAt: now } : row) });
+  }
+
   if (command.kind === 'row.updateNote') {
     if (!doc.rows.some((r) => r.id === command.rowId)) return rejected('找不到要修改备注的行。');
     return success({

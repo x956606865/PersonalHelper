@@ -19,6 +19,7 @@ export interface LongTextModalRequest {
 export function TablesDrawer({
   doc,
   row,
+  databaseRecord,
   editingFieldId,
   onEditField,
   onClose,
@@ -30,6 +31,7 @@ export function TablesDrawer({
 }: {
   doc: TableDocument;
   row: TableRow;
+  databaseRecord?: ReactNode;
   editingFieldId?: string;
   onEditField: (id?: string) => void;
   onClose: () => void;
@@ -143,6 +145,8 @@ export function TablesDrawer({
             }}
           />
         </div>
+
+        {databaseRecord}
 
         <section className="tbl-drawer-section" aria-label="字段属性">
           <h3 className="tbl-drawer-section-title">字段属性</h3>

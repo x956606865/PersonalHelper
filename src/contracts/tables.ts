@@ -1,3 +1,4 @@
+import { databaseRecordLink } from './database';
 import { z } from 'zod';
 import { newTaskId, taskIdSchema } from './result';
 import type { Result } from './result';
@@ -77,6 +78,7 @@ export const cellValueSchema = z.union([
 export type CellValue = z.infer<typeof cellValueSchema>;
 
 export const tableRowSchema = z.strictObject({
+  databaseRecord: databaseRecordLink.optional(),
   id: taskIdSchema,
   parentId: taskIdSchema.nullable(),
   rank: z.string().min(1).max(2048),
@@ -291,6 +293,7 @@ export const tableCommandSchema = z.discriminatedUnion('kind', [
     columnId: fieldTargetSchema,
     value: cellValueSchema,
   }),
+  z.strictObject({ kind: z.literal('row.setDatabaseRecord'), rowId: taskIdSchema, record: databaseRecordLink.nullable() }),
   z.strictObject({
     kind: z.literal('row.updateNote'),
     rowId: taskIdSchema,
