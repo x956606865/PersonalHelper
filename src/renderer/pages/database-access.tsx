@@ -386,7 +386,7 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
     setBusy(true);setError('');setNotice('');
     try{
       const r=await call(op);
-      if(r.kind==='accessState'){setState(r);if(op.action==='stop')setSelection(undefined);if(r.updateNotice)(r.updateNotice.failed?setError:setNotice)(r.updateNotice.message);setCopied(op.action==='copyConfig'?op.credentialId??defaultMcpCredentialId:undefined);
+      if(r.kind==='accessState'){setState(r);if(op.action==='stop')setSelection(undefined);if(r.updateNotice)(r.updateNotice.failed?setError:setNotice)(r.updateNotice.message);setCopied(op.action==='copyConfig'?(op.credentialId??defaultMcpCredentialId):op.action==='copyProjectRules'?'rules-'+op.credentialId:undefined);
         if(op.action==='createCredential'||op.action==='setCredentialProfiles'||op.action==='stop')setEditingCredential(undefined);
         if(op.action==='disableCredential')setConfirmDisable(undefined);
         if(op.action==='copyReadonlyUri')setNotice('已复制临时只读连接串');if(op.action==='copyReviewedUri')setNotice('已复制审批更新连接串');}
@@ -556,6 +556,7 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
             {state.credentials.map(c=><div className="db-mcp-credential" key={c.id} role="group" aria-label={c.name}>
               <div className="db-mcp-credential-row"><div className="db-credential-summary"><strong>{c.name}</strong>{c.enabled&&<small>{c.profiles===null?'沿用共享列表':'已指定 '+credentialOptions.filter(p=>c.profiles?.includes(p.id)).length+' 个数据库'}</small>}</div>{c.enabled?<div className="db-access-actions">
                 <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>void act({action:'copyConfig',credentialId:c.id})}>{copied===c.id?'已复制配置':c.id===defaultMcpCredentialId?'复制客户端配置':'复制配置'}</button>
+                <button className="btn btn-secondary btn-sm" disabled={busy} title="复制可粘贴到 AGENTS.md 的 Markdown" onClick={()=>void act({action:'copyProjectRules',credentialId:c.id})}>{copied==='rules-'+c.id?'已复制规则':'复制项目规则'}</button>
                 <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>{setConfirmDisable(undefined);setEditingCredential(c.id);}}>设置范围</button>
                 <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>{setEditingCredential(undefined);setConfirmDisable(c.id);}}>停用</button></div>:<small>已停用</small>}</div>
               {c.enabled&&editingCredential===c.id&&<CredentialForm credential={c} options={credentialOptions} busy={busy} submit={act} cancel={()=>setEditingCredential(undefined)}/>}

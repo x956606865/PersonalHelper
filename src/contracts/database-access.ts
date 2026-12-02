@@ -62,6 +62,7 @@ export const accessActions=z.discriminatedUnion('action',[
   z.object({action:z.literal('state')}),
   z.object({action:z.literal('rememberMcp'),enabled:z.boolean(),profiles:z.array(z.uuid())}),
   z.object({action:z.literal('stop')}),
+  z.object({action:z.literal('copyProjectRules'),credentialId:z.uuid()}),
   z.object({action:z.literal('copyConfig'),credentialId:z.uuid().optional()}),
   z.object({action:z.literal('createCredential'),name:z.string().trim().min(1).max(80).regex(/^[^\p{Cc}]+$/u),profiles:credentialProfiles.optional()}),
   z.object({action:z.literal('setCredentialProfiles'),credentialId:z.uuid(),profiles:credentialProfiles}),

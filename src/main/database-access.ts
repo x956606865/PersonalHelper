@@ -45,6 +45,17 @@ function proposalStatus(u:UpdateProposal){
   };
   return {status:u.status,revision:u.revision,message:u.message,summary:summaries[u.status]};
 }
+const projectRules=[
+  '## 业务数据库访问',
+  '',
+  '- 排查或修改开发、测试、预发布、生产环境中的实际业务数据时，统一通过 `rei-database` MCP 申请访问。仅阅读源码、迁移文件或测试夹具时，无需申请。',
+  '- 按用户指定的项目和环境选择连接。多个连接都符合，或无法确定目标环境时，先请用户选择，再申请访问。',
+  '- 默认只读。说明本次要回答的问题，按任务需要申请数据范围。只有用户明确要求修改具体记录时，才提交修改申请，并等待工作台审批。',
+  '- 需要使用 SQL 客户端或项目脚本时，使用 reiPanel 为本次任务签发的临时连接，或由工作台审批运行脚本。不要从 `.env`、部署配置或历史命令中取出已有凭据直连业务库。',
+  '- MCP 不可用时说明阻塞原因。审批中继续等待原申请，被拒后停止该项操作。任务完成后调用 `release_access`，不要把令牌或临时连接串写进聊天、日志或仓库。',
+  '',
+].join('\n');
+
 const policyIdentity=(target:AccessTarget)=>JSON.stringify([target.profileId,target.identity,target.database]);
 const relationIdentity=(table:AccessTable,oid:string|undefined)=>JSON.stringify([table.schema,table.name,oid]);
 async function readAccessCatalog(target:AccessTarget){
@@ -1031,10 +1042,11 @@ export class DatabaseAccess {
       this.restoreError=undefined;this.changed();
     }
     if(op.action==='start')await this.start(owner,op.profiles);
-    if(op.action==='stop'||op.action==='copyConfig'||op.action==='createCredential'||op.action==='setCredentialProfiles'||op.action==='disableCredential'||op.action==='shareDatabase'||op.action==='unshareDatabase'||op.action==='loadPolicies'){
+    if(op.action==='stop'||op.action==='copyProjectRules'||op.action==='copyConfig'||op.action==='createCredential'||op.action==='setCredentialProfiles'||op.action==='disableCredential'||op.action==='shareDatabase'||op.action==='unshareDatabase'||op.action==='loadPolicies'){
       const gateway=this.gateway;
       if(!gateway?.listener || gateway.owner!==owner)throw new Error('请在启用本地 MCP 的窗口中操作。');
       if(op.action==='stop'){this.rememberRunning(gateway,false);await this.stopGateway();}
+      if(op.action==='copyProjectRules')clipboard.writeText(projectRules);
       if(op.action==='copyConfig'){
         const {url}=gateway.listener,token=this.store.credentialToken(op.credentialId??defaultMcpCredentialId);
         clipboard.writeText(JSON.stringify({mcpServers:{'rei-database':{type:'http',url,headers:{Authorization:'Bearer '+token}}}},null,2));
