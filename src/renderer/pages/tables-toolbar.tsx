@@ -93,7 +93,10 @@ export function TablesToolbar({
       setExportMenuOpen(false);
     };
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') setExportMenuOpen(false);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setExportMenuOpen(false);
+      }
     };
     window.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('keydown', onKeyDown);

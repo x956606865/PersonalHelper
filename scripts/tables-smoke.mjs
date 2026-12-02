@@ -50,9 +50,92 @@ async function checkNoCspViolations() {
   assert.deepEqual(cspViolations, [], `Expected zero CSP violations, got: ${cspViolations.join(', ')}`);
 }
 
-try {
-  await mkdir(shots, { recursive: true });
-  await launchApp('light');
+async function createProject(name) {
+  await page.getByRole('button', { name: '项目', exact: true }).click();
+  await page.getByRole('button', { name: '新建项目', exact: true }).click();
+  const projDlg = page.getByRole('dialog', { name: '新建项目' });
+  await projDlg.getByLabel('名称', { exact: true }).fill(name);
+  await projDlg.getByRole('button', { name: '创建项目', exact: true }).click();
+  await projDlg.waitFor({ state: 'hidden' });
+}
+
+async function verifyLinkedTableDialog() {
+  const card = page.getByRole('region', { name: '关联表格' });
+  const tableName = '版本发布验收核对表';
+  await card.getByRole('button', { name: '新建表格' }).click();
+  const create = page.getByRole('dialog', { name: '新建项目关联表格' });
+  await create.getByLabel('表格名称').fill(tableName);
+  await create.getByRole('button', { name: '创建并打开' }).click();
+
+  const editor = page.getByRole('dialog', { name: '关联表格', exact: true });
+  const close = editor.getByRole('button', { name: '关闭表格' });
+  await editor.getByRole('heading', { name: tableName }).waitFor();
+  assert.equal(await editor.evaluate(el => el.matches(':modal')), true);
+  const title = editor.getByLabel('编辑行标题');
+  await editor.getByText('第一条记录', { exact: true }).dblclick();
+  await title.fill('整理发布说明');
+  await title.press('Enter');
+  await editor.getByRole('button', { name: '新建行', exact: true }).click();
+  await title.fill('桌面端回归');
+  await title.press('Enter');
+  const cell = editor.getByText('桌面端回归', { exact: true }).first();
+  await cell.dblclick();
+  await title.fill('取消这次修改');
+  await title.press('Escape');
+  await cell.waitFor();
+
+  await cell.click({ button: 'right' });
+  const menu = editor.getByRole('menu');
+  await menu.waitFor();
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'hidden' });
+  await editor.getByRole('button', { name: '导出', exact: true }).click();
+  await editor.getByRole('menu', { name: '导出当前视图' }).waitFor();
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'hidden' });
+
+  await editor.getByRole('button', { name: '表格设置' }).click();
+  const settings = editor.getByRole('dialog', { name: '表格设置' });
+  await settings.waitFor();
+  await page.keyboard.press('Escape');
+  await settings.waitFor({ state: 'hidden' });
+
+  await editor.getByRole('button', { name: '展开 桌面端回归 详情' }).click();
+  const drawer = editor.getByRole('complementary', { name: '行详情' });
+  await drawer.getByLabel('新增子项标题').fill('核对升级后的数据');
+  await drawer.getByLabel('新增子项标题').press('Enter');
+  await drawer.getByText('核对升级后的数据', { exact: true }).waitFor();
+  await drawer.getByRole('button', { name: '收起详情抽屉' }).click();
+  await editor.getByRole('button', { name: '撤销上一步' }).click();
+  await editor.getByText('核对升级后的数据', { exact: true }).waitFor({ state: 'hidden' });
+  await editor.getByRole('button', { name: '重做下一步' }).click();
+  await editor.getByText('核对升级后的数据', { exact: true }).waitFor();
+  await editor.getByRole('tab', { name: '状态看板' }).click();
+  await editor.getByText('桌面端回归', { exact: true }).waitFor();
+  await editor.getByRole('tab', { name: '多层级主表' }).click();
+  await close.click();
+
+  const open = card.getByRole('button', { name: new RegExp(tableName) });
+  await open.getByText('3 行').waitFor();
+  await open.click();
+  await editor.getByText('核对升级后的数据', { exact: true }).waitFor();
+  await editor.getByRole('button', { name: '展开 桌面端回归 详情' }).click();
+  await drawer.waitFor();
+  await drawer.getByLabel('新增子项标题').focus();
+  await page.screenshot({ path: path.join(shots, 'project-table-dialog.png') });
+  await drawer.getByRole('button', { name: '收起详情抽屉' }).click();
+  await editor.getByRole('button', { name: '新建行', exact: true }).focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await editor.getByRole('tab', { name: '多层级主表' }).evaluate(el => el.matches(':focus-visible')), true);
+  await page.screenshot({ path: path.join(shots, 'project-table-grid.png') });
+  await close.focus();
+  await page.keyboard.press('Escape');
+  await editor.waitFor({ state: 'hidden' });
+  assert.equal(await open.evaluate(el => document.activeElement === el), true);
+  await checkNoCspViolations();
+}
+
+async function runTablesSmoke() {
 
   // 1. Starter multi-level table & parent automatic rollups
   await page.getByRole('heading', { name: '日常整理示例' }).waitFor();
@@ -796,25 +879,8 @@ try {
   await app.evaluate(({ dialog }, targetPath) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [targetPath] });
   }, repoRoot);
-  await page.getByRole('button', { name: '项目', exact: true }).click();
-  await page.getByRole('button', { name: '新建项目', exact: true }).click();
-  const projDlg = page.getByRole('dialog', { name: '新建项目' });
-  await projDlg.getByLabel('名称', { exact: true }).fill('Git Stash 复核');
-  await projDlg.getByRole('button', { name: '创建项目', exact: true }).click();
-  await projDlg.waitFor({ state: 'hidden' });
-
-  // TABLE-R26: Verify '关联表格' card on Project Overview -> create linked table -> jump to table -> jump back via project badge!
-  const projTablesCard = page.getByRole('region', { name: '关联表格' });
-  await projTablesCard.waitFor();
-  await projTablesCard.getByRole('button', { name: '新建表格' }).click();
-  const newProjTblDlg = page.getByRole('dialog', { name: '新建项目关联表格' });
-  await newProjTblDlg.getByLabel('表格名称').fill('版本发布验收核对表');
-  await newProjTblDlg.getByRole('button', { name: '创建并打开' }).click();
-  await page.getByRole('heading', { name: '版本发布验收核对表' }).waitFor();
-  await page.locator('.tbl-proj-badge').filter({ hasText: 'Git Stash 复核' }).click();
-  await projTablesCard.getByRole('button', { name: /版本发布验收核对表/ }).waitFor();
-  await checkNoCspViolations();
-  await page.screenshot({ path: path.join(shots, '32-m4-project-linked-tables.png') });
+  await createProject('Git Stash 复核');
+  await verifyLinkedTableDialog();
 
   await page.getByRole('tab', { name: 'Git', exact: true }).click();
   await page.getByRole('button', { name: '登记仓库' }).click();
@@ -838,6 +904,19 @@ try {
 
   await checkNoCspViolations();
   console.log('Tables & Review ca2b482 E2E smoke test passed. Screenshots saved to:', shots);
+}
+
+try {
+  await mkdir(shots, { recursive: true });
+  await launchApp('light');
+  if (process.argv.includes('--project-table-only')) {
+    await page.evaluate(() => window.reiPanel.navigation.set('projects', true));
+    await createProject('桌面工作台');
+    await verifyLinkedTableDialog();
+    console.log('Project table dialog E2E passed. Screenshots saved to:', shots);
+  } else {
+    await runTablesSmoke();
+  }
 } finally {
   if (app) await app.close().catch(() => {});
   await rm(profile, { recursive: true, force: true });

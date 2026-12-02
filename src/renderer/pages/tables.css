@@ -7,6 +7,41 @@
   background: var(--background);
 }
 
+.tbl-project-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(1440px, 92vw);
+  height: 84dvh;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--background);
+  color: var(--foreground);
+  box-shadow: var(--shadow-soft);
+  overflow: visible;
+}
+
+.tbl-project-dialog::backdrop {
+  background: rgb(0 0 0 / 32%);
+}
+
+.tbl-project-dialog > .tbl-page {
+  border-radius: inherit;
+  animation: none;
+}
+
+.tbl-project-dialog .tbl-head-top {
+  padding-right: 40px;
+}
+
+.tbl-project-close {
+  position: absolute;
+  top: 18px;
+  right: 14px;
+  z-index: 1;
+}
+
 /* Left Table Directory Sidebar */
 .tbl-sidebar {
   width: 236px;
@@ -211,6 +246,11 @@
   font-weight: 500;
   white-space: nowrap;
   transition: background-color var(--dur-fast), color var(--dur-fast);
+}
+
+.tbl-tabs-scroll :focus-visible {
+  outline: 2px solid var(--accent-foreground);
+  outline-offset: -2px;
 }
 
 .tbl-view-tab:hover {

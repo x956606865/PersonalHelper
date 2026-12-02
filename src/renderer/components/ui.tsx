@@ -101,7 +101,7 @@ export function Dialog({ title, description, children, footer, closeLabel, onClo
       if (!escapeRef.current || event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
       // Dialogs can stack (the env dialog opens its own confirmations); Esc closes only the topmost.
       if (topDialogBackdrop() !== backdrop.current) return;
-      event.stopPropagation(); dismiss.current();
+      event.preventDefault(); event.stopPropagation(); dismiss.current();
     };
     window.addEventListener('keydown', onKey, true);
     return () => { window.removeEventListener('keydown', onKey, true); previous?.focus?.(); };

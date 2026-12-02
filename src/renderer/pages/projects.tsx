@@ -16,6 +16,7 @@ import { Icon } from '../components/icon';
 import type { IconName } from '../components/icon';
 import { Dialog, LoadError, Notice, Skeleton, Spinner, useAction, useToast } from '../components/ui';
 import { NotesEditor } from '../components/notes';
+import { ProjectTableDialog } from './tables';
 import { NameDialog, ProjectTasks } from './todo';
 import { EnvPanel, TargetView, appliedState, targetStatus, useEnvApplied } from './env';
 import { ServicesPanel, serviceRunning, serviceStatus, useRuntime, useStatusWatch } from './services';
@@ -600,6 +601,7 @@ function ProjectTablesCard({
   const tablesClient = api.tables!;
   const list = useLive(() => tablesClient.list(), [tablesClient.subscribe], []);
   const [creating, setCreating] = useState(false);
+  const [openTableId, setOpenTableId] = useState<string | null>(null);
   const items = (list.data ?? []).filter((t) => t.projectId === projectId);
 
   return (
@@ -620,7 +622,8 @@ function ProjectTablesCard({
               type="button"
               className="row compact"
               style={{ width: '100%', border: 0, background: 'transparent' }}
-              onClick={() => navigate({ page: 'tables', tableId: t.id })}
+              aria-haspopup="dialog"
+              onClick={() => setOpenTableId(t.id)}
             >
               <span className="muted" style={{ display: 'flex' }}>
                 <Icon name={t.icon} size={14} />
@@ -643,8 +646,19 @@ function ProjectTablesCard({
           onClose={() => setCreating(false)}
           onSubmit={async (name) => {
             const r = await tablesClient.create({ name, projectId });
-            if (r.ok) navigate({ page: 'tables', tableId: r.value.id });
+            if (r.ok) {
+              setCreating(false);
+              setOpenTableId(r.value.id);
+            }
             return r;
+          }}
+        />
+      )}
+      {openTableId && (
+        <ProjectTableDialog tableId={openTableId} onClose={() => setOpenTableId(null)}
+          navigate={(route) => {
+            setOpenTableId(null);
+            if (route.page !== 'projects' || route.projectId !== projectId) navigate(route);
           }}
         />
       )}

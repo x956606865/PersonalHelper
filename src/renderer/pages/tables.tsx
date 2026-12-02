@@ -24,7 +24,7 @@ import { projectTableView } from '../../core/tables-projection';
 import { BUILTIN_TABLE_TEMPLATES } from '../../core/tables-templates';
 import type { Navigate } from '../app';
 import { Icon } from '../components/icon';
-import { Dialog, LoadError, Skeleton, useAction, useToast } from '../components/ui';
+import { Dialog, LoadError, Skeleton, ToastHost, useAction, useToast } from '../components/ui';
 import { api, errorText } from '../lib/bridge';
 import { useLive } from '../lib/live';
 import { TablesBoard } from './tables-board';
@@ -55,14 +55,47 @@ export interface TablesWorkspaceScope {
   primaryProjectId: string;
 }
 
+export function ProjectTableDialog({ tableId, navigate, onClose }: {
+  tableId: string;
+  navigate: Navigate;
+  onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
+
+  const close = () => {
+    dialog.current?.close();
+    onClose();
+  };
+
+  return (
+    <dialog ref={dialog} className="tbl-project-dialog" aria-label="关联表格"
+      onCancel={(event) => { event.preventDefault(); close(); }}>
+      <button type="button" className="btn btn-ghost btn-icon tbl-project-close"
+        aria-label="关闭表格" title="关闭表格" onClick={close}>
+        <Icon name="x" size={16} />
+      </button>
+      <ToastHost>
+        <TablesPage requestedTableId={tableId} navigate={navigate} onCloseTable={close} />
+      </ToastHost>
+    </dialog>
+  );
+}
+
 export function TablesPage({
   requestedTableId,
   navigate,
   workspaceScope,
+  onCloseTable,
 }: {
   requestedTableId?: string;
   navigate: Navigate;
   workspaceScope?: TablesWorkspaceScope;
+  onCloseTable?: () => void;
 }) {
   const tablesClient = api.tables!;
   const [sidebarOpen, setSidebarOpen] = useState(readSidebarOpen);
@@ -118,9 +151,10 @@ export function TablesPage({
     return all.filter((item) => item.projectId !== null && ids.has(item.projectId));
   }, [listState.data, workspaceScope]);
   const effectiveTableId = useMemo(() => {
+    if (onCloseTable) return selectedTableId;
     if (selectedTableId && summaries.some((s) => s.id === selectedTableId)) return selectedTableId;
     return summaries[0]?.id;
-  }, [selectedTableId, summaries]);
+  }, [selectedTableId, summaries, onCloseTable]);
 
   const mutationSeqRef = useRef(0);
   const [optimisticDoc, setOptimisticDoc] = useState<TableDocument | null>(null);
@@ -486,7 +520,7 @@ export function TablesPage({
 
   return (
     <div className="page flush tbl-page">
-      {sidebarOpen && (
+      {!onCloseTable && sidebarOpen && (
         <aside className="tbl-sidebar" aria-label="表格目录">
           <div className="tbl-side-head">
             <span className="tbl-side-heading">表格空间</span>
@@ -572,9 +606,9 @@ export function TablesPage({
           <div className="tbl-pad"><Skeleton rows={4} /></div>
         )}
 
-        {listState.data && summaries.length === 0 && (
+        {!onCloseTable && listState.data && summaries.length === 0 && (
           <div className="tbl-empty-state">
-            {!sidebarOpen && (
+            {!onCloseTable && !sidebarOpen && (
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
@@ -594,12 +628,13 @@ export function TablesPage({
           </div>
         )}
 
+        {docState.error && <LoadError message={errorText(docState.error)} onRetry={docState.reload} />}
         {doc && activeView && projection && (
           <>
             <header className="tbl-head">
               <div className="tbl-head-top">
                 <div className="tbl-title-group">
-                  {!sidebarOpen && (
+                  {!onCloseTable && !sidebarOpen && (
                     <button
                       type="button"
                       className="btn btn-ghost btn-icon btn-sm subtle"
@@ -1059,8 +1094,9 @@ export function TablesPage({
                 className="btn btn-danger"
                 onClick={() => {
                   const id = deletingTable.id;
-                  void run('delTable', () => tablesClient.remove(id), { success: '已删除表格' }).then(() => {
+                  void run('delTable', () => tablesClient.remove(id), { success: '已删除表格' }).then((result) => {
                     setDeletingTable(null);
+                    if (result !== undefined) onCloseTable?.();
                   });
                 }}
               >
