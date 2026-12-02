@@ -379,7 +379,7 @@ function TextFieldEditor({ markdown, label, onSave, onCancel }: {
   };
   return (
     <div className="tbl-text-field-editor" onKeyDownCapture={event => {
-      if (event.nativeEvent.isComposing) return;
+      if (!event.currentTarget.contains(event.target as Node) || event.nativeEvent.isComposing) return;
       if ((event.metaKey || event.ctrlKey) && (event.key === 'Enter' || event.key.toLowerCase() === 's')) {
         event.preventDefault();
         event.stopPropagation();

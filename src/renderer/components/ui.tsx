@@ -66,7 +66,8 @@ export function useAction() {
 }
 
 export function topDialogBackdrop() {
-  return Array.from(document.querySelectorAll<HTMLElement>('.dialog-backdrop:not(.leaving)')).reverse().find(node=>node.checkVisibility());
+  const scope = Array.from(document.querySelectorAll('dialog:modal')).at(-1) ?? document;
+  return Array.from(scope.querySelectorAll<HTMLElement>('.dialog-backdrop:not(.leaving)')).reverse().find(node=>node.checkVisibility());
 }
 
 export function Dialog({ title, description, children, footer, closeLabel, onClose, onDismiss = onClose, headerAction, wide, escapeCloses=true }: {

@@ -211,6 +211,7 @@ export function EventDialog({ onClose, zone, date, event }: { onClose: () => voi
       <ProjectSelect id="event-project" value={projectId} onChange={setProjectId} projects={projects.data?.items ?? []} />
     </div>
     <section className="field event-body" aria-labelledby="event-body-label" inert={saving} onKeyDownCapture={e => {
+      if (!e.currentTarget.contains(e.target as Node)) return;
       if (!e.nativeEvent.isComposing && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault(); e.stopPropagation(); void submit();
       }

@@ -62,7 +62,7 @@ try {
   await editor.waitFor();
   assert.equal(await editor.evaluate(el => document.activeElement === el), true);
   const toolbar = page.locator('.vditor-toolbar');
-  assert.equal(await toolbar.getByRole('button').count(), 9);
+  await toolbar.getByRole('button', { name: '插入表格引用' }).waitFor();
   assert.ok(await toolbar.locator('svg').first().evaluate(el => parseFloat(getComputedStyle(el).strokeWidth) > 0));
   assert.equal(await editor.locator('blockquote').evaluate(el => getComputedStyle(el, '::before').content), 'none');
   await page.screenshot({ path: path.join(shots, 'editing.png'), animations: 'disabled' });

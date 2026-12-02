@@ -30,6 +30,7 @@ export function NotesEditor({ markdown, attachments, placeholder, onSave, onAddF
     } finally { setSaving(false); }
   };
   return <div onKeyDownCapture={e => {
+    if (!e.currentTarget.contains(e.target as Node)) return;
     if (editing && !e.nativeEvent.isComposing && e.key.toLowerCase() === 's' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault(); e.stopPropagation(); void save();
     }

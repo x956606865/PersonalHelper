@@ -92,6 +92,6 @@
 .event-body .rich-md-reader { max-height: 33vh; }
 
 .detail-col { --rich-md-inset: 16px; }
-.detail-col .rich-md-editor .vditor-toolbar { flex-wrap: nowrap; padding-inline: 6px !important; }
-.detail-col .vditor-toolbar__item { min-width: 0; flex: 0 1 30px; }
-.detail-col .vditor-toolbar__item > button { width: 100%; }
+:is(.detail-col,.tbl-drawer) .rich-md-editor .vditor-toolbar { flex-wrap: nowrap; padding-inline: 6px !important; }
+:is(.detail-col,.tbl-drawer) .vditor-toolbar__item { min-width: 0; flex: 0 1 30px; }
+:is(.detail-col,.tbl-drawer) .vditor-toolbar__item > button { width: 100%; }

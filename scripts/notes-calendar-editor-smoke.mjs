@@ -1,3 +1,4 @@
+import { seedReference, insertReference, checkReference } from './table-reference-fixture.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -20,7 +21,7 @@ const app = await _electron.launch({
 try {
   const page = await app.firstWindow();
   const errors = [];
-  page.on('pageerror', e => errors.push(e.message));
+  page.on('pageerror', e => { errors.push(e.message); console.error(e.stack); });
   page.setDefaultTimeout(10000);
   const win = await app.browserWindow(page);
   await win.evaluate(w => w.setContentSize(1360, 960));
@@ -55,6 +56,7 @@ try {
       };
     }, path.resolve('src/renderer/logo.png'));
   }
+  const source = await seedReference(page);
   async function testNote(label, section, prefix) {
     const reader = section.locator('.rich-md-reader');
     await reader.getByRole('heading', { name: '评审提纲' }).waitFor();
@@ -65,7 +67,7 @@ try {
     await editor.waitFor();
     await screenshot(prefix + '-editing', section);
     const tools = section.locator('.vditor-toolbar').getByRole('button');
-    assert.equal(await tools.count(), 9);
+    assert.equal(await tools.count(), 10);
     assert.equal((await tools.first().boundingBox()).y, (await tools.last().boundingBox()).y);
     await editor.locator('p').first().click();
     await page.keyboard.insertText('待舍弃');
@@ -78,9 +80,14 @@ try {
     await button('添加附件', section).click();
     await button('插入正文：logo.png', section).click();
     await editor.locator('img[src^="reipanel-asset:"]').waitFor();
+    await editor.locator('p').first().click();
+    await editor.press('End');
+    await insertReference(page, section, source);
+    await checkReference(section);
     await editor.press(saveKey);
     await reader.getByText(/已复核/).first().waitFor();
     await reader.getByRole('img', { name: 'logo.png' }).waitFor();
+    await screenshot(prefix + '-reference', await checkReference(reader));
     assert.ok(await reader.locator('img').evaluate(async el => { await el.decode(); return el.naturalWidth > 0; }));
   }
   await button('待办').click();
@@ -108,9 +115,19 @@ try {
   await input.locator('p').first().click();
   await page.keyboard.press('End');
   await page.keyboard.insertText('仅本次补充。');
+  await insertReference(page, body, source);
+  await checkReference(body);
   await screenshot('event-editing', dialog);
   await button('预览', body).click();
   await body.locator('.rich-md-reader').getByText(/仅本次补充/).waitFor();
+  const eventRef = await checkReference(body);
+  await screenshot('event-reference', eventRef);
+  await eventRef.getByRole('button', { name: '验收清单' }).click();
+  const original = page.getByRole('dialog', { name: '关联表格' });
+  await original.getByRole('heading', { name: '验收清单' }).waitFor();
+  await page.keyboard.press('Escape');
+  await original.waitFor({ state: 'hidden' });
+  await dialog.waitFor();
   await button('编辑', body).click();
   await button('删除', dialog).click();
   await button('先不删').click();

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type ComponentProps } from 'react';
+import { useContext, useEffect, useMemo, useState, type ComponentProps } from 'react';
+import { parseTableReference, referenceLanguage, TableReferenceCard, TableReferenceContext } from './table-reference';
 import { Icon } from './icon';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -22,7 +23,19 @@ export function RichMarkdownView({ markdown, onOpenLink, onOpenAttachment, previ
   markdown: string; onOpenLink: (url: string) => void; onOpenAttachment?: (id: string) => void;
   previewImage?: PreviewImage;
 }) {
+  const tableReferences = useContext(TableReferenceContext);
+  const pre = useMemo<Components['pre']>(() => ({ node, children }) => {
+    const code = node?.children[0];
+    if (tableReferences && code?.type === 'element' && code.tagName === 'code'
+      && Array.isArray(code.properties.className) && code.properties.className.includes('language-' + referenceLanguage)) {
+      const source = code.children[0];
+      const ref = source?.type === 'text' && parseTableReference(source.value);
+      if (ref) return <TableReferenceCard reference={ref} tools={tableReferences} />;
+    }
+    return <pre>{children}</pre>;
+  }, [tableReferences]);
   const components = useMemo<Components>(() => ({
+    pre,
     a: ({ href, children }) => href ? <a href={href} onClick={e => {
       e.preventDefault();
       if (href.startsWith('attachment:')) onOpenAttachment?.(href.slice(11));
@@ -31,7 +44,7 @@ export function RichMarkdownView({ markdown, onOpenLink, onOpenAttachment, previ
     img: ({ src, alt }) => typeof src === 'string' && src.startsWith('attachment:') && previewImage
       ? <AttachmentImage key={src} id={src.slice(11)} alt={alt || '附件图片'} preview={previewImage} /> : <span>{alt}</span>,
     table: ({ children }) => <div className="rich-md-table"><table>{children}</table></div>,
-  }), [onOpenAttachment, onOpenLink, previewImage]);
+  }), [onOpenAttachment, onOpenLink, previewImage, pre]);
   return <div className="rich-md rich-md-reader" data-selectable>
     <Markdown remarkPlugins={plugins} urlTransform={allowedUrl} components={components} skipHtml>{markdown}</Markdown>
   </div>;

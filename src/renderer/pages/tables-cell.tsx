@@ -1,3 +1,4 @@
+import { tableTextSummary } from '../../core/table-text-summary';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { newTableEntityId, tagColors } from '../../contracts/tables';
 import type {
@@ -243,12 +244,7 @@ export function CellDisplay({
     );
   }
 
-  const textStr = String(value);
-  const summary = textStr
-    .replace(/^\s{0,3}(?:#{1,6}|>|[-+*](?: \[[ xX]\])?|\d+[.)])\s+/gm, '')
-    .replace(/!?\[([^\]\n]+)\]\([^\s)]+\)/g, '$1')
-    .replace(/(\*\*|__|~~|`)([^\n]+?)\1/g, '$2')
-    .replace(/\s+/g, ' ').trim();
+  const summary = tableTextSummary(String(value));
   return (
     <div className="tbl-cell-inline">
       <span className="tbl-cell-text ellipsis">{summary}</span>

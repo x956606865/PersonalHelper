@@ -1,6 +1,9 @@
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import { useContext, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import type { PreviewImage } from './rich-markdown-view';
 import type Vditor from 'vditor';
+import { createPortal, flushSync } from 'react-dom';
+import { TableReferencePicker, TableReferenceContext } from './table-reference';
+import { bindTableReferences, caretInEditor, insertReference } from './table-reference-ir';
 import './rich-markdown.css';
 
 declare global { interface Window { Vditor: typeof Vditor } }
@@ -81,10 +84,12 @@ export interface MarkdownEditorHandle {
 export function RichMarkdownEditor({ initialValue, placeholder, label, previewImage, autoFocus = true, ref }: {
   initialValue: string; placeholder: string; label: string; autoFocus?: boolean; previewImage?: PreviewImage; ref?: Ref<MarkdownEditorHandle>;
 }) {
+  const tableReferences = useContext(TableReferenceContext);
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<Vditor | null>(null);
   // One mount is one editing session. Parent rerenders must preserve its selection and undo history.
-  const session = useRef({ initialValue, placeholder, label, previewImage, autoFocus }).current;
+  const session = useRef({ initialValue, placeholder, label, previewImage, autoFocus, tableReferences }).current;
+  const [insertion, setInsertion] = useState<Range | null>(null);
   const normalized = useRef('');
   const [status, setStatus] = useState<'loading' | 'ready' | 'fallback'>('loading');
   const fallback = useRef<HTMLTextAreaElement>(null);
@@ -110,11 +115,17 @@ export function RichMarkdownEditor({ initialValue, placeholder, label, previewIm
     let mounted = true;
     let instance: Vditor | undefined;
     let images: MutationObserver | undefined;
+    let disposeTables: (() => void) | undefined;
     void loadEditor().then(Editor => {
       if (!mounted || !host.current) return;
       instance = new Editor(host.current, {
         value: session.initialValue, mode: 'ir', lang: 'zh_CN', i18n: window.VditorI18n, icon: undefined,
-        cdn: './vditor', cache: { enable: false }, toolbar, placeholder: session.placeholder,
+        cdn: './vditor', cache: { enable: false },
+        toolbar: session.tableReferences ? [...toolbar, {
+          name: 'table-reference', tip: '插入表格引用', tipPosition: 'nw',
+          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 19H3V4h16v7M3 9h16M8 9v10m7-3 3-3a2 2 0 0 1 3 3l-3 3m0-3-3 3a2 2 0 0 1-3-3l2-2"/></svg>',
+          click: () => { if (instance) setInsertion(caretInEditor(instance)); },
+        }] : toolbar, placeholder: session.placeholder,
         link: { isOpen: false }, image: { isPreview: false },
         preview: { mode: 'editor', actions: [], theme: { current: '' }, hljs: { enable: false },
           markdown: { sanitize: true, callout: false, inlineMath: false, codeBlockPreview: false, mathBlockPreview: false } },
@@ -124,6 +135,7 @@ export function RichMarkdownEditor({ initialValue, placeholder, label, previewIm
           editor.current = instance;
           normalized.current = instance.getValue();
           const input = instance.vditor.ir!.element;
+          if (session.tableReferences) disposeTables = bindTableReferences(instance, session.tableReferences);
           if (session.previewImage) images = bindAttachmentImages(input, session.previewImage);
           input.setAttribute('role', 'textbox');
           input.setAttribute('aria-label', session.label);
@@ -136,6 +148,7 @@ export function RichMarkdownEditor({ initialValue, placeholder, label, previewIm
     return () => {
       mounted = false;
       images?.disconnect();
+      disposeTables?.();
       if (editor.current) {
         window.clearTimeout(editor.current.vditor.ir?.processTimeoutId);
         editor.current.destroy();
@@ -148,7 +161,22 @@ export function RichMarkdownEditor({ initialValue, placeholder, label, previewIm
     <textarea ref={fallback} className="textarea" aria-label={label} defaultValue={session.initialValue} autoFocus={session.autoFocus} />
   </>;
   return <div className="rich-md rich-md-editor" aria-busy={status === 'loading'}>
-    <div ref={host} />
+    <div ref={host} onMouseDownCapture={e => {
+      // Moving focus to the toolbar can scroll a narrow detail pane before mouseup.
+      if (e.target instanceof Element && e.target.closest('button[data-type="table-reference"]')) e.preventDefault();
+    }} />
+    {insertion && tableReferences && createPortal(<TableReferencePicker client={tableReferences.client}
+      onClose={() => {
+        flushSync(() => setInsertion(null));
+        editor.current?.focus();
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(insertion);
+      }}
+      onInsert={reference => {
+        flushSync(() => setInsertion(null));
+        if (editor.current) insertReference(editor.current, insertion, reference);
+      }} />, host.current?.closest('dialog:modal') ?? document.body)}
     {status === 'loading' && <span className="rich-md-loading" role="status">正在打开编辑器…</span>}
   </div>;
 }

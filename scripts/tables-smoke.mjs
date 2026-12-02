@@ -1,3 +1,4 @@
+import { seedReference, insertReference, checkReference } from './table-reference-fixture.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -143,6 +144,7 @@ async function verifyTextFieldDrawer() {
   const drawer = page.getByRole('complementary', { name: '行详情' });
   const field = drawer.getByRole('group', { name: '简注', exact: true });
   const editor = field.getByRole('textbox', { name: '编辑 简注' });
+  const source = await seedReference(page);
   const height = (await row.boundingBox()).height;
   const markdown = [
     '## 家庭相册归档', '',
@@ -154,7 +156,9 @@ async function verifyTextFieldDrawer() {
   await cell.dblclick();
   await editor.waitFor();
   assert.equal(await editor.evaluate(el => document.activeElement === el), true);
-  assert.equal(await field.locator('.vditor-toolbar').getByRole('button').count(), 9);
+  const toolbar = field.locator('.vditor-toolbar').getByRole('button');
+  assert.equal(await toolbar.count(), 10);
+  assert.equal((await toolbar.first().boundingBox()).y, (await toolbar.last().boundingBox()).y);
   await editor.press('Meta+a');
   await editor.evaluate((el, text) => {
     const data = new DataTransfer();
@@ -162,19 +166,26 @@ async function verifyTextFieldDrawer() {
     el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }));
   }, markdown);
   await editor.locator('h2').getByText('家庭相册归档', { exact: false }).first().waitFor();
+  await editor.locator('p').filter({ hasText: '按年份整理' }).evaluate(p => {
+    p.closest('[contenteditable=true]').focus();
+    window.getSelection().collapse(p, p.childNodes.length);
+  });
+  await insertReference(page, field, source);
+  await checkReference(field);
   await editor.press('Meta+Enter');
   const reader = field.locator('.rich-md-reader');
   await reader.getByRole('heading', { name: '家庭相册归档' }).waitFor();
   assert.equal(await reader.locator('strong').textContent(), '原始照片');
   assert.equal(await reader.getByRole('checkbox').count(), 2);
   await reader.getByRole('cell', { name: '每月' }).waitFor();
-  await reader.scrollIntoViewIfNeeded();
+  await (await checkReference(reader)).scrollIntoViewIfNeeded();
   await page.mouse.move(12, 20);
   await page.screenshot({ path: path.join(shots, 'text-field-reading.png'), animations: 'disabled' });
 
   await field.getByRole('button', { name: '编辑' }).click();
   await editor.waitFor();
   await field.getByRole('button', { name: '保存' }).scrollIntoViewIfNeeded();
+  await page.mouse.move(12, 20);
   await page.screenshot({ path: path.join(shots, 'text-field-editing.png'), animations: 'disabled' });
   await editor.press('Meta+a');
   await page.keyboard.insertText('临时草稿');
@@ -184,6 +195,8 @@ async function verifyTextFieldDrawer() {
   const summary = cell.locator('.tbl-cell-text');
   await summary.scrollIntoViewIfNeeded();
   assert.match(await summary.innerText(), /^家庭相册归档 保留 原始照片/);
+  assert.match(await summary.innerText(), /表格引用/);
+  assert.ok(!(await summary.innerText()).includes(source.table));
   assert.equal(await summary.evaluate(el => getComputedStyle(el).whiteSpace === 'nowrap'
     && getComputedStyle(el).textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth), true);
   assert.equal((await row.boundingBox()).height, height);

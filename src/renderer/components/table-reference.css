@@ -1,0 +1,30 @@
+.table-reference { min-width: 0; margin: 10px 0; overflow: hidden; background: var(--card); border: 1px solid var(--border); border-radius: 10px; color: var(--foreground); font: 13px/1.4 var(--font-sans); text-align: left; }
+.ref-head, .ref-footer { display: flex; align-items: center; gap: 8px; padding: 6px 10px; }
+.ref-head { min-height: 34px; box-sizing: border-box; }
+.ref-head > svg { flex: none; color: var(--muted-foreground); }
+.ref-title, .ref-icon { appearance: none; border: 0; color: inherit; background: transparent; border-radius: 5px; cursor: pointer; }
+.ref-title, .ref-view { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ref-title { font: inherit; font-weight: 650; padding: 2px 4px; text-align: left; }
+.ref-view, .ref-footer, .ref-message { color: var(--muted-foreground); font-size: 12px; }
+.ref-icon { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; transition: background 120ms; }
+.ref-icon:disabled { opacity: .32; cursor: default; }
+.table-reference button:enabled:hover { background: var(--muted); }
+.table-reference button:focus-visible { outline: 2px solid var(--field-focus-border); outline-offset: -2px; }
+.ref-remove { margin-left: auto; }
+.ref-scroll { overflow-x: auto; }
+.table-reference .ref-grid { width: 100%; margin: 0; border-collapse: collapse; font: inherit; }
+.table-reference .ref-grid :is(th,td) { height: 30px; padding: 0 10px; box-sizing: border-box; border: 0; border-top: 1px solid var(--border); text-align: left; }
+.table-reference .ref-grid th { background: var(--muted); font-size: 12px; font-weight: 550; }
+.ref-grid :is(td,th) > span { display: block; width: 118px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ref-grid :is(td,th):first-child > span { width: 150px; }
+.ref-footer { border-top: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.ref-footer > :first-child { margin-right: auto; }
+.ref-page { min-width: 34px; text-align: center; }
+.ref-message { padding: 12px; }
+.ref-picker, .ref-picker-fields { display: grid; gap: 14px; }
+.ref-picker-fields { grid-template-columns: minmax(0, 1fr) 100px; }
+.ref-picker .dialog-foot { margin-top: 0; }
+.rich-md-editor [data-type="code-block"]:has(> .ref-host) > :not(.ref-host) { display: none !important; }
+.rich-md-editor [data-type="code-block"]:has(> .ref-host)::before,
+.rich-md-editor [data-type="code-block"]:has(> .ref-host)::after { content: none; }
+.ref-host { display: block; cursor: default; }

@@ -30,7 +30,8 @@ import { PinboardPage } from './pages/pinboard';
 import { ProjectsPage } from './pages/projects';
 import { RssPage } from './pages/rss';
 import { SettingsPage } from './pages/settings';
-import { TablesPage } from './pages/tables';
+import { TableReferenceContext } from './components/table-reference';
+import { ProjectTableDialog, TablesPage } from './pages/tables';
 import {
   GLOBAL_TERMINAL_SCOPE,
   TerminalPage,
@@ -223,6 +224,10 @@ function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | n
     };
   }, [inWorkspace, resolvedWorkspace, wsProjectIdsKey, wsDirectoriesState.data, sshHosts]);
 
+  const [referenceTables, setReferenceTables] = useState<string[]>([]);
+  const referenceTools = useMemo(() => api.tables && ({
+    client: api.tables, openTable: (id: string) => setReferenceTables(stack => [...stack, id]),
+  }), []);
   const [accessProfile, setAccessProfile] = useState<string>();
   const [accessTarget, setAccessTarget] = useState<{ id: string }>();
   useEffect(
@@ -410,7 +415,7 @@ function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | n
   );
 
   return (
-    <>
+    <TableReferenceContext.Provider value={referenceTools}>
       <div className="shell" inert={Boolean(reload)}>
         <WorkspaceRail
           mode={inWorkspace ? 'workspace' : 'feature'}
@@ -621,8 +626,11 @@ function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | n
           }}
         />
       )}
+      {referenceTables.map((id, i) => <ProjectTableDialog key={i + ':' + id} tableId={id}
+        onClose={() => setReferenceTables(stack => stack.slice(0, i))}
+        navigate={route => { setReferenceTables([]); navigate(route); }} />)}
       {reload && <TerminalReloadDialog request={reload} cancel={cancelReload} />}
-    </>
+    </TableReferenceContext.Provider>
   );
 }
 
