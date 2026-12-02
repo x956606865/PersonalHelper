@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { newTaskId } from '../../contracts/result';
+import { useCallback, useRef, useState } from 'react';
+import { newTaskId, success } from '../../contracts/result';
 import { projectCategories } from '../../contracts/organization';
 import type { Project } from '../../contracts/organization';
 import type { CalendarEventSummary, CalendarEventTime } from '../../contracts/calendar-events';
@@ -8,7 +8,9 @@ import type { TaskDate } from '../../contracts/task-dates';
 import { api, errorText } from '../lib/bridge';
 import { useLive } from '../lib/live';
 import { buildTaskDate, eventRecurrenceLabel, eventTimes, localInstant } from '../lib/time';
-import { Dialog, Notice, Spinner, useToast } from './ui';
+import { MarkdownReadingField } from './rich-markdown-view';
+import { RichMarkdownEditor, type MarkdownEditorHandle } from './rich-markdown-editor';
+import { Dialog, LoadError, Notice, Skeleton, Spinner, useToast } from './ui';
 
 export function useProjects(status: 'active' | 'all' = 'active') {
   return useLive(() => api.projects.list({ status, limit: 200 }), [(l) => api.projects.subscribe(l)], [status]);
@@ -104,22 +106,27 @@ export function EventDialog({ onClose, zone, date, event }: { onClose: () => voi
   const [startTime, setStartTime] = useState(initial?.start ?? '09:00');
   const [endTime, setEndTime] = useState(initial?.end ?? '10:00');
   const [projectId, setProjectId] = useState<string | null>(event?.projectId ?? null);
-  const [markdown, setMarkdown] = useState('');
+  const body = useLive(async () => {
+    if (!event) return success('');
+    const result = await api.calendarEvents.get({ id: event.id, occurrence: event.recurrence?.occurrence ?? undefined });
+    return result.ok ? success(result.value.markdown) : result;
+  }, [], [event]);
+  const [draft, setDraft] = useState<string>();
+  const [editingBody, setEditingBody] = useState(!event);
+  const editor = useRef<MarkdownEditorHandle>(null);
+  const markdown = draft ?? body.data ?? '';
+  const eventId = event?.id;
+  const previewImage = useCallback(async (imageId: string) => {
+    if (!eventId) return undefined;
+    const result = await api.calendarEvents.getPreview({ eventId, imageId });
+    return result.ok ? result.value.url : undefined;
+  }, [eventId]);
   const recurring = !!event?.recurrence?.occurrence;
   const [scope, setScope] = useState<Scope>('this');
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [id] = useState(newTaskId);
-
-  // Markdown lives only on the full record; load it once for editing.
-  useEffect(() => {
-    if (!event) return;
-    let active = true;
-    void api.calendarEvents.get({ id: event.id, ...(event.recurrence?.occurrence ? { occurrence: event.recurrence.occurrence } : {}) })
-      .then((r) => { if (active && r.ok) setMarkdown(r.value.markdown); });
-    return () => { active = false; };
-  }, [event]);
 
   const buildTime = (): CalendarEventTime | string => {
     if (allDay) return endDate < startDate ? '结束日期不能早于开始日期。' : { kind: 'all-day', startDate, endDate };
@@ -135,17 +142,19 @@ export function EventDialog({ onClose, zone, date, event }: { onClose: () => voi
   };
 
   const submit = async () => {
+    if (saving || (event && body.data === undefined)) return;
+    const content = editor.current?.getMarkdown() ?? markdown;
     if (!title.trim()) { setError('请输入日程标题。'); return; }
     const time = buildTime();
     if (typeof time === 'string') { setError(time); return; }
     setSaving(true);
     let result;
-    if (!event) result = await api.calendarEvents.create({ id, title: title.trim(), time, projectId, markdown });
+    if (!event) result = await api.calendarEvents.create({ id, title: title.trim(), time, projectId, markdown: content });
     else {
       const revision = await freshRevision();
       if (typeof revision === 'string') { setSaving(false); setError(revision); return; }
       result = await api.calendarEvents.update({ id: event.id, expectedRevision: revision, ...(target() ? { target: target()! } : {}),
-        changes: { title: title.trim(), time, projectId, markdown } });
+        changes: { title: title.trim(), time, projectId, ...(content !== body.data ? { markdown: content } : {}) } });
     }
     setSaving(false);
     if (!result.ok) { setError(errorText(result.error)); return; }
@@ -172,9 +181,9 @@ export function EventDialog({ onClose, zone, date, event }: { onClose: () => voi
   return <Dialog title={event ? '编辑日程' : '新建日程'} wide
     description={event?.recurrence?.rule ? `重复日程 · ${eventRecurrenceLabel(event.recurrence.rule)}` : undefined}
     onClose={onClose} footer={<>
-      {event && <button type="button" className="btn btn-danger" style={{ marginRight: 'auto' }} onClick={() => setConfirmDelete(true)}>删除</button>}
+      {event && <button type="button" className="btn btn-danger" style={{ marginRight: 'auto' }} onClick={() => { if (editor.current) setDraft(editor.current.getMarkdown()); setConfirmDelete(true); }}>删除</button>}
       <button type="button" className="btn btn-ghost" data-close onClick={onClose}>取消</button>
-      <button type="button" className="btn btn-primary" disabled={saving} onClick={() => void submit()}>{saving && <Spinner />}{event ? '保存' : '添加日程'}</button>
+      <button type="button" className="btn btn-primary" disabled={saving || (!!event && body.data === undefined)} onClick={() => void submit()}>{saving && <Spinner />}{event ? '保存' : '添加日程'}</button>
     </>}>
     <div className="field">
       <label className="field-label" htmlFor="event-title">标题</label>
@@ -201,10 +210,25 @@ export function EventDialog({ onClose, zone, date, event }: { onClose: () => voi
       <label className="field-label" htmlFor="event-project">项目</label>
       <ProjectSelect id="event-project" value={projectId} onChange={setProjectId} projects={projects.data?.items ?? []} />
     </div>
-    <div className="field">
-      <label className="field-label" htmlFor="event-notes">备注</label>
-      <textarea id="event-notes" className="textarea" style={{ minHeight: 88 }} value={markdown} onChange={(e) => setMarkdown(e.target.value)} placeholder="支持 Markdown 和链接" />
-    </div>
+    <section className="field event-body" aria-labelledby="event-body-label" inert={saving} onKeyDownCapture={e => {
+      if (!e.nativeEvent.isComposing && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault(); e.stopPropagation(); void submit();
+      }
+    }}>
+      <div className="title-row">
+        <span id="event-body-label" className="field-label grow">日程正文</span>
+        {editingBody && <button type="button" className="btn btn-xs btn-ghost" onClick={() => {
+          setDraft(editor.current?.getMarkdown() ?? markdown); setEditingBody(false);
+        }}>预览</button>}
+      </div>
+      {body.error ? <LoadError message={errorText(body.error)} onRetry={body.reload} />
+        : event && body.data === undefined ? <Skeleton rows={2} />
+        : editingBody ? <RichMarkdownEditor ref={editor} initialValue={markdown} label="日程正文" placeholder="开始写作…"
+          autoFocus={!!event || draft !== undefined} previewImage={previewImage} />
+        : <MarkdownReadingField markdown={markdown} placeholder="写下日程安排…" onEdit={() => setEditingBody(true)}
+          previewImage={previewImage} onOpenLink={url => void api.calendarEvents.openLink({ url })}
+          onOpenAttachment={imageId => { if (eventId) void api.calendarEvents.revealImage({ eventId, imageId }); }} />}
+    </section>
     {recurring && <div className="field">
       <span className="field-label">修改范围</span>
       <div className="segmented" role="group" aria-label="修改范围">

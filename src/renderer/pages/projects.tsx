@@ -1,5 +1,5 @@
 import { usePageEnabled } from '../lib/navigation';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Temporal } from '@js-temporal/polyfill';
 import { newProjectId, projectCategories } from '../../contracts/organization';
@@ -507,6 +507,7 @@ function Overview({ project, zone, onOpenDocs, navigate }: { project: Project; z
   const o = overview.data;
   const ms = [...(milestones.data?.items ?? [])].sort((a, b) => (a.targetDate ?? '9999').localeCompare(b.targetDate ?? '9999'));
   const owner: ContentOwner = { kind: 'project', id: project.id };
+  const previewImage = useProjectImagePreview('project', project.id);
   return <>
     <div className="stat-grid">
       {([['未完成任务', o?.tasks.open], ['已完成任务', o?.tasks.completed], ['已达成里程碑', o ? `${o.milestones.achieved}` : undefined]] as const).map(([label, value], i) =>
@@ -547,7 +548,7 @@ function Overview({ project, zone, onOpenDocs, navigate }: { project: Project; z
         </section>
         <section className="card-soft" aria-labelledby="h-desc">
           <div className="card-head"><h2 id="h-desc" className="card-title">项目说明</h2></div>
-          {note.data ? <NotesEditor markdown={note.data.markdown} attachments={note.data.attachments} placeholder="写下这个项目的目标、范围和下一步"
+          {note.data ? <NotesEditor label="项目备注" previewImage={previewImage} markdown={note.data.markdown} attachments={note.data.attachments} placeholder="写下这个项目的目标、范围和下一步"
             onOpenLink={(url) => void api.projectContent.openLink({ url })}
             onOpenAttachment={(attachmentId) => void api.projectContent.revealAttachment({ owner, attachmentId })}
             onSave={async (markdown, removeAttachmentIds) => {
@@ -742,12 +743,20 @@ function Documents({ projectId, zone }: { projectId: string; zone: string }) {
   </div>;
 }
 
+export function useProjectImagePreview(kind: ContentOwner['kind'], id: string) {
+  return useCallback(async (attachmentId: string) => {
+    const result = await api.projectContent.getPreview({ owner: { kind, id }, attachmentId });
+    return result.ok ? result.value.url : undefined;
+  }, [kind, id]);
+}
+
 export function DocumentView({ id, onDeleted, zone }: { id: string; onDeleted: () => void; zone: string }) {
   const doc = useLive(() => api.projectContent.getDocument({ id }), [(l) => api.projectContent.subscribe(l)], [id]);
   const toast = useToast();
   const { run, pending } = useAction();
   const [title, setTitle] = useState<string>();
   const [confirm, setConfirm] = useState(false);
+  const previewImage = useProjectImagePreview('document', id);
   const d = doc.data;
   if (!d) return doc.error ? <LoadError message={errorText(doc.error)} onRetry={doc.reload} /> : <Skeleton rows={3} />;
   const owner: ContentOwner = { kind: 'document', id };
@@ -761,7 +770,7 @@ export function DocumentView({ id, onDeleted, zone }: { id: string; onDeleted: (
       <button type="button" className="btn btn-sm btn-danger" onClick={() => setConfirm(true)}><Icon name="trash" size={14} />删除</button>
     </div>
     <p className="caption muted num">更新于 {updated.month} 月 {updated.day} 日 {updated.toPlainTime().toString({ smallestUnit: 'minute' })} · 不保留历史版本</p>
-    <NotesEditor markdown={d.markdown} attachments={d.attachments} placeholder="还没有内容，点右上角的笔开始写" startEditing={!d.markdown}
+    <NotesEditor label="文档正文" previewImage={previewImage} markdown={d.markdown} attachments={d.attachments} placeholder="还没有内容，点右上角的笔开始写" startEditing={!d.markdown}
       onOpenLink={(url) => void api.projectContent.openLink({ url })}
       onOpenAttachment={(attachmentId) => void api.projectContent.revealAttachment({ owner, attachmentId })}
       onSave={async (markdown, removeAttachmentIds) => {

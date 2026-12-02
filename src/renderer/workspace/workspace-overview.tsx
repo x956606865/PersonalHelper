@@ -13,7 +13,7 @@ import { api, errorText } from '../lib/bridge';
 import { useLive } from '../lib/live';
 import { daysBetween, relativeDay, todayIn } from '../lib/time';
 import { ProjectLinksSection } from '../pages/project-links';
-import { importFiles, MilestoneDialog, ProjectStatus, updatedLabel } from '../pages/projects';
+import { importFiles, MilestoneDialog, ProjectStatus, updatedLabel, useProjectImagePreview } from '../pages/projects';
 import { SubprojectTargetSelect } from './workspace-subproject-bar';
 
 export function WorkspaceOverview({
@@ -135,6 +135,7 @@ export function WorkspaceOverview({
     [(l) => api.projects.subscribe(l)],
     [effectiveNoteProject.id],
   );
+  const previewImage = useProjectImagePreview('project', effectiveNoteProject.id);
   const noteOwner: ContentOwner = { kind: 'project', id: effectiveNoteProject.id };
 
   const totals = statsState.data;
@@ -355,9 +356,11 @@ export function WorkspaceOverview({
                   onChange={setNoteProjectId}
                 />
               </div>
-              {noteState.data ? (
+              {noteState.data?.projectId === effectiveNoteProject.id ? (
                 <NotesEditor
                   key={effectiveNoteProject.id}
+                  label="项目备注"
+                  previewImage={previewImage}
                   markdown={noteState.data.markdown}
                   attachments={noteState.data.attachments}
                   placeholder="记录这个项目的目标、架构约定和下一步安排"

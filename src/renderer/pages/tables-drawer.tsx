@@ -4,6 +4,8 @@ import type { TableColumn, TableCommand, TableDocument, TableRow } from '../../c
 import { evaluateFormulaForRow } from '../../core/tables-formula';
 import { Icon } from '../components/icon';
 import { Dialog } from '../components/ui';
+import { RichMarkdownEditor, type MarkdownEditorHandle } from '../components/rich-markdown-editor';
+import { MarkdownReadingField } from '../components/rich-markdown-view';
 import { CellDisplay, CellInlineEditor } from './tables-cell';
 
 export interface LongTextModalRequest {
@@ -17,6 +19,8 @@ export interface LongTextModalRequest {
 export function TablesDrawer({
   doc,
   row,
+  editingFieldId,
+  onEditField,
   onClose,
   onSelectRow,
   onCommand,
@@ -26,9 +30,11 @@ export function TablesDrawer({
 }: {
   doc: TableDocument;
   row: TableRow;
+  editingFieldId?: string;
+  onEditField: (id?: string) => void;
   onClose: () => void;
   onSelectRow: (rowId: string) => void;
-  onCommand: (cmd: TableCommand) => void;
+  onCommand: (cmd: TableCommand) => boolean;
   onOpenLink: (url: string) => void;
   onOpenLongText?: (req: LongTextModalRequest) => void;
   onSendRowToToday?: (rowId: string) => void;
@@ -36,13 +42,11 @@ export function TablesDrawer({
   const [titleDraft, setTitleDraft] = useState(row.title);
   const [noteDraft, setNoteDraft] = useState(row.note);
   const [noteMode, setNoteMode] = useState<'edit' | 'preview'>(() => (row.note.trim() ? 'preview' : 'edit'));
-  const [editingColId, setEditingColId] = useState<string | null>(null);
   const [newSubTitle, setNewSubTitle] = useState('');
 
   useEffect(() => {
     setTitleDraft(row.title);
     setNoteDraft(row.note);
-    setEditingColId(null);
   }, [row.id, row.title, row.note]);
 
   const parentRow = row.parentId ? doc.rows.find((r) => r.id === row.parentId) ?? null : null;
@@ -149,23 +153,11 @@ export function TablesDrawer({
                 row={row}
                 column={col}
                 allColumns={doc.columns}
-                editing={editingColId === col.id}
-                onStartEdit={() => setEditingColId(col.id)}
-                onStopEdit={() => setEditingColId(null)}
+                editing={editingFieldId === col.id}
+                onStartEdit={() => onEditField(col.id)}
+                onStopEdit={() => onEditField()}
                 onCommand={onCommand}
                 onOpenLink={onOpenLink}
-                onOpenLongText={
-                  onOpenLongText
-                    ? (draft) =>
-                        onOpenLongText({
-                          rowId: row.id,
-                          target: col.id,
-                          fieldLabel: col.name,
-                          rowTitle: row.title,
-                          initialValue: draft,
-                        })
-                    : undefined
-                }
               />
             ))}
           </div>
@@ -291,7 +283,6 @@ function DrawerFieldRow({
   onStopEdit,
   onCommand,
   onOpenLink,
-  onOpenLongText,
 }: {
   row: TableRow;
   column: TableColumn;
@@ -299,10 +290,29 @@ function DrawerFieldRow({
   editing: boolean;
   onStartEdit: () => void;
   onStopEdit: () => void;
-  onCommand: (cmd: TableCommand) => void;
+  onCommand: (cmd: TableCommand) => boolean;
   onOpenLink: (url: string) => void;
-  onOpenLongText?: (draft: string) => void;
 }) {
+  if (column.type === 'text') {
+    const value = row.cells[column.id];
+    const markdown = typeof value === 'string' ? value : '';
+    return (
+      <div className="tbl-drawer-markdown" role="group" aria-label={column.name}>
+        <span className="tbl-drawer-field-name">{column.name}</span>
+        {editing ? (
+          <TextFieldEditor markdown={markdown} label={column.name} onCancel={onStopEdit}
+            onSave={next => {
+              if (next === markdown || onCommand({ kind: 'row.updateCell', rowId: row.id, columnId: column.id, value: next || null })) {
+                onStopEdit();
+              }
+            }} />
+        ) : (
+          <MarkdownReadingField markdown={markdown} placeholder="暂无内容" onEdit={onStartEdit} onOpenLink={onOpenLink} />
+        )}
+      </div>
+    );
+  }
+
   const displayValue =
     column.type === 'formula'
       ? (() => {
@@ -330,7 +340,6 @@ function DrawerFieldRow({
             value={displayValue}
             onCommand={onCommand}
             onDone={onStopEdit}
-            onOpenLongText={onOpenLongText}
           />
         ) : (
           <CellDisplay
@@ -345,6 +354,43 @@ function DrawerFieldRow({
             onOpenLink={onOpenLink}
           />
         )}
+      </div>
+    </div>
+  );
+}
+
+function TextFieldEditor({ markdown, label, onSave, onCancel }: {
+  markdown: string;
+  label: string;
+  onSave: (next: string) => void;
+  onCancel: () => void;
+}) {
+  const editor = useRef<MarkdownEditorHandle>(null);
+  const [error, setError] = useState('');
+  const save = () => {
+    const source = editor.current?.getMarkdown() ?? markdown;
+    // Lute terminates the document with a newline. A cell's character limit counts its content.
+    const next = source === markdown ? markdown : source.replace(/\n$/, '');
+    if (next.length > 4000) {
+      setError(`当前 ${next.length.toLocaleString()} 字符，最多可保存 4,000 字符。`);
+      return;
+    }
+    onSave(next);
+  };
+  return (
+    <div className="tbl-text-field-editor" onKeyDownCapture={event => {
+      if (event.nativeEvent.isComposing) return;
+      if ((event.metaKey || event.ctrlKey) && (event.key === 'Enter' || event.key.toLowerCase() === 's')) {
+        event.preventDefault();
+        event.stopPropagation();
+        save();
+      }
+    }} onInput={() => { if (error) setError(''); }}>
+      <RichMarkdownEditor ref={editor} initialValue={markdown} label={`编辑 ${label}`} placeholder="输入内容…" />
+      {error && <p role="alert" className="danger-text">{error}</p>}
+      <div className="tbl-text-field-actions">
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onCancel}>取消</button>
+        <button type="button" className="btn btn-primary btn-sm" onClick={save}>保存</button>
       </div>
     </div>
   );

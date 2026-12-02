@@ -17,7 +17,6 @@ import { Icon } from '../components/icon';
 import { CellDisplay, CellInlineEditor, TagPill } from './tables-cell';
 import { TableCellContextMenu, TableHeaderContextMenu } from './tables-context-menu';
 import type { CellContextMenuState, HeaderContextMenuState } from './tables-context-menu';
-import type { LongTextModalRequest } from './tables-drawer';
 import { useFlipElements, useFlipTableColumns, useSettleHighlight } from './tables-motion';
 
 export interface GridCellCoord {
@@ -99,7 +98,6 @@ export function TablesGrid({
   onOpenLink,
   onCopyText,
   onOpenColumnManager,
-  onOpenLongText,
   onToggleCheckRow,
   onToggleCheckAllVisible,
   onGridPasteText,
@@ -126,7 +124,6 @@ export function TablesGrid({
   onOpenLink: (url: string) => void;
   onCopyText?: (text: string) => void;
   onOpenColumnManager?: (focusColumnId: string | null) => void;
-  onOpenLongText?: (req: LongTextModalRequest) => void;
   onToggleCheckRow?: (
     rowId: string,
     checked: boolean,
@@ -949,15 +946,6 @@ export function TablesGrid({
                     gridRef.current?.focus({ preventScroll: true });
                   }}
                   onStepTab={(delta) => stepCellHorizontally(row.id, col.id, delta)}
-                  onOpenLongText={(draft) =>
-                    onOpenLongText?.({
-                      rowId: row.id,
-                      target: col.id,
-                      fieldLabel: col.name,
-                      rowTitle: row.title,
-                      initialValue: draft,
-                    })
-                  }
                 />
               ) : (
                 <CellDisplay

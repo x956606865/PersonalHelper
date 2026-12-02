@@ -244,15 +244,14 @@ export function CellDisplay({
   }
 
   const textStr = String(value);
-  const hasNewline = /\r|\n/.test(textStr);
+  const summary = textStr
+    .replace(/^\s{0,3}(?:#{1,6}|>|[-+*](?: \[[ xX]\])?|\d+[.)])\s+/gm, '')
+    .replace(/!?\[([^\]\n]+)\]\([^\s)]+\)/g, '$1')
+    .replace(/(\*\*|__|~~|`)([^\n]+?)\1/g, '$2')
+    .replace(/\s+/g, ' ').trim();
   return (
     <div className="tbl-cell-inline">
-      <span
-        className="tbl-cell-text ellipsis"
-        title={hasNewline || textStr.length > 36 ? textStr : undefined}
-      >
-        {hasNewline ? textStr.replace(/\s*\r?\n\s*/g, ' ↵ ') : textStr}
-      </span>
+      <span className="tbl-cell-text ellipsis">{summary}</span>
       {rollupText && <span className="tbl-rollup-sub num" title="子项汇总">子项 {rollupText}</span>}
     </div>
   );
@@ -268,7 +267,6 @@ export function CellInlineEditor({
   onCommand,
   onDone,
   onStepTab,
-  onOpenLongText,
 }: {
   rowId: string;
   column: TableColumn;
@@ -279,7 +277,6 @@ export function CellInlineEditor({
   onCommand: (cmd: TableCommand) => void;
   onDone: () => void;
   onStepTab?: (delta: 1 | -1) => void;
-  onOpenLongText?: (draft: string) => void;
 }) {
   if (column.type === 'select' || column.type === 'multiSelect') {
     return (
@@ -303,22 +300,6 @@ export function CellInlineEditor({
         onDraftChange={onDraftChange}
         onCommand={onCommand}
         onDone={onDone}
-      />
-    );
-  }
-
-  if (column.type === 'text') {
-    return (
-      <TextCellPopoverEditor
-        rowId={rowId}
-        column={column}
-        value={value}
-        initialDraft={initialDraft}
-        onDraftChange={onDraftChange}
-        onCommand={onCommand}
-        onDone={onDone}
-        onStepTab={onStepTab}
-        onOpenLongText={onOpenLongText}
       />
     );
   }
@@ -462,144 +443,6 @@ function FormulaCellPopoverEditor({
         >
           应用公式
         </button>
-      </div>
-    </div>
-  );
-}
-
-function TextCellPopoverEditor({
-  rowId,
-  column,
-  value,
-  initialDraft,
-  onDraftChange,
-  onCommand,
-  onDone,
-  onStepTab,
-  onOpenLongText,
-}: {
-  rowId: string;
-  column: TableColumn;
-  value: CellValue | undefined;
-  initialDraft?: string;
-  onDraftChange?: (draft: string) => void;
-  onCommand: (cmd: TableCommand) => void;
-  onDone: () => void;
-  onStepTab?: (delta: 1 | -1) => void;
-  onOpenLongText?: (draft: string) => void;
-}) {
-  const initial = value === null || value === undefined ? '' : String(value);
-  const [draft, setDraft] = useState(initialDraft ?? initial);
-  const [alignRight, setAlignRight] = useState(false);
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const areaRef = useRef<HTMLTextAreaElement>(null);
-  const committed = useRef(false);
-
-  const commit = (raw: string) => {
-    if (committed.current) return;
-    committed.current = true;
-    if (raw !== initial) {
-      onCommand({
-        kind: 'row.updateCell',
-        rowId,
-        columnId: column.id,
-        value: raw === '' ? null : raw,
-      });
-    }
-    onDone();
-  };
-
-  useLayoutEffect(() => {
-    const el = wrapRef.current;
-    if (!el) return;
-    const cell = el.parentElement;
-    const scroller = el.closest('.tbl-scroll-area');
-    if (cell && scroller) {
-      const cellRect = cell.getBoundingClientRect();
-      const scrollerRect = scroller.getBoundingClientRect();
-      if (cellRect.left + 320 > scrollerRect.right - 12 && cellRect.right - 320 >= scrollerRect.left) {
-        setAlignRight(true);
-      }
-    }
-  }, []);
-
-  useEffect(() => {
-    const area = areaRef.current;
-    if (area) {
-      area.focus({ preventScroll: true });
-      const len = area.value.length;
-      area.setSelectionRange(len, len);
-    }
-    const onDocPointer = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        commit(draftRef.current);
-      }
-    };
-    document.addEventListener('mousedown', onDocPointer);
-    return () => document.removeEventListener('mousedown', onDocPointer);
-  }, []);
-
-  const lineRows = Math.min(8, Math.max(3, draft.split(/\r?\n/).length));
-
-  return (
-    <div
-      ref={wrapRef}
-      className={`tbl-text-popover${alignRight ? ' is-align-right' : ''}`}
-      onClick={(e) => e.stopPropagation()}
-      onDoubleClick={(e) => e.stopPropagation()}
-      onContextMenu={(e) => e.stopPropagation()}
-    >
-      <textarea
-        ref={areaRef}
-        autoFocus
-        className="tbl-text-popover-area"
-        aria-label={`编辑 ${column.name}`}
-        rows={lineRows}
-        value={draft}
-        placeholder="输入文本内容（Shift+Enter 换行，支持粘贴多段长文）…"
-        onChange={(e) => {
-          setDraft(e.target.value);
-          onDraftChange?.(e.target.value);
-        }}
-        onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing) return;
-          if (e.key === 'Tab') {
-            e.preventDefault();
-            e.stopPropagation();
-            const delta: 1 | -1 = e.shiftKey ? -1 : 1;
-            commit(draft);
-            onStepTab?.(delta);
-          } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || !e.shiftKey)) {
-            e.preventDefault();
-            e.stopPropagation();
-            commit(draft);
-          } else if (e.key === 'Escape') {
-            e.preventDefault();
-            e.stopPropagation();
-            committed.current = true;
-            onDone();
-          }
-        }}
-      />
-      <div className="tbl-text-popover-foot">
-        <span className="tbl-text-popover-hint">Shift+Enter 换行 · Enter 保存</span>
-        {onOpenLongText && (
-          <button
-            type="button"
-            className="btn btn-ghost btn-xs tbl-longtext-trigger"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
-              committed.current = true;
-              onOpenLongText(draft);
-              onDone();
-            }}
-          >
-            <Icon name="resize" size={12} />
-            <span>展开长文编辑</span>
-          </button>
-        )}
       </div>
     </div>
   );

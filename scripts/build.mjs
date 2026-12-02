@@ -3,10 +3,10 @@ import { prepareMacPty } from './prepare-mac-pty.mjs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { build } from 'esbuild';
-import { mkdir, copyFile, rm } from 'node:fs/promises';
+import { mkdir, copyFile, readFile, writeFile, rm } from 'node:fs/promises';
 
 await rm('dist', { recursive: true, force: true });
-await mkdir('dist/renderer', { recursive: true });
+await mkdir('dist/renderer/vditor', { recursive: true });
 await mkdir('dist/web', { recursive: true });
 await mkdir('dist/third-party', { recursive: true });
 await Promise.all([
@@ -56,6 +56,15 @@ await Promise.all([
   copyFile('build/licenses/pgsql-ast-parser-LICENSE', 'dist/third-party/pgsql-ast-parser-LICENSE'),
   copyFile('node_modules/cron-parser/LICENSE', 'dist/third-party/cron-parser-LICENSE'),
   copyFile('node_modules/luxon/LICENSE.md', 'dist/third-party/luxon-LICENSE'),
+  // A classic script lets Lute and Vditor share their browser globals under the desktop CSP.
+  Promise.all(['js/lute/lute.min.js', 'js/i18n/zh_CN.js', 'index.min.js'].map(file =>
+    readFile('node_modules/vditor/dist/' + file, 'utf8')
+  )).then(parts => writeFile('dist/renderer/vditor/runtime.js', parts.join('\n;\n'))),
+  copyFile('node_modules/vditor/dist/index.css', 'dist/renderer/vditor/index.css'),
+  copyFile('node_modules/react-markdown/license', 'dist/third-party/react-markdown-LICENSE'),
+  copyFile('node_modules/remark-gfm/license', 'dist/third-party/remark-gfm-LICENSE'),
+  copyFile('node_modules/vditor/LICENSE', 'dist/third-party/vditor-LICENSE'),
+  copyFile('node_modules/diff-match-patch/LICENSE', 'dist/third-party/diff-match-patch-LICENSE'),
   copyFile('LICENSE', 'dist/LICENSE'),
   copyFile('src/core/holiday-seeds/LICENSE', 'dist/third-party/holiday-cn-LICENSE'),
   copyFile('src/renderer/index.html', 'dist/renderer/index.html'),

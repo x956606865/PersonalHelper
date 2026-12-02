@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Task, TaskView } from '../../contracts/tasks';
 import { newSubtaskId } from '../../contracts/tasks';
@@ -195,6 +195,10 @@ function presetOf(task: Task): Preset | 'custom' {
 
 export function TaskDetail({ taskId, zone, projects, lists, onGone }: { taskId: string; zone: string; projects: Project[]; lists: TaskList[]; onGone: () => void }) {
   const task = useLive(() => api.tasks.get({ id: taskId }), [(l) => api.tasks.subscribe(l)], [taskId]);
+  const previewImage = useCallback(async (attachmentId: string) => {
+    const result = await api.taskNotes.getPreview({ taskId, attachmentId });
+    return result.ok ? result.value.url : undefined;
+  }, [taskId]);
   const note = useLive(() => api.taskNotes.get({ taskId }), [(l) => api.tasks.subscribe(l)], [taskId]);
   const { run, pending } = useAction();
   const toast = useToast();
@@ -306,7 +310,7 @@ export function TaskDetail({ taskId, zone, projects, lists, onGone }: { taskId: 
 
     <section aria-labelledby="h-note" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <h3 id="h-note" className="card-title">备注</h3>
-      {note.data ? <NotesEditor markdown={note.data.markdown} attachments={note.data.attachments} placeholder="写点备注，支持 Markdown、链接和附件"
+      {note.data ? <NotesEditor label="任务备注" previewImage={previewImage} markdown={note.data.markdown} attachments={note.data.attachments} placeholder="写点备注，支持 Markdown、链接和附件"
         onOpenLink={(url) => void api.taskNotes.openLink({ url })}
         onOpenAttachment={(attachmentId) => void api.taskNotes.revealAttachment({ taskId, attachmentId }).then((r) => { if (!r.ok) toast('error', errorText(r.error)); })}
         onSave={async (markdown, removeAttachmentIds) => {

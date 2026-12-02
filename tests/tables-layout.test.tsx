@@ -78,7 +78,8 @@ describe('Tables UI components: multi-level hierarchy, board, drawer, CSP, and n
         row={doc.rows[0]!}
         onClose={() => {}}
         onSelectRow={() => {}}
-        onCommand={() => {}}
+        onEditField={() => {}}
+        onCommand={() => true}
         onOpenLink={() => {}}
       />,
     );
@@ -399,24 +400,20 @@ describe('Tables UI components: multi-level hierarchy, board, drawer, CSP, and n
     assert.ok(colDialogHtml.includes('tbl-col-mgr-split'), 'Columns dialog uses clean master-detail split layout');
 
     const noteTextCol = doc.columns.find((c) => c.name === '简注')!;
-    const textEditingGridHtml = renderToStaticMarkup(
-      <TablesGrid
+    const textEditingDrawerHtml = renderToStaticMarkup(
+      <TablesDrawer
         doc={doc}
-        view={mainView}
-        projection={projection}
-        selectedRowId={null}
-        activeCell={{ rowId: icloudRow.id, columnId: noteTextCol.id }}
-        editingCell={{ rowId: icloudRow.id, columnId: noteTextCol.id }}
-        onFocusCell={() => {}}
-        onStartEdit={() => {}}
-        onStopEdit={() => {}}
-        onCommand={() => {}}
-        onOpenRow={() => {}}
+        row={icloudRow}
+        editingFieldId={noteTextCol.id}
+        onEditField={() => {}}
+        onClose={() => {}}
+        onSelectRow={() => {}}
+        onCommand={() => true}
         onOpenLink={() => {}}
       />,
     );
-    assert.ok(textEditingGridHtml.includes('tbl-text-popover-area'), 'Text cell opens multiline textarea popover');
-    assert.ok(textEditingGridHtml.includes('展开长文编辑'), 'Text cell popover offers full-size reader/writer dialog');
+    assert.ok(textEditingDrawerHtml.includes('rich-md-editor'), 'Text field mounts the shared editor in row details');
+    assert.ok(!gridHtml.includes('rich-md-editor'), 'Grid rows only render text summaries');
 
     // TABLE-R23..R25: Board scope switcher + parent breadcrumb, 5-star rating, zero-inline-style progress bar & formula column
     let m3Doc = doc;
@@ -543,7 +540,7 @@ describe('Tables UI components: multi-level hierarchy, board, drawer, CSP, and n
       batchBarHtml,
       viewMenuHtml,
       colDialogHtml,
-      textEditingGridHtml,
+      textEditingDrawerHtml,
       m3GridHtml,
       m3BoardToolbarHtml,
       m3BoardHtml,

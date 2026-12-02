@@ -103,7 +103,8 @@ export function TablesPage({
   const [selectedTableId, setSelectedTableId] = useState<string | undefined>(requestedTableId);
   const [activeViewId, setActiveViewId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [drawerRowId, setDrawerRowId] = useState<string | null>(null);
+  const [drawer, setDrawer] = useState<{ rowId: string; fieldId?: string } | null>(null);
+  const drawerRowId = drawer?.rowId ?? null;
   const [activeCell, setActiveCell] = useState<GridCellCoord | null>(null);
   const [editingCell, setEditingCell] = useState<GridCellCoord | null>(null);
 
@@ -185,7 +186,7 @@ export function TablesPage({
 
   useEffect(() => {
     setSearchQuery('');
-    setDrawerRowId(null);
+    setDrawer(null);
     setActiveCell(null);
     setEditingCell(null);
     setViewContextMenu(null);
@@ -268,7 +269,7 @@ export function TablesPage({
 
     if (command.kind === 'row.delete' || command.kind === 'row.batchDelete') {
       const remainingIds = new Set(local.value.rows.map((r) => r.id));
-      setDrawerRowId((cur) => (cur && !remainingIds.has(cur) ? null : cur));
+      setDrawer((cur) => (cur && !remainingIds.has(cur.rowId) ? null : cur));
       setActiveCell((cur) => (cur && !remainingIds.has(cur.rowId) ? null : cur));
       setEditingCell(null);
       if (opts?.notifyLeafDelete) {
@@ -780,7 +781,7 @@ export function TablesPage({
                     projection={projection}
                     selectedRowId={drawerRowId}
                     onCommand={dispatchCommand}
-                    onOpenRow={(rowId) => setDrawerRowId(rowId)}
+                    onOpenRow={(rowId) => setDrawer({ rowId })}
                   />
                 ) : (
                   <>
@@ -802,11 +803,16 @@ export function TablesPage({
                       }}
                       onStartEdit={(coord) => {
                         setActiveCell(coord);
-                        setEditingCell(coord);
+                        if (doc.columns.some(col => col.id === coord.columnId && col.type === 'text')) {
+                          setEditingCell(null);
+                          setDrawer({ rowId: coord.rowId, fieldId: coord.columnId });
+                        } else {
+                          setEditingCell(coord);
+                        }
                       }}
                       onStopEdit={() => setEditingCell(null)}
                       onCommand={dispatchCommand}
-                      onOpenRow={(rowId) => setDrawerRowId(rowId)}
+                      onOpenRow={(rowId) => setDrawer({ rowId })}
                       onSendRowToToday={handleSendRowToToday}
                       onOpenLink={(url) => void tablesClient.openLink(url)}
                       onCopyText={(text) => {
@@ -821,7 +827,6 @@ export function TablesPage({
                           seq: (cur?.seq ?? 0) + 1,
                         }))
                       }
-                      onOpenLongText={(req) => setLongTextModal(req)}
                       onToggleCheckRow={handleToggleCheckRow}
                       onToggleCheckAllVisible={handleToggleCheckAllVisible}
                       onGridPasteText={(visibleRowIds, fieldOrder, start, text) => {
@@ -884,9 +889,12 @@ export function TablesPage({
               {drawerRow && (
                 <TablesDrawer
                   doc={doc}
+                  key={drawerRow.id}
                   row={drawerRow}
-                  onClose={() => setDrawerRowId(null)}
-                  onSelectRow={(rowId) => setDrawerRowId(rowId)}
+                  editingFieldId={drawer?.fieldId}
+                  onEditField={(fieldId) => setDrawer({ rowId: drawerRow.id, fieldId })}
+                  onClose={() => setDrawer(null)}
+                  onSelectRow={(rowId) => setDrawer({ rowId })}
                   onCommand={dispatchCommand}
                   onOpenLink={(url) => void tablesClient.openLink(url)}
                   onOpenLongText={(req) => setLongTextModal(req)}

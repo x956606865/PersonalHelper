@@ -90,23 +90,23 @@ try {
     '#3: pressing Enter on context menu item must not toggle underlying grid checkbox',
   );
 
-  // 2) #4: LongTextEditorDialog >4,000 chars keeps modal open, shows inline alert, preserves 4,020-char draft!
+  // #4: Reject over-limit text in the drawer and keep the draft available for correction.
   const tds = icloudRow.locator('td.tbl-td');
   const tdCount = await tds.count();
   await tds.nth(tdCount - 2).dblclick();
-  await page.getByRole('button', { name: '展开长文编辑' }).click();
-  const longDlg = page.getByRole('dialog');
-  const longArea = longDlg.getByLabel('长文编辑 简注');
-  await longArea.waitFor();
-  await longArea.fill('文'.repeat(4020));
-  await longDlg.getByRole('button', { name: '保存内容' }).click();
-  // Modal MUST still be open with inline alert and full 4,020-char draft!
-  await longDlg.getByRole('alert').waitFor();
-  assert.equal((await longArea.inputValue()).length, 4020, '#4: 4,020-char draft stays editable after rejected save');
+  const drawer = page.getByRole('complementary', { name: '行详情' });
+  const field = drawer.getByRole('group', { name: '简注', exact: true });
+  const longArea = field.getByRole('textbox', { name: '编辑 简注' });
+  await longArea.press('Meta+a');
+  await page.keyboard.insertText('文'.repeat(4020));
+  await field.getByRole('button', { name: '保存' }).click();
+  await field.getByRole('alert').waitFor();
+  assert.ok((await longArea.innerText()).includes('文'.repeat(4020)), '#4: draft stays editable after rejected save');
   await page.screenshot({ path: path.join(shots, '02-longtext-overlimit-draft-kept.png') });
-  await longArea.fill('已精简保留的长文说明');
-  await longDlg.getByRole('button', { name: '保存内容' }).click();
-  await longDlg.waitFor({ state: 'hidden' });
+  await longArea.press('Meta+a');
+  await page.keyboard.insertText('已精简保留的长文说明');
+  await field.getByRole('button', { name: '保存' }).click();
+  await drawer.getByRole('button', { name: '收起详情抽屉' }).click();
   await icloudRow.getByText('已精简保留的长文说明').waitFor();
 
   // 3) #21: Group by '分类', collapse middle group, Shift-click across collapsed group -> selects ONLY 2 visible rows!
@@ -227,20 +227,16 @@ try {
   const firstRowTitleBefore = await firstRow.locator('.tbl-row-title-text').innerText();
   const firstRowTds = firstRow.locator('td.tbl-td');
   await firstRowTds.nth((await firstRowTds.count()) - 2).dblclick();
-  const popArea = page.locator('.tbl-text-popover-area');
-  await popArea.waitFor();
-  await popArea.fill('跨虚拟滚动 2950px 草稿完好保留');
-  await page.locator('.tbl-scroll-area').evaluate((el) => {
-    el.scrollTop = 2950;
-  });
-  await page.waitForFunction(() => !document.querySelector('.tbl-text-popover-area'));
-  await page.locator('.tbl-scroll-area').evaluate((el) => {
-    el.scrollTop = 0;
-  });
-  await popArea.waitFor();
-  assert.equal(await popArea.inputValue(), '跨虚拟滚动 2950px 草稿完好保留', '#20: text draft preserved across virtual scroll');
+  await longArea.press('Meta+a');
+  await page.keyboard.insertText('跨虚拟滚动 2950px 草稿完好保留');
+  await page.locator('.tbl-scroll-area').evaluate(el => { el.scrollTop = 2950; });
+  await firstRow.getByText(firstRowTitleBefore, { exact: true }).waitFor({ state: 'hidden' });
+  await page.locator('.tbl-scroll-area').evaluate(el => { el.scrollTop = 0; });
+  assert.ok((await longArea.innerText()).includes('跨虚拟滚动 2950px 草稿完好保留'), '#20: text draft preserved across virtual scroll');
   await page.screenshot({ path: path.join(shots, '07-virtual-scroll-draft-preserved.png') });
-  await popArea.press('Escape');
+  await field.getByRole('button', { name: '取消' }).click();
+  await drawer.getByRole('button', { name: '收起详情抽屉' }).click();
+  await page.locator('.tbl-grid-surface').focus();
 
   // #19: Press Escape so activeCell is null, then dispatch paste ('SHOULD-NOT-OVERWRITE') -> row 0 title stays intact!
   await page.keyboard.press('Escape');

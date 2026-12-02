@@ -7,7 +7,8 @@ import { _electron } from 'playwright-core';
 
 const profile = await mkdtemp(path.join(tmpdir(), 'rei-tables-e2e-'));
 const repoRoot = await mkdtemp(path.join(tmpdir(), 'rei-git-review-'));
-const shots = process.env.REI_TEST_SCREENSHOTS ?? path.resolve('.cache/tables-screenshots');
+const textFieldOnly = process.argv.includes('--text-field-only');
+const shots = process.env.REI_TEST_SCREENSHOTS ?? path.resolve(textFieldOnly ? '.cache/table-text-field' : '.cache/tables-screenshots');
 const executablePath = path.resolve(
   `out/Rei 工作台-darwin-${process.arch}/Rei 工作台.app/Contents/MacOS/reiPanel`,
 );
@@ -133,6 +134,108 @@ async function verifyLinkedTableDialog() {
   await editor.waitFor({ state: 'hidden' });
   assert.equal(await open.evaluate(el => document.activeElement === el), true);
   await checkNoCspViolations();
+}
+
+async function verifyTextFieldDrawer() {
+  const row = page.locator('tr.tbl-row').filter({ hasText: 'iCloud+ 2TB 家庭共享' });
+  const colId = await page.locator('th[data-col-id]').filter({ hasText: '简注' }).getAttribute('data-col-id');
+  const cell = row.locator(`td[data-cell-col="${colId}"]`);
+  const drawer = page.getByRole('complementary', { name: '行详情' });
+  const field = drawer.getByRole('group', { name: '简注', exact: true });
+  const editor = field.getByRole('textbox', { name: '编辑 简注' });
+  const height = (await row.boundingBox()).height;
+  const markdown = [
+    '## 家庭相册归档', '',
+    '保留 **原始照片**，按年份整理家庭成员共享的相册。', '',
+    '- [x] 检查设备备份', '- [ ] 核对共享空间', '',
+    '| 项目 | 周期 |', '| --- | --- |', '| 备份抽查 | 每月 |', '',
+  ].join('\n');
+
+  await cell.dblclick();
+  await editor.waitFor();
+  assert.equal(await editor.evaluate(el => document.activeElement === el), true);
+  assert.equal(await field.locator('.vditor-toolbar').getByRole('button').count(), 9);
+  await editor.press('Meta+a');
+  await editor.evaluate((el, text) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', text);
+    el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }));
+  }, markdown);
+  await editor.locator('h2').getByText('家庭相册归档', { exact: false }).first().waitFor();
+  await editor.press('Meta+Enter');
+  const reader = field.locator('.rich-md-reader');
+  await reader.getByRole('heading', { name: '家庭相册归档' }).waitFor();
+  assert.equal(await reader.locator('strong').textContent(), '原始照片');
+  assert.equal(await reader.getByRole('checkbox').count(), 2);
+  await reader.getByRole('cell', { name: '每月' }).waitFor();
+  await reader.scrollIntoViewIfNeeded();
+  await page.mouse.move(12, 20);
+  await page.screenshot({ path: path.join(shots, 'text-field-reading.png'), animations: 'disabled' });
+
+  await field.getByRole('button', { name: '编辑' }).click();
+  await editor.waitFor();
+  await field.getByRole('button', { name: '保存' }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(shots, 'text-field-editing.png'), animations: 'disabled' });
+  await editor.press('Meta+a');
+  await page.keyboard.insertText('临时草稿');
+  await field.getByRole('button', { name: '取消' }).click();
+  await reader.getByRole('heading', { name: '家庭相册归档' }).waitFor();
+  await drawer.getByRole('button', { name: '收起详情抽屉' }).click();
+  const summary = cell.locator('.tbl-cell-text');
+  await summary.scrollIntoViewIfNeeded();
+  assert.match(await summary.innerText(), /^家庭相册归档 保留 原始照片/);
+  assert.equal(await summary.evaluate(el => getComputedStyle(el).whiteSpace === 'nowrap'
+    && getComputedStyle(el).textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth), true);
+  assert.equal((await row.boundingBox()).height, height);
+  assert.equal(await cell.locator('input, textarea, [contenteditable], h2, table').count(), 0);
+  await page.screenshot({ path: path.join(shots, 'text-field-grid.png'), animations: 'disabled' });
+
+  await page.locator('.tbl-grid-surface').focus();
+  await page.keyboard.press('Enter');
+  await editor.waitFor();
+  await editor.press('Meta+a');
+  await page.keyboard.insertText('文'.repeat(4010));
+  await field.getByRole('button', { name: '保存' }).click();
+  await field.getByRole('alert').waitFor();
+  assert.ok((await editor.innerText()).includes('文'.repeat(4010)));
+  await field.getByRole('button', { name: '取消' }).click();
+  await drawer.getByRole('button', { name: '收起详情抽屉' }).click();
+  const rowId = await row.getAttribute('data-row-id');
+  await page.waitForFunction(async ([rowId, colId]) => {
+    const tables = window.reiPanel.tables;
+    const list = await tables.list();
+    for (const summary of list.value) {
+      const doc = await tables.get(summary.id);
+      const saved = doc.value.rows.find(row => row.id === rowId)?.cells[colId];
+      if (typeof saved === 'string' && saved.includes('## 家庭相册归档') && saved.includes('**原始照片**')) return true;
+    }
+    return false;
+  }, [rowId, colId]);
+  await checkNoCspViolations();
+  console.log(`Text field drawer verified. Grid row height ${height}px before and after saving.`);
+}
+
+async function verifyTextFieldLimits() {
+  const row = page.locator('tr.tbl-row').filter({ hasText: '1Password 个人版' });
+  const colId = await page.locator('th[data-col-id]').filter({ hasText: '简注' }).getAttribute('data-col-id');
+  const cell = row.locator(`td[data-cell-col="${colId}"]`);
+  const field = page.getByRole('group', { name: '简注', exact: true });
+  const editor = field.getByRole('textbox', { name: '编辑 简注' });
+  await cell.dblclick();
+  await editor.press('Meta+a');
+  await page.keyboard.insertText('文'.repeat(4000));
+  await editor.press('Meta+s');
+  await field.locator('.rich-md-reader').waitFor();
+  assert.equal((await field.locator('.rich-md-reader').innerText()).trim(), '文'.repeat(4000));
+  await field.getByRole('button', { name: '编辑' }).click();
+  await editor.press('Meta+a');
+  await editor.press('Backspace');
+  await field.getByRole('button', { name: '保存' }).click();
+  await field.getByText('暂无内容').waitFor();
+  assert.equal((await cell.innerText()).trim(), '—');
+  await field.getByRole('button', { name: '编辑' }).click();
+  await editor.waitFor();
+  assert.equal((await editor.innerText()).trim(), '');
 }
 
 async function runTablesSmoke() {
@@ -655,7 +758,7 @@ async function runTablesSmoke() {
 
   // 6d. UX Polish & Bugfix Verification:
   // (1) Title header click sort without 'Invalid uuid', (2) View right-click menu without standalone delete button,
-  // (3) Icon-only toolbar hover hints + clean split ColumnsManagerDialog, (4) Multiline text popover + wide LongTextEditorDialog,
+  // (3) Icon-only toolbar hover hints + clean split ColumnsManagerDialog, (4) Markdown text fields in the drawer,
   // (5) Click blank space outside cells to clear focus ring, (6) Right-aligned numeric rollups & footer summary!
   await page.locator('button.tbl-side-item').filter({ hasText: '日常整理示例' }).click();
   await page.getByRole('heading', { name: '日常整理示例' }).waitFor();
@@ -714,22 +817,8 @@ async function runTablesSmoke() {
     `Leaf right edge (${leafNumBox.x + leafNumBox.width}) and rollup right edge (${rollupNumBox.x + rollupNumBox.width}) must align`,
   );
 
-  // (4) Multiline text cell popover + wide LongTextEditorDialog for long articles
+  await verifyTextFieldDrawer();
   const icloudCheckRow = page.locator('tr.tbl-row').filter({ hasText: 'iCloud+ 2TB 家庭共享' });
-  const noteCells = icloudCheckRow.locator('td.tbl-td');
-  const noteCellCount = await noteCells.count();
-  // Second-to-last td is '简注' (last td is .tbl-col-tail)
-  await noteCells.nth(noteCellCount - 2).dblclick();
-  const popoverArea = page.locator('.tbl-text-popover-area');
-  await popoverArea.waitFor();
-  await popoverArea.fill('# 家庭云存储归档方案\n- 覆盖 5 位家庭成员相册与设备备份\n- 每年 11 月复盘空间使用率与资费');
-  await page.screenshot({ path: path.join(shots, '25-ux-long-text-and-number-align.png') });
-  await page.getByRole('button', { name: '展开长文编辑' }).click();
-  const longTextDlg = page.getByRole('dialog');
-  await longTextDlg.getByLabel('长文编辑 简注').waitFor();
-  await page.screenshot({ path: path.join(shots, '26-ux-long-text-modal.png') });
-  await longTextDlg.getByRole('button', { name: '保存内容' }).click();
-  await icloudCheckRow.getByText(/家庭云存储归档方案 ↵ - 覆盖 5 位家庭成员/).waitFor();
 
   // (5) Click blank area outside cells clears the focused cell border highlight!
   await icloudCheckRow.locator('td.tbl-td').nth(1).click();
@@ -909,7 +998,11 @@ async function runTablesSmoke() {
 try {
   await mkdir(shots, { recursive: true });
   await launchApp('light');
-  if (process.argv.includes('--project-table-only')) {
+  if (textFieldOnly) {
+    await setWindowSize(1460, 920);
+    await verifyTextFieldDrawer();
+    await verifyTextFieldLimits();
+  } else if (process.argv.includes('--project-table-only')) {
     await page.evaluate(() => window.reiPanel.navigation.set('projects', true));
     await createProject('桌面工作台');
     await verifyLinkedTableDialog();

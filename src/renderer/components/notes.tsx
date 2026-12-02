@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
-import type { Attachment } from '../../contracts/task-notes';
+import { useRef, useState } from 'react';
+import { attachmentMarkdown, type Attachment } from '../../contracts/task-notes';
 import { Icon } from './icon';
-import { Markdown } from './markdown';
+import { RichMarkdownEditor, type MarkdownEditorHandle } from './rich-markdown-editor';
+import { MarkdownReadingField, type PreviewImage } from './rich-markdown-view';
 import { Spinner } from './ui';
 
 const size = (bytes: number) => bytes < 1024 ? `${bytes} B` : bytes < 1024 ** 2 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`;
@@ -10,41 +11,45 @@ const size = (bytes: number) => bytes < 1024 ? `${bytes} B` : bytes < 1024 ** 2 
  * Markdown body plus managed attachments, shared by task notes, project notes and documents.
  * The draft stays local until Save; a failed save keeps it so nothing typed is lost.
  */
-export function NotesEditor({ markdown, attachments, placeholder, onSave, onAddFiles, onOpenAttachment, onOpenLink, startEditing }: {
-  markdown: string; attachments: Attachment[]; placeholder: string; startEditing?: boolean;
+export function NotesEditor({ markdown, attachments, placeholder, onSave, onAddFiles, onOpenAttachment, onOpenLink, startEditing, label, previewImage }: {
+  markdown: string; attachments: Attachment[]; placeholder: string; startEditing?: boolean; label: string; previewImage: PreviewImage;
   onSave: (markdown: string, removeIds: string[]) => Promise<boolean>;
   onAddFiles: () => Promise<void>; onOpenAttachment: (id: string) => void; onOpenLink: (url: string) => void;
 }) {
   const [editing, setEditing] = useState(!!startEditing);
-  const [draft, setDraft] = useState(markdown);
+  const richEditor = useRef<MarkdownEditorHandle>(null);
   const [remove, setRemove] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [adding, setAdding] = useState(false);
-  useEffect(() => { if (!editing) setDraft(markdown); }, [markdown, editing]);
   const save = async () => {
+    if (saving) return;
     setSaving(true);
-    const ok = await onSave(draft, remove);
-    setSaving(false);
-    if (ok) { setEditing(false); setRemove([]); }
+    try {
+      const ok = await onSave(richEditor.current?.getMarkdown() ?? markdown, remove);
+      if (ok) { setEditing(false); setRemove([]); }
+    } finally { setSaving(false); }
   };
-  return <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+  return <div onKeyDownCapture={e => {
+    if (editing && !e.nativeEvent.isComposing && e.key.toLowerCase() === 's' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault(); e.stopPropagation(); void save();
+    }
+  }} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
     {editing ? <>
-      <textarea className="textarea" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={placeholder} aria-label="备注内容（Markdown）"
-        onKeyDown={(e) => { if (e.key === 's' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void save(); } }} />
+      <div inert={saving}><RichMarkdownEditor ref={richEditor} initialValue={markdown} previewImage={previewImage} label={label} placeholder="开始写作…" /></div>
       <div className="field-row">
         <button type="button" className="btn btn-sm btn-primary" disabled={saving} onClick={() => void save()}>{saving && <Spinner />}保存</button>
-        <button type="button" className="btn btn-sm btn-ghost" onClick={() => { setEditing(false); setDraft(markdown); setRemove([]); }}>取消</button>
-        <span className="caption muted">支持 Markdown，⌘S 保存</span>
+        <button type="button" className="btn btn-sm btn-ghost" disabled={saving} onClick={() => { setEditing(false); setRemove([]); }}>取消</button>
+        <span className="caption muted">{/Mac/.test(navigator.platform) ? '⌘S' : 'Ctrl+S'}</span>
       </div>
-    </> : <div className="note-view" style={{ position: 'relative', paddingRight: 40 }} onDoubleClick={() => setEditing(true)}>
-      {markdown.trim() ? <Markdown text={markdown} onOpenLink={onOpenLink} /> : <span className="muted">{placeholder}</span>}
-      <button type="button" className="btn btn-xs btn-ghost btn-icon" style={{ position: 'absolute', top: 8, right: 8 }} aria-label="编辑" title="编辑（双击正文也可以）" onClick={() => setEditing(true)}><Icon name="pencil" size={14} /></button>
-    </div>}
+    </> : <MarkdownReadingField markdown={markdown} placeholder={placeholder} onEdit={() => setEditing(true)}
+      previewImage={previewImage} onOpenAttachment={onOpenAttachment} onOpenLink={onOpenLink} />}
     <div className="field-row">
       {attachments.filter((a) => !remove.includes(a.id)).map((a) => <span key={a.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 2, maxWidth: '100%' }}>
         <button type="button" className="attach" title={`${a.originalName} · ${size(a.byteLength)}，点击在访达中显示`} onClick={() => onOpenAttachment(a.id)}>
           <Icon name={a.mediaType.startsWith('image/') ? 'image' : 'paperclip'} size={14} /><span className="ellipsis">{a.originalName}</span>
         </button>
+        {editing && <button type="button" className="btn btn-xs btn-ghost btn-icon" aria-label={`插入正文：${a.originalName}`}
+          title="插入正文" onMouseDown={e => e.preventDefault()} onClick={() => richEditor.current?.insertMarkdown(attachmentMarkdown(a))}><Icon name="plus" size={12} /></button>}
         {editing && <button type="button" className="btn btn-xs btn-ghost btn-icon" aria-label={`移除 ${a.originalName}`} onClick={() => setRemove((r) => [...r, a.id])}><Icon name="x" size={12} /></button>}
       </span>)}
       <button type="button" className="btn btn-sm btn-ghost subtle" disabled={adding}
