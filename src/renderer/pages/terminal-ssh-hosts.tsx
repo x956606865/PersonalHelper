@@ -7,6 +7,18 @@ import { listAllProjects } from '../lib/projects';
 import { api } from '../lib/bridge';
 
 const storageKey = 'reipanel.ssh.hosts';
+const hostsChanged = 'rei:ssh-hosts-changed';
+export function subscribeSavedHosts(listener: () => void) {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === storageKey || event.key === null) listener();
+  };
+  window.addEventListener('storage', onStorage);
+  window.addEventListener(hostsChanged, listener);
+  return () => {
+    window.removeEventListener('storage', onStorage);
+    window.removeEventListener(hostsChanged, listener);
+  };
+}
 const methods = {password:'账号密码',key:'密钥 / 证书',config:'SSH 配置'} as const;
 type Method = keyof typeof methods;
 export function savedHosts():SshHost[] {
@@ -62,6 +74,7 @@ export function SshHostsDialog({connect,close}:{connect:(host:SshHost)=>void;clo
   function persist(next:SshHost[]) {
     if (JSON.stringify(savedHosts())!==JSON.stringify(hosts)) throw new Error('连接列表已在其他窗口更新，请返回列表后重试。');
     localStorage.setItem(storageKey,JSON.stringify(next));
+    window.dispatchEvent(new Event(hostsChanged));
     setHosts(next); setEdit(undefined); setRemoving(undefined); setForm(initialForm()); setQuery(''); setEnvironmentFilter('');
   }
   async function save(event:FormEvent) {

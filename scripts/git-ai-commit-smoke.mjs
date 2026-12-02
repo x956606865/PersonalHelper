@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron } from 'playwright-core';
 
-const shotsDir = path.resolve('.cache/git-ai-commit-shots');
+const shotsDir = path.resolve(process.env.REI_GIT_AI_SCREENSHOTS ?? '.cache/git-ai-commit-shots');
 const tempRoot = realpathSync(mkdtempSync(path.join(tmpdir(), 'rei-git-ai-commit-')));
 const profileDir = path.join(tempRoot, 'profile');
 const homeDir = path.join(tempRoot, 'home');
@@ -40,6 +40,7 @@ function git(cwd, ...args) {
 function seedRepository() {
   mkdirSync(path.join(workDir, 'src'), { recursive: true });
   git(workDir, 'init', '-q');
+  git(workDir, 'config', 'diff.noprefix', 'true');
   writeFileSync(
     path.join(workDir, 'src/pm2-log-merger.ts'),
     [
@@ -91,6 +92,7 @@ function seedRepository() {
 
 // Local loopback OpenAI-compatible SSE server
 const capturedCompletionRequests = [];
+let textModel = { id: 'local-chat', object: 'model' };
 let mockBehavior = {
   chunks: ['feat(pm2): default response'],
   holdAfterFirstChunk: false,
@@ -101,7 +103,9 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   if (req.method === 'GET' && url.pathname === '/v1/models') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ object: 'list', data: [{ id: 'gpt-4o-mini', object: 'model' }] }));
+    res.end(JSON.stringify({ object: 'list', data: [
+      { id: 'local-image', architecture: { output_modalities: ['image'] } }, textModel,
+    ] }));
     return;
   }
   if (req.method === 'POST' && url.pathname === '/v1/chat/completions') {
@@ -320,12 +324,15 @@ try {
   });
 
   assert.equal(capturedCompletionRequests.length, 1);
+  assert.equal(capturedCompletionRequests[0].model, 'local-chat');
+  assert.equal(Object.hasOwn(capturedCompletionRequests[0], 'reasoning_effort'), false);
   const firstPromptJson = JSON.stringify(capturedCompletionRequests[0].messages);
   assert.match(firstPromptJson, /English/, 'System prompt must enforce English output');
   assert.match(firstPromptJson, /Conventional Commits/, 'System prompt must enforce Conventional Commits');
   assert.match(firstPromptJson, /src\/pm2-log-merger\.ts/, 'Prompt must include staged code diff');
   assert.match(firstPromptJson, /pnpm-lock\.yaml/, 'Prompt must keep lockfile in summary/numstat');
   assert.doesNotMatch(firstPromptJson, /LOCK_NOISE_MARKER_/, 'Prompt must omit noisy lockfile patch body');
+  assert.match(firstPromptJson, /seen\.has\(key\)/, 'Code patch survives a diff.noprefix repository setting');
 
   await assertZeroSingleSideBorders();
   await takeCleanScreenshot('02-staged-generated-english.png');
@@ -333,6 +340,7 @@ try {
   // ==================== Scenario 3: Chinese User Hint -> English Expansion + Draft Restore ====================
   const chineseHint = '修复 PM2 合并日志同毫秒时间戳顺序不稳定问题';
   await commitTextarea.fill(chineseHint);
+  textModel = { ...textModel, output_modalities: ['image', 'text'], supported_reasoning_efforts: ['minimal', 'low'] };
 
   mockBehavior = {
     chunks: [
@@ -349,6 +357,8 @@ try {
   });
 
   assert.equal(capturedCompletionRequests.length, 2);
+  assert.equal(capturedCompletionRequests[1].model, 'local-chat');
+  assert.equal(capturedCompletionRequests[1].reasoning_effort, 'minimal');
   const secondPromptJson = JSON.stringify(capturedCompletionRequests[1].messages);
   assert.match(secondPromptJson, /修复 PM2 合并日志同毫秒时间戳顺序不稳定问题/, 'Must forward user draft hint to AI');
 
@@ -364,6 +374,10 @@ try {
   await restoreBtn.click();
   assert.equal(await commitTextarea.inputValue(), chineseHint);
   await restoreBtn.waitFor({ state: 'hidden' });
+
+  // Keep a completed generation's non-empty backup, then start the next one with an empty draft.
+  await aiBtn.click();
+  await restoreBtn.waitFor({ state: 'visible' });
 
   // ==================== Scenario 4: Dark Mode + Mid-Stream Stop ====================
   await commitTextarea.fill('');
@@ -389,6 +403,11 @@ try {
   });
 
   await assertZeroSingleSideBorders();
+  assert.equal(await commitTextarea.isEditable(), false);
+  const firstChunk = await commitTextarea.inputValue();
+  await commitTextarea.focus();
+  await page.keyboard.type('manual edit');
+  assert.equal(await commitTextarea.inputValue(), firstChunk);
   await takeCleanScreenshot('04-dark-generating-stop.png');
 
   // Click Stop (`停止`) while stream is held open
@@ -400,6 +419,10 @@ try {
   });
   const stoppedText = await commitTextarea.inputValue();
   assert.equal(stoppedText, 'refactor(pm2): deduplicate merged log stream entries');
+  assert.equal(await commitTextarea.isEditable(), true);
+  await restoreBtn.click();
+  assert.equal(await commitTextarea.inputValue(), '', 'Restore recovers the most recent empty draft');
+  await takeCleanScreenshot('05-restored-empty-draft.png');
 
   // ==================== Scenario 5: Clean Index + Amend Checked -> Enabled ====================
   await page.getByRole('button', { name: '全部取消暂存' }).click();
@@ -407,9 +430,20 @@ try {
   await page.locator('.git-amend-toggle input[type="checkbox"]').check();
   await page.waitForFunction(() => !document.querySelector('.git-ai-commit-btn')?.hasAttribute('disabled'));
 
+  // Amend against a real root commit with enough staged paths to exceed 4,000 characters per summary.
+  const batchPaths = Array.from({ length: 131 }, (_, i) => `business-feature-for-staged-summary-${String(i).padStart(3, '0')}.ts`);
+  for (const file of batchPaths) writeFileSync(path.join(workDir, file), 'export const enabled = true;\n');
+  git(workDir, 'add', '--', ...batchPaths);
+  mockBehavior = { chunks: ['feat: add business features'], holdAfterFirstChunk: false };
+  await aiBtn.click();
+  await page.waitForFunction(() => document.querySelector('textarea[aria-label="提交说明"]')?.value === 'feat: add business features');
+  const largePrompt = capturedCompletionRequests.at(-1).messages.find(message => message.role === 'user').content;
+  assert.ok(largePrompt.includes(`A\t${batchPaths.at(-1)}`));
+  assert.ok(largePrompt.includes(`1\t0\t${batchPaths.at(-1)}`));
+
   assert.deepEqual(cspViolations, [], `Unexpected CSP violations: ${cspViolations.join('\n')}`);
   assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('\n')}`);
-  console.log('git-ai-commit-smoke: ALL 5 SCENARIOS PASSED');
+  console.log('git-ai-commit-smoke: all scenarios passed, including mixed model catalogs, draft protection and full staged summaries');
 } finally {
   if (releaseHeldResponse) releaseHeldResponse();
   if (app) await app.close().catch(() => {});

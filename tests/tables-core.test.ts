@@ -833,6 +833,12 @@ describe('tables-projection tree, rollups, multi-level grouping, board, and expo
     }
     const beforeProj = projectTableView(rollupDoc, rollupDoc.views[0]!, '');
     assert.equal(beforeProj.flatRows[0]!.rollups[amtId], '100');
+    const collapsed = applyTableCommand(rollupDoc, { kind: 'row.toggleCollapsed', rowId: pRowId }, NOW);
+    assert.ok(collapsed.ok);
+    const collapsedView = projectTableView(collapsed.value, collapsed.value.views[0]!, '');
+    const collapsedCsv = parseDelimitedGrid(exportTableAsCsv(collapsed.value, collapsedView));
+    assert.equal(collapsedCsv.length, 2);
+    assert.equal(collapsedCsv[1]![collapsedCsv[0]!.indexOf('预算金额')], '100');
     const exportedCsv = exportTableAsCsv(rollupDoc, beforeProj);
     const reimportedRes = createTableFromCsv({ name: '重导预算', csvText: exportedCsv, hasHeader: true, now: NOW });
     assert.ok(reimportedRes.ok);
@@ -875,5 +881,25 @@ describe('tables-projection tree, rollups, multi-level grouping, board, and expo
     assert.match(formatSaveTemplateRowLabel(5000), /1,000/);
     assert.match(formatSaveTemplateRowLabel(5000), /5,000/);
     assert.match(formatSaveTemplateRowLabel(42), /当前 42 行/);
+  });
+
+  it('rejects the entire grid paste when the clipboard exceeds either parser limit', () => {
+    const doc = createBlankTable({ name: '粘贴行数', now: NOW });
+    const anchor = doc.rows[0]!.id;
+    const paste = (text: string) => buildGridPasteCommand(doc, {
+      visibleRowIds: [anchor], fieldOrder: ['title'], start: { rowId: anchor, columnId: 'title' }, text,
+    });
+    const titles = Array.from({ length: 5000 }, (_, i) => `订单 ${i + 1}`).join('\n');
+    const atLimit = paste(titles);
+    assert.ok(atLimit.ok);
+    assert.equal(atLimit.value.addedRowCount, 4999);
+    for (const overflow of ['\n订单 5001', '\n\t']) {
+      const overLimit = paste(titles + overflow);
+      assert.ok(!overLimit.ok);
+      assert.match(overLimit.error.message, /5,000/);
+    }
+    const tooLarge = paste('A'.repeat(2_000_001));
+    assert.ok(!tooLarge.ok);
+    assert.match(tooLarge.error.message, /2 MB/);
   });
 });

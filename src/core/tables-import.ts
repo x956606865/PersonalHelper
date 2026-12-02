@@ -112,7 +112,7 @@ export function inspectDelimitedText(
   const commitParsedRow = (candidate: string[]) => {
     if (rows.length < rowCap) {
       rows.push(candidate);
-    } else if (candidate.some((c) => c.trim().length > 0)) {
+    } else if (opts?.preserveBlankCells || candidate.some((c) => c.trim().length > 0)) {
       overflowRowCount += 1;
     }
   };
@@ -715,7 +715,12 @@ export function buildGridPasteCommand(
   skippedInvalidCount: number;
   invalidSamples: string[];
 }> {
-  const matrix = inspectDelimitedText(opts.text, '\t', false, { preserveBlankCells: true }).rows;
+  const { rows: matrix, overflowRowCount, charLimitExceeded } = inspectDelimitedText(opts.text, '\t', false, { preserveBlankCells: true });
+  if (charLimitExceeded) return importError('剪贴板内容超过 2 MB，请拆分后粘贴。');
+  if (overflowRowCount > 0) {
+    const rowCount = matrix.length + overflowRowCount;
+    return importError(`剪贴板共 ${rowCount.toLocaleString('en-US')} 行，超过单次粘贴 5,000 行上限，请拆分后粘贴。`);
+  }
   if (matrix.length === 0) return importError('剪贴板中没有可粘贴的文本。');
 
   const startRowIdx = opts.visibleRowIds.indexOf(opts.start.rowId);

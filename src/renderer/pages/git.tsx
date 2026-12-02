@@ -839,9 +839,7 @@ function RepoWorkbench({
     }
     const priorDraft = commitMessage;
     const trimmedHint = priorDraft.trim();
-    if (trimmedHint) {
-      setPrevCommitDraft(priorDraft);
-    }
+    setPrevCommitDraft(priorDraft);
     const requestId = newTaskId();
     const session = { requestId, rawText: '', fallbackDraft: priorDraft };
     aiCommitSessionRef.current = session;

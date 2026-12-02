@@ -79,10 +79,14 @@ const modelMetadata = z.object({
   supportedGenerationMethods:modalities,
 });
 
+function outputModalities(metadata: z.infer<typeof modelMetadata>) {
+  return metadata.output_modalities ?? metadata.architecture?.output_modalities ?? metadata.outputModalities;
+}
+
 // Many OpenAI-compatible catalogs publish just an ID. Match known generator
 // families only when the provider has not declared output capabilities.
 function generatesImages(id:string, metadata:z.infer<typeof modelMetadata>) {
-  const outputs = metadata.output_modalities ?? metadata.architecture?.output_modalities ?? metadata.outputModalities;
+  const outputs = outputModalities(metadata);
   if (outputs?.length) return outputs.some(output => output.toLowerCase() === 'image');
   if (metadata.supportedGenerationMethods?.includes('generateImages')) return true;
   const name = id.split('/').at(-1) ?? id;
@@ -149,7 +153,7 @@ function endpoint(input: string) {
   return url.href.replace(/\/+$/, '');
 }
 
-async function testModels(baseUrl: string, key: string | undefined, chat: boolean) {
+async function testModels(baseUrl: string, key: string | undefined, chat: boolean, purpose: 'catalog' | 'commit' = 'catalog') {
   const response = await requestHttp(baseUrl + '/models', { headers: key ? { Authorization: 'Bearer ' + key } : {} });
   const payload = await response.json().catch(() => null);
   const metadata = modelMetadata.extend({
@@ -159,12 +163,17 @@ async function testModels(baseUrl: string, key: string | undefined, chat: boolea
     ? z.object({ models: z.array(metadata.extend({ slug: z.string().min(1), visibility: z.string().optional() })) }).safeParse(payload)
     : z.object({ data: z.array(metadata.extend({ id: z.string().min(1) })) }).safeParse(payload);
   if (!models.success) throw new Error('模型列表格式不兼容，请检查 API 基础地址。');
-  const items = 'models' in models.data ? models.data.models.filter(m => m.visibility === 'list') : models.data.data;
+  const available = 'models' in models.data ? models.data.models.filter(m => m.visibility === 'list') : models.data.data;
+  const items = purpose === 'commit' ? available.filter(m => {
+    const outputs = outputModalities(m);
+    if (outputs?.length) return outputs.some(output => output.toLowerCase() === 'text');
+    return !generatesImages('slug' in m ? m.slug : m.id, m);
+  }) : available;
   const modelChoices: AiModelChoice[] = items.map(m => {
     const levels = m.supported_reasoning_levels ?? m.supported_reasoning_efforts;
     const advertised = Array.isArray(levels) ? levels.map(v => typeof v === 'string' ? v : v?.effort) : undefined;
     return { id: 'slug' in m ? m.slug : m.id, efforts: advertised ? reasoningEfforts.filter(value => advertised.includes(value))
-      : m.reasoning === false ? [] : ['low','medium','high'] };
+      : purpose === 'commit' || m.reasoning === false ? [] : ['low','medium','high'] };
   });
   const ids = modelChoices.map(m => m.id);
   const imageModels = ids.filter((id,index) => generatesImages(id,items[index]!));
@@ -444,7 +453,7 @@ export class AiSettingsHost {
           let evidence: Pick<AiReply, 'clarification' | 'accessedPaths' | 'projectFragments' | 'searches' | 'repairLog' | 'blockReads' | 'citations'> = {};
           try {
             const explicitModel = 'model' in action && action.model ? action.model : presetModel;
-            const catalog = explicitModel ? undefined : await testModels(base, key, chat);
+            const catalog = explicitModel ? undefined : await testModels(base, key, chat, action.kind === 'generateCommitMessage' ? 'commit' : 'catalog');
             const model = explicitModel ?? catalog?.models[0];
             if (!model) throw new Error('当前服务没有可用模型。');
             const commitEffort: import('../contracts/ai').ReasoningEffort | undefined =

@@ -263,11 +263,16 @@ export class GitRunner {
       ]);
       headMessage = headMsgRun.code === 0 ? headMsgRun.stdout.trim() || null : null;
       if (parentVerify.code === 0) {
-        baseTreeArgs = ['HEAD^'];
+        baseTreeArgs = [parentVerify.stdout.trim()];
       } else {
+        // A shallow boundary hides HEAD^ even when the commit records a parent.
+        const commit = await this.run(target.root, ['cat-file', '-p', headVerify.stdout.trim()], this.timings.localMs);
+        if (commit.code !== 0 || /^parent /m.test(commit.stdout.split('\n\n', 1)[0]!)) {
+          return invalid('amend', '无法读取上一提交的父版本，请补全仓库历史后再生成修订说明。');
+        }
         const emptyTreeRun = await this.run(target.root, ['hash-object', '-t', 'tree', '/dev/null'], this.timings.localMs);
-        const emptyTree = emptyTreeRun.stdout.trim() || '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
-        baseTreeArgs = [emptyTree];
+        if (emptyTreeRun.code !== 0) return invalid('amend', '无法读取初始提交差异。');
+        baseTreeArgs = [emptyTreeRun.stdout.trim()];
       }
     }
 
@@ -275,7 +280,7 @@ export class GitRunner {
     const [nameStatusRun, numstatRun, diffRun] = await Promise.all([
       this.run(target.root, [...commonPrefix, '--name-status', ...baseTreeArgs], this.timings.localMs),
       this.run(target.root, [...commonPrefix, '--numstat', ...baseTreeArgs], this.timings.localMs),
-      this.run(target.root, [...commonPrefix, '-U2', ...baseTreeArgs], this.timings.localMs),
+      this.run(target.root, [...commonPrefix, '--src-prefix=a/', '--dst-prefix=b/', '-U2', ...baseTreeArgs], this.timings.localMs),
     ]);
 
     const nameStatus = nameStatusRun.stdout.trim();

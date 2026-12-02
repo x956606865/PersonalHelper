@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron } from 'playwright-core';
@@ -162,6 +162,7 @@ try {
   await page.getByRole('button', { name: '新建项目', exact: true }).click();
   let createProjDlg = page.getByRole('dialog', { name: '新建项目' });
   await createProjDlg.getByRole('button', { name: '选择目录' }).click();
+  await page.waitForFunction(() => document.querySelector('#project-name')?.value === 'mall-frontend');
   await createProjDlg.getByLabel('名称', { exact: true }).fill('商城前端');
   await createProjDlg.getByRole('button', { name: '创建项目' }).click();
   await createProjDlg.waitFor({ state: 'hidden' });
@@ -174,6 +175,7 @@ try {
   await page.getByRole('button', { name: '新建项目', exact: true }).click();
   createProjDlg = page.getByRole('dialog', { name: '新建项目' });
   await createProjDlg.getByRole('button', { name: '选择目录' }).click();
+  await page.waitForFunction(() => document.querySelector('#project-name')?.value === 'mall-backend');
   await createProjDlg.getByLabel('名称', { exact: true }).fill('商城后端');
   await createProjDlg.getByRole('button', { name: '创建项目' }).click();
   await createProjDlg.waitFor({ state: 'hidden' });
@@ -534,14 +536,109 @@ try {
     'Project group terminal tabs stayed alive in background',
   );
 
-  // 11. Restart packaged app and verify Project Perspective & Project Group persist across app restart!
+  await page.getByRole('button', { name: '终端设置', exact: true }).click();
+  await page.getByLabel('下次打开时恢复布局').check();
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(async () => (await window.reiPanel.terminal.getWorkspace())?.visible);
+
+  // Restore the saved terminal under the project perspective that owned it.
   await closeAppCleanly();
 
   await launchApp('dark');
   await page.getByRole('navigation', { name: '项目导航：商城全栈系统' }).waitFor();
   await checkNoCspViolations();
 
-  console.log('Project Workspace E2E smoke test passed! 10 screenshots saved to:', shots);
+  const groupNav = page.getByRole('navigation', { name: '项目导航：商城全栈系统' });
+  await page.getByRole('tab', { name: /商城后端/ }).waitFor();
+  assert.equal(await page.getByRole('tablist', { name: '终端标签' }).getByRole('tab').count(), 2);
+
+  async function switchGroup(name) {
+    await page.getByRole('button', { name: /切换工作空间/ }).click();
+    const dialog = page.getByRole('dialog', { name: '选择项目工作空间' });
+    await dialog.getByRole('region', { name: '项目组列表' }).locator('.ws-switcher-main').filter({ hasText: name }).click();
+    const nav = page.getByRole('navigation', { name: '项目导航：' + name });
+    await nav.waitFor();
+    return nav;
+  }
+
+  const frontendGroup = '商城前端维护';
+  await page.evaluate(async ([projectId, name]) => {
+    const res = await window.reiPanel.projectGroups.create({
+      id: crypto.randomUUID(), projectIds: [projectId], primaryProjectId: projectId, name,
+    });
+    if (!res.ok) throw Error(JSON.stringify(res.error));
+  }, [seeded.feId, frontendGroup]);
+  const feNav = await switchGroup(frontendGroup);
+  const firstTab = page.getByRole('tablist', { name: '终端标签' }).getByRole('tab').first();
+  await firstTab.waitFor();
+  const pane = (await firstTab.getAttribute('id')).slice('tab-'.length);
+  await page.waitForFunction(async ({ pane, cwd }) => {
+    return await window.reiPanel.terminal.workingDirectory(pane).catch(() => null) === cwd;
+  }, { pane, cwd: await realpath(feDir) });
+  assert.match(await firstTab.innerText(), /商城前端/);
+  const activePane = page.locator('.terminal-pane[data-focused=true]:visible');
+  await activePane.locator('.terminal-prompt-bar').filter({ hasText: 'mall-frontend' }).waitFor();
+  const editor = activePane.getByRole('textbox', { name: '命令编辑器' });
+  await editor.fill('pwd');
+  await editor.press('Enter');
+  await activePane.getByText('pwd', { exact: true }).first().waitFor();
+  await page.screenshot({ path: path.join(shots, '11-switched-terminal-cwd.png') });
+
+  await page.getByRole('button', { name: '终端工具', exact: true }).click();
+  await page.getByRole('dialog', { name: '终端工具' }).getByRole('button', { name: 'SSH 主机', exact: true }).click();
+  await page.getByRole('button', { name: '新增连接' }).click();
+  await page.getByLabel('连接名称').fill('前端集成环境');
+  await page.getByLabel('项目（可选）').selectOption(seeded.feId);
+  await page.getByLabel('主机地址或 SSH 别名').fill('frontend.test');
+  await page.getByRole('radio', { name: 'SSH 配置' }).check();
+  await page.getByRole('button', { name: '保存连接' }).click();
+  await page.getByRole('button', { name: '连接 前端集成环境' }).waitFor();
+  await page.getByRole('button', { name: '关闭', exact: true }).last().click();
+  assert.match(await page.getByLabel('新标签起始目录').innerText(), /前端集成环境/);
+
+  // The source module wins over a target group's saved tab on direct group switches.
+  await feNav.getByRole('button', { name: 'Git', exact: true }).click();
+  await switchGroup('商城全栈系统');
+  await page.getByRole('tablist', { name: '已登记仓库' }).waitFor();
+  await groupNav.getByRole('button', { name: '任务', exact: true }).click();
+  await page.getByRole('group', { name: '按子项目筛选' }).getByRole('button', { name: '商城前端', exact: true }).click();
+  await groupNav.getByRole('button', { name: /切换工作空间/ }).click();
+  await page.getByRole('button', { name: '编辑项目组 商城全栈系统' }).click();
+  await page.locator('.ws-member-option').filter({ hasText: '商城前端' }).click();
+  await page.getByRole('button', { name: '保存修改' }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  const quickAdd = page.getByLabel('添加任务');
+  assert.match(await quickAdd.getAttribute('placeholder'), /商城后端/);
+  const title = '移除前端后复核后端发布清单';
+  await quickAdd.fill(title);
+  await quickAdd.press('Enter');
+  await page.getByText(title, { exact: true }).first().waitFor();
+  const actualOwner = await page.evaluate(async ([projectId, title]) => {
+    const result = await window.reiPanel.tasks.list({ status: 'open', view: { kind: 'project', projectId } });
+    if (!result.ok) throw Error(JSON.stringify(result.error));
+    return result.value.items.find(task => task.title === title)?.projectId;
+  }, [seeded.beId, title]);
+  assert.equal(actualOwner, seeded.beId);
+  await page.screenshot({ path: path.join(shots, '12-task-after-member-removal.png') });
+
+  // Force both original records beyond the first page of their live queries.
+  await groupNav.getByRole('button', { name: '概览', exact: true }).click();
+  await page.evaluate(async projectId => {
+    for (let i = 0; i < 200; i++) {
+      const project = await window.reiPanel.projects.create({ id: crypto.randomUUID(), name: '归档前审核 ' + i });
+      const task = await window.reiPanel.tasks.create({ id: crypto.randomUUID(), projectId, listIds: [], title: '订单复核 ' + i });
+      if (!project.ok || !task.ok) throw Error(JSON.stringify({ project, task }));
+    }
+  }, seeded.beId);
+  await groupNav.getByRole('button', { name: '任务', exact: true }).click();
+  await page.getByLabel('搜索任务').fill(title);
+  await page.getByText(title, { exact: true }).waitFor();
+  await groupNav.getByRole('button', { name: /切换工作空间/ }).click();
+  const picker = page.getByRole('dialog', { name: '选择项目工作空间' });
+  await picker.getByLabel('搜索项目组或项目名称').fill('商城前端');
+  await picker.locator('.ws-switcher-name').filter({ hasText: /^商城前端$/ }).waitFor();
+  await checkNoCspViolations();
+  console.log('Project Workspace E2E smoke test passed. Screenshots saved to:', shots);
 } finally {
   await closeAppCleanly();
   await rm(profile, { recursive: true, force: true });

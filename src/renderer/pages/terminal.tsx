@@ -280,7 +280,7 @@ export function TerminalPage({
     addDirectoryTab(pendingDirectoryRequest.cwd, pendingDirectoryRequest.label, pendingDirectoryRequest.scopeKey);
   }, [pendingDirectoryRequest, addDirectoryTab]);
   useEffect(() => {
-    if (!visible || activeScope === GLOBAL_TERMINAL_SCOPE) return;
+    if (!visible || activeScope === GLOBAL_TERMINAL_SCOPE || !workspaceQuickTargets) return;
     if (pendingDirectoryRequest && pendingDirectoryRequest.scopeKey === activeScope) return;
     if (initializedScopes.current.has(activeScope)) return;
     initializedScopes.current.add(activeScope);

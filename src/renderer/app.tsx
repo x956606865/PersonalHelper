@@ -18,6 +18,7 @@ import type { IconName } from './components/icon';
 import { Dialog, Notice, ToastHost, useToast } from './components/ui';
 import { api, errorText } from './lib/bridge';
 import { useLive } from './lib/live';
+import { listAllProjects } from './lib/projects';
 import { NavigationContext } from './lib/navigation';
 import { currentZone } from './lib/time';
 import { CalendarPage } from './pages/calendar';
@@ -36,7 +37,7 @@ import {
   type WorkspaceDirectoryLaunchRequest,
   type WorkspaceTerminalQuickTargets,
 } from './pages/terminal';
-import { savedHosts } from './pages/terminal-ssh-hosts';
+import { savedHosts, subscribeSavedHosts } from './pages/terminal-ssh-hosts';
 import { TodoPage } from './pages/todo';
 import { TodayPage } from './pages/today';
 import { ToolsPage } from './pages/tools';
@@ -123,16 +124,14 @@ export function App({ initialWorkspace }: { initialWorkspace: TerminalWorkspace 
 function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | null }) {
   const enabled = useContext(NavigationContext);
   const toast = useToast();
+  const [perspective, setPerspective] = useState<PerspectiveMode>(readSavedPerspective);
   const [requested, setRoute] = useState<Route>(() => ({
-    page: initialWorkspace?.visible && enabled.includes('terminal') ? 'terminal' : enabled[0]!,
+    page: perspective === 'feature' && initialWorkspace?.visible && enabled.includes('terminal') ? 'terminal' : enabled[0]!,
   }));
   const route: Route = requested.page === 'settings' || enabled.includes(requested.page) ? requested : { page: enabled[0]! };
   if (route !== requested) setRoute(route);
 
   // Dual-perspective state (WORKSPACE-R3, R4, R5)
-  const [perspective, setPerspective] = useState<PerspectiveMode>(() =>
-    initialWorkspace?.visible ? 'feature' : readSavedPerspective(),
-  );
   const [workspaceTarget, setWorkspaceTarget] = useState<WorkspaceTarget | null>(readSavedWorkspaceTarget);
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>(() => {
     const savedTarget = readSavedWorkspaceTarget();
@@ -144,7 +143,7 @@ function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | n
   const [pendingDirLaunch, setPendingDirLaunch] = useState<WorkspaceDirectoryLaunchRequest | null>(null);
 
   const projectsState = useLive(
-    () => api.projects.list({ status: 'active', category: null, limit: 200 }),
+    () => listAllProjects('active'),
     [(l) => api.projects.subscribe(l)],
     [],
   );
@@ -155,7 +154,7 @@ function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | n
     [],
   );
 
-  const activeProjects = projectsState.data?.items ?? [];
+  const activeProjects = projectsState.data ?? [];
   const projectGroups = groupsState.data ?? [];
   const dataReady = Boolean(projectsState.data && groupsState.data);
 
@@ -184,40 +183,35 @@ function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | n
   const wsProjectIdsKey = resolvedWorkspace?.projects.map((p) => p.id).join(',') ?? '';
   const wsDirectoriesState = useLive(
     async () => {
-      if (!resolvedWorkspace) return success<Array<{ project: Project; dir: ProjectDirectory }>>([]);
+      const projects = resolvedWorkspace?.projects ?? [];
       const results = await Promise.all(
-        resolvedWorkspace.projects.map((p) => api.projectDirectory.get({ id: p.id })),
+        projects.map((p) => api.projectDirectory.get({ id: p.id })),
       );
       const rows: Array<{ project: Project; dir: ProjectDirectory }> = [];
-      for (let i = 0; i < resolvedWorkspace.projects.length; i++) {
+      for (let i = 0; i < projects.length; i++) {
         const res = results[i]!;
-        if (res.ok) rows.push({ project: resolvedWorkspace.projects[i]!, dir: res.value });
+        if (res.ok) rows.push({ project: projects[i]!, dir: res.value });
       }
-      return success(rows);
+      return success({ projectIds: wsProjectIdsKey, rows });
     },
     [(l) => api.projects.subscribe(l)],
     [wsProjectIdsKey],
   );
 
-  const [sshHostVersion, setSshHostVersion] = useState(0);
-  useEffect(() => {
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === 'reipanel.ssh.hosts' || e.key === null) setSshHostVersion((v) => v + 1);
-    };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, []);
+  const [sshHosts, setSshHosts] = useState(savedHosts);
+  useEffect(() => subscribeSavedHosts(() => setSshHosts(savedHosts())), []);
 
   const workspaceQuickTargets = useMemo<WorkspaceTerminalQuickTargets | undefined>(() => {
-    if (!inWorkspace || !resolvedWorkspace) return undefined;
-    const dirs = (wsDirectoriesState.data ?? []).flatMap(({ project, dir }) =>
+    const directories = wsDirectoriesState.data;
+    if (!inWorkspace || !resolvedWorkspace || directories?.projectIds !== wsProjectIdsKey) return undefined;
+    const dirs = directories.rows.flatMap(({ project, dir }) =>
       dir.state === 'ok' && dir.directory
         ? [{ projectId: project.id, label: project.name, cwd: dir.directory }]
         : [],
     );
     const primaryDir = dirs.find((d) => d.projectId === resolvedWorkspace.primaryProject.id) ?? dirs[0];
     const memberNameById = new Map(resolvedWorkspace.projects.map((p) => [p.id, p.name]));
-    const hosts = savedHosts().flatMap((host) =>
+    const hosts = sshHosts.flatMap((host) =>
       host.projectId && memberNameById.has(host.projectId)
         ? [{ host, projectLabel: memberNameById.get(host.projectId) }]
         : [],
@@ -227,7 +221,7 @@ function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | n
       directories: dirs,
       sshHosts: hosts,
     };
-  }, [inWorkspace, resolvedWorkspace, wsDirectoriesState.data, sshHostVersion]);
+  }, [inWorkspace, resolvedWorkspace, wsProjectIdsKey, wsDirectoriesState.data, sshHosts]);
 
   const [accessProfile, setAccessProfile] = useState<string>();
   const [accessTarget, setAccessTarget] = useState<{ id: string }>();
@@ -273,7 +267,9 @@ function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | n
   const enterWorkspace = useCallback(
     (target: WorkspaceTarget, preferredTab?: WorkspaceTab) => {
       const key = workspaceScopeKey(target);
-      const nextTab = preferredTab ?? readSavedWorkspaceTab(key) ?? workspaceTab;
+      const requestedTab = preferredTab ?? (inWorkspace ? activeWorkspaceTab : readSavedWorkspaceTab(key));
+      const group = target.kind === 'group' ? projectGroups.find((g) => g.id === target.groupId) : undefined;
+      const nextTab = resolveActiveWorkspaceTab(requestedTab ?? undefined, visibleWorkspaceTabs(enabled, group?.hiddenTabs ?? []));
       setWorkspaceTarget(target);
       writeSavedWorkspaceTarget(target);
       setWorkspaceTab(nextTab);
@@ -282,7 +278,7 @@ function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | n
       writeSavedPerspective('workspace');
       setRoute((prev) => (prev.page === 'settings' ? { page: enabled[0]! } : prev));
     },
-    [enabled, workspaceTab],
+    [enabled, inWorkspace, activeWorkspaceTab, projectGroups],
   );
 
   const returnToFeature = useCallback(() => {

@@ -3576,3 +3576,21 @@ test('Review ca2b482 #1, #3, #4, #5 & #11: blocks incomplete replacement, re-che
   assert.equal(amendCleanCtx.headMessage, 'feat(config): update cfg.env');
   assert.match(amendCleanCtx.diffExcerpt, /UNSTAGED_ONLY=1/);
 });
+
+test('AI amend distinguishes a root commit from a shallow boundary', async (t) => {
+  const { work, directory, git, runner, target } = setupWorkbench(t);
+  const root = take(await runner.collectCommitContext(target, { amend: true }));
+  assert.match(root.nameStatus, /README\.md/);
+
+  writeFileSync(path.join(work, 'new-module.ts'), 'export const enabled = true;\n');
+  git(work, 'add', '.');
+  git(work, 'commit', '-qm', 'feat: add module');
+  const full = take(await runner.collectCommitContext(target, { amend: true }));
+  assert.equal(full.nameStatus, 'A\tnew-module.ts');
+
+  const shallowRoot = path.join(directory, 'shallow');
+  git(directory, 'clone', '-q', '--depth=1', '--no-local', work, shallowRoot);
+  const shallow = await runner.collectCommitContext({ ...target, root: shallowRoot }, { amend: true });
+  assert.equal(shallow.ok, false);
+  if (!shallow.ok) assert.match(shallow.error.message, /父版本/);
+});

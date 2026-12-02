@@ -126,9 +126,9 @@ export function buildCommitMessagePrompt(
   if (trimmedHint) {
     sections.push(`User Hint / Draft Intent:\n${trimmedHint.slice(0, 1500)}`);
   }
-  sections.push(`Staged file status (--name-status):\n${ctx.nameStatus.slice(0, 4000)}`);
+  sections.push(`Staged file status (--name-status):\n${ctx.nameStatus}`);
   if (ctx.numstat.trim()) {
-    sections.push(`Staged line stats (--numstat):\n${ctx.numstat.slice(0, 4000)}`);
+    sections.push(`Staged line stats (--numstat):\n${ctx.numstat}`);
   }
   if (ctx.diffExcerpt.trim()) {
     sections.push(`Staged unified diff excerpt:\n${ctx.diffExcerpt}`);

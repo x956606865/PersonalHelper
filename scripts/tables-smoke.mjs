@@ -174,6 +174,16 @@ try {
   await page.locator('.tbl-group-bar').first().getByText('年度开销：¥1,272').waitFor();
   await firstSubgroup.getByText('年度开销：¥1,272').waitFor();
   await page.screenshot({ path: path.join(shots, '03-multi-level-grouping-light.png') });
+  await page.locator('.tbl-scroll-area').evaluate((el) => { el.scrollLeft = 0; });
+  await page.locator('.toast').first().waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: '导出' }).click();
+  await page.getByRole('menuitem', { name: '复制 CSV 文本' }).click();
+  await page.getByText('已复制 CSV 文本到剪贴板').waitFor();
+  const collapsedCsv = await app.evaluate(({ clipboard }) => clipboard.readText());
+  const collapsedParent = collapsedCsv.split('\n').find((line) => line.startsWith('数字订阅与云服务总览,1,'));
+  assert.ok(collapsedParent?.includes('"¥1,272"'), 'CSV includes the collapsed parent’s visible annual cost');
+  assert.ok(!collapsedCsv.includes('iCloud+ 2TB 家庭共享'), 'Hidden children are absent from this export');
+  await page.screenshot({ path: path.join(shots, '33-collapsed-parent-csv.png') });
   await rootSubsRow.getByRole('button', { name: '展开子行' }).click();
 
   // 4. Kanban Board View + Review #9 (board export only includes the 3 visible cards) + TABLE-R12 unified 导出 dropdown
@@ -501,6 +511,22 @@ try {
   // 2) Grid ⌘V 2D TSV rectangular paste (auto-appending overflow row) + single-step ⌘Z undo!
   const lastBookRow = page.locator('tr.tbl-row').filter({ hasText: 'Designing Data-Intensive' });
   await lastBookRow.locator('td.tbl-td').first().click();
+  await page.locator('.toast-dismiss').evaluateAll((buttons) => buttons.forEach((button) => button.click()));
+  await page.locator('.toast').first().waitFor({ state: 'hidden' });
+  const beforeOversizedPaste = await page.evaluate(async () => {
+    const tables = await window.reiPanel.tables.list();
+    const starter = tables.value.find((t) => t.name === '日常整理示例');
+    return window.reiPanel.tables.get(starter.id);
+  });
+  assert.ok(beforeOversizedPaste.ok);
+  await app.evaluate(({ clipboard }) =>
+    clipboard.writeText(Array.from({ length: 5005 }, (_, i) => `订单 ${i + 1}`).join('\n')),
+  );
+  await page.keyboard.press('Meta+v');
+  await page.getByText('剪贴板共 5,005 行，超过单次粘贴 5,000 行上限，请拆分后粘贴。').waitFor();
+  const afterRejectedPaste = await page.evaluate((id) => window.reiPanel.tables.get(id), beforeOversizedPaste.value.id);
+  assert.deepEqual(afterRejectedPaste, beforeOversizedPaste, 'Oversized paste leaves the saved table unchanged');
+  await page.screenshot({ path: path.join(shots, '34-grid-paste-limit.png') });
   await app.evaluate(
     ({ clipboard }, tsv) => clipboard.writeText(tsv),
     '《Designing Data-Intensive Applications》重读笔记\t书影音清单\t主力保留\n家庭 NAS 备份校验\t桌面装备\t待评估',

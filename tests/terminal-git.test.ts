@@ -319,3 +319,57 @@ test('PaneGit rollback preserves index-only changes (#1) and protects ignored lo
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('rollback protects ignored children only where a target file replaces their directory', async () => {
+  const repo = await mkdtemp(path.join(tmpdir(), 'rei-rollback-paths-'));
+  try {
+    git(repo, ['init', '-b', 'main']);
+    await mkdir(path.join(repo, 'build'));
+    await writeFile(path.join(repo, 'config'), 'previous layout');
+    await writeFile(path.join(repo, 'build/asset.bin'), 'tracked asset');
+    git(repo, ['add', '.']);
+    git(repo, ['commit', '-m', 'old layout'], authorEnv);
+    const targetSha = git(repo, ['rev-parse', 'HEAD']);
+
+    git(repo, ['rm', 'config', 'build/asset.bin']);
+    await mkdir(path.join(repo, 'config'));
+    await writeFile(path.join(repo, 'config/default'), 'tracked defaults');
+    await writeFile(path.join(repo, '.gitignore'), 'config/*.env\nbuild/\n');
+    git(repo, ['add', '.']);
+    git(repo, ['commit', '-m', 'directory layout'], authorEnv);
+    const expectedHead = git(repo, ['rev-parse', 'HEAD']);
+    await mkdir(path.join(repo, 'build'), { recursive: true });
+    const overlapping = path.join(repo, 'config/local.env');
+    const sibling = path.join(repo, 'build/local.env');
+    await writeFile(overlapping, 'config settings');
+    await writeFile(sibling, 'build settings');
+    const pane = new PaneGit(makeShRemote({ PATH: '/usr/bin:/bin', HOME: repo }));
+    const rollback = () => pane.request({ kind: 'rollback', repoRoot: repo, expectedHead, targetSha, preserveChanges: true });
+
+    await assert.rejects(rollback, /config\/local\.env/);
+    assert.equal(git(repo, ['rev-parse', 'HEAD']), expectedHead);
+    assert.equal(git(repo, ['stash', 'list']), '');
+    assert.equal(await readFile(overlapping, 'utf8'), 'config settings');
+    await rm(overlapping);
+    assert.equal((await rollback()).kind, 'rolledBack');
+    assert.equal(git(repo, ['rev-parse', 'HEAD']), targetSha);
+    assert.equal(await readFile(sibling, 'utf8'), 'build settings');
+    assert.equal(await readFile(path.join(repo, 'build/asset.bin'), 'utf8'), 'tracked asset');
+
+    // HEAD tracks config, but an unstaged local directory now occupies it. Even
+    // when the target uses a directory too, stash push first restores HEAD.
+    await rm(path.join(repo, 'config'));
+    await mkdir(path.join(repo, 'config'));
+    await writeFile(path.join(repo, '.git/info/exclude'), '*.env\n');
+    await writeFile(overlapping, 'unstaged config settings');
+    await assert.rejects(
+      pane.request({ kind: 'rollback', repoRoot: repo, expectedHead: targetSha, targetSha: expectedHead, preserveChanges: true }),
+      /config\/local\.env/,
+    );
+    assert.equal(git(repo, ['rev-parse', 'HEAD']), targetSha);
+    assert.equal(git(repo, ['stash', 'list']), '');
+    assert.equal(await readFile(overlapping, 'utf8'), 'unstaged config settings');
+  } finally {
+    await rm(repo, { recursive: true, force: true });
+  }
+});

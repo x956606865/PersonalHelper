@@ -870,6 +870,7 @@ export function GitChangesSidebar(props: GitChangesSidebarProps) {
                   : '输入提交说明，或输入简短意图后点击 AI 生成（⌘Enter 提交）'
               }
               aria-label="提交说明"
+              readOnly={generatingCommitMessage}
               value={commitMessage}
               onChange={(e) => onCommitMessageChange(e.target.value)}
               onKeyDown={onKeyDown}

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { newTaskId, success } from '../../contracts/result';
-import type { Task } from '../../contracts/tasks';
+import type { Task, TaskPage } from '../../contracts/tasks';
 import { filterBySubproject, mergeWorkspaceItems } from '../../core/project-workspace';
 import type { ResolvedWorkspace } from '../../core/project-workspace';
 import { useProjects } from '../components/forms';
@@ -39,41 +39,50 @@ export function WorkspaceTasks({
     [workspace.projects],
   );
 
+  if (subprojectFilter && !projectNameById.has(subprojectFilter)) setSubprojectFilter(null);
   const effectiveTargetId =
     subprojectFilter ??
-    (workspace.projects.some((p) => p.id === createTargetId) ? createTargetId : workspace.primaryProject.id);
+    (projectNameById.has(createTargetId) ? createTargetId : workspace.primaryProject.id);
 
   const tasksState = useLive(
     async () => {
       const results = await Promise.all(
         workspace.projects.map(async (p) => {
-          const r = await api.tasks.list({
-            status,
-            view: { kind: 'project', projectId: p.id },
-            limit: 200,
-            includeArchived: true,
-          });
-          return { projectId: p.id, res: r };
+          const entries: Task[] = [];
+          let cursor: TaskPage['nextCursor'] = null;
+          do {
+            const result = await api.tasks.list({
+              status,
+              view: { kind: 'project', projectId: p.id },
+              includeArchived: true,
+              limit: 200,
+              cursor,
+            });
+            if (!result.ok) return result;
+            entries.push(...result.value.items);
+            cursor = result.value.nextCursor;
+          } while (cursor);
+          return success({ projectId: p.id, entries });
         }),
       );
-      const failed = results.find((x) => !x.res.ok);
-      if (failed && !failed.res.ok) return failed.res;
-      return success(
-        mergeWorkspaceItems<Task>(
-          results.map((x) => ({ projectId: x.projectId, entries: x.res.ok ? x.res.value.items : [] })),
-        ),
-      );
+      const buckets = [];
+      for (const result of results) {
+        if (!result.ok) return result;
+        buckets.push(result.value);
+      }
+      return success(mergeWorkspaceItems(buckets));
     },
     [(l) => api.tasks.subscribe(l), (l) => api.projects.subscribe(l), (l) => api.taskLists.subscribe(l)],
     [projectIdsKey, status],
   );
 
   const visibleEntries = useMemo(() => {
-    const bySub = filterBySubproject(tasksState.data ?? [], subprojectFilter);
+    const members = (tasksState.data ?? []).filter((entry) => projectNameById.has(entry.projectId));
+    const bySub = filterBySubproject(members, subprojectFilter);
     const normalized = query.trim().toLowerCase();
     if (!normalized) return bySub;
     return bySub.filter((entry) => entry.item.title.toLowerCase().includes(normalized));
-  }, [tasksState.data, subprojectFilter, query]);
+  }, [tasksState.data, projectNameById, subprojectFilter, query]);
 
   async function addTask() {
     const text = title.trim();
