@@ -60,7 +60,7 @@ function ScopeApproval({requested,writable,catalog,busy,extension,issuing=false,
   </>;
 }
 type IssueCatalog=Extract<AccessReply,{kind:'readonlyCatalog'}>;
-function SavedAccountWrites({tables,busy,valid,issue,cancel,request=false}:{request?:boolean;tables:IssueCatalog['accountUpdateTables'];busy:boolean;valid:boolean;
+function SavedAccountWrites({tables,busy,valid,issue,cancel,request=false,updateOnly=false}:{request?:boolean;updateOnly?:boolean;tables:IssueCatalog['accountUpdateTables'];busy:boolean;valid:boolean;
   issue:(tables:Extract<AccessAction,{action:'issueReviewedAccount'}>['tables'],minutes:15|60)=>void;cancel:()=>void}){
   const [selected,setSelected]=useState<Record<string,string[]>>(()=>request?Object.fromEntries(tables.map(t=>[t.oid,t.columnNames])):{}),[minutes,setMinutes]=useState<15|60>(15);
   const enabled=tables.filter(t=>t.reviewable);
@@ -78,13 +78,13 @@ function SavedAccountWrites({tables,busy,valid,issue,cancel,request=false}:{requ
       <select className="input" aria-label="授权时长" value={minutes} onChange={e=>setMinutes(e.target.value==='60'?60:15)}>
         <option value={15}>15 分钟</option><option value={60}>1 小时</option></select>
       <button className="btn btn-secondary btn-sm" disabled={busy} onClick={cancel}>{request?'拒绝':'取消'}</button>
-      <button className="btn btn-primary btn-sm" disabled={busy||!valid||!scope.length||scope.length>32} onClick={()=>issue(scope,minutes)}>{request?'授权账号读取并批准更新范围':'签发审批更新连接'}</button>
+      <button className="btn btn-primary btn-sm" disabled={busy||!valid||!scope.length||scope.length>32} onClick={()=>issue(scope,minutes)}>{updateOnly?'批准更新范围':request?'授权账号读取并批准更新范围':'签发审批更新连接'}</button>
     </div>
   </>;
 }
 function AccountGrantScope({grant}:{grant:AccessGrant}){
   const writes=grant.approved.filter(t=>t.updateColumns?.length);
-  return <div>{writes.length || grant.requestedUpdates?'已有账号':'只读账号'} <code>{grant.account}</code> · 使用数据库已有读取权限
+  return <div>连接账号 <code>{grant.account}</code> · {grant.readGrantId ? '逐条审批更新' : '使用数据库已有读取权限'}
     {writes.map(t=><div key={tableKey(t)}>逐次审批更新 · <code>{t.schema}.{t.name}（{t.updateColumns!.join('、')}）</code></div>)}</div>;
 }
 const fieldText=(table:ApprovedTable)=>table.columns?' · '+table.columns.join('、'):'';
@@ -164,8 +164,8 @@ function GrantCard({grant,writable,catalog,busy,act,history}:{grant:AccessGrant;
     <header><strong>{grant.purpose}</strong><span className="db-access-status">{label[grant.status]}</span></header>
     <GrantTarget grant={grant}/>
     {grant.account&&<AccountGrantScope grant={grant}/>}
-    {grant.status==='pending'&&grant.account&&<AccountScopePreview target={{grant:grant.id}}/>}
-    {grant.status==='pending'&&grant.requestedUpdates?<SavedAccountWrites request busy={busy} valid
+    {grant.status==='pending'&&grant.account&&!grant.readGrantId&&<AccountScopePreview target={{grant:grant.id}}/>}
+    {grant.status==='pending'&&grant.requestedUpdates?<SavedAccountWrites request updateOnly={!!grant.readGrantId} busy={busy} valid
       tables={grant.requestedUpdates.map(t=>({...t,columnNames:t.columns,reviewable:true}))}
       cancel={()=>act({action:'deny',id:grant.id})} issue={(tables,minutes)=>act({action:'approveUpdateScope',id:grant.id,tables,minutes})}/>
       :grant.status==='pending'&&grant.account?<div className="db-access-actions">
@@ -183,7 +183,7 @@ function GrantCard({grant,writable,catalog,busy,act,history}:{grant:AccessGrant;
       {canClean(grant) && <button className="btn btn-secondary btn-sm db-access-back" disabled={busy} onClick={()=>act({action:'cleanup',id:grant.id})}>{grant.roleError?'重试角色清理':'清理角色'}</button>}
       {grant.expires&&grant.status==='active'&&<small>有效至 {date(grant.expires)}</small>}
       <div className="db-access-actions"><button className="btn btn-secondary btn-sm" onClick={history}>查询记录</button>
-        {grant.status==='active'&&<button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>act({action:'copyReadonlyUri',id:grant.id})}>复制只读连接串</button>}
+        {grant.status==='active'&&!grant.readGrantId&&<button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>act({action:'copyReadonlyUri',id:grant.id})}>复制只读连接串</button>}
         {grant.status==='active'&&grant.approved.some(t=>t.mode==='propose_update')&&<button className="btn btn-secondary btn-sm" disabled={busy}
           onClick={()=>act({action:'copyReviewedUri',id:grant.id})}>复制审批更新连接串</button>}
         {grant.status==='active'&&<button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>act({action:'revoke',id:grant.id})}>撤销授权</button>}</div>
@@ -520,7 +520,7 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
                 <option value="deny">禁止写入</option><option value="confirm">写入需确认</option></select></div></details>}
           {draft.account&&<label>读取范围<select aria-label="读取范围" className="input" value={useAccount?'account':'tables'}
             onChange={e=>setUseAccount(e.target.value==='account')}>
-            <option value="account">使用已有只读账号 · {draft.account}</option><option value="tables">指定表和字段</option>
+            <option value="account">按账号可读范围 · {draft.account}</option><option value="tables">指定表和字段</option>
           </select></label>}
           {useAccount&&<AccountScopePreview target={{profile:manualProfile.id,identity:draft.identity}}/>}
           {reviewAccount?<SavedAccountWrites tables={draft.accountUpdateTables} busy={busy} valid={!!purpose.trim()} cancel={()=>setDraft(undefined)}
@@ -553,7 +553,7 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
           </article>))}
         {state?.scripts.slice().reverse().map(run=><ScriptCard key={run.id} run={run} grant={state.grants.find(g=>g.id===run.grantId)!} busy={busy} act={act}/>)}
         <section className="db-access-card" aria-label="本地 MCP">
-          <header><strong>本地 MCP</strong><span className="db-access-status">{state?.endpoint?'运行中':'未启用'}</span></header>
+          <header><strong>独立数据库 MCP</strong><span className="db-access-status">{state?.endpoint?'运行中':'未启用'}</span></header>
           {state?.endpoint&&<code>{state.endpoint}</code>}
           <label className="db-mcp-restore"><input type="checkbox" disabled={!state||busy} checked={changingRestore??!!state?.rememberMcp}
             onChange={e=>{
@@ -597,7 +597,7 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
                   else setSelection(profiles);
                 }
               }}/><strong>{p.name}</strong>{project&&<small>{project}</small>}<code>{p.database}</code></label>
-            {state?.shared.includes(p.id)&&!p.aiReadonlyAccount&&<DatabaseWritePolicy profile={p.id} server={state.endpoints.find(s=>s.profile===p.id)} busy={busy} act={act}/>}
+            {state && (state.shared.includes(p.id) || state.endpoints.some(ep=>ep.profile===p.id))&&<DatabaseWritePolicy profile={p.id} server={state.endpoints.find(s=>s.profile===p.id)} busy={busy} act={act}/>}
           </div>;})}
         </section>
         <h3>访问申请</h3>{grants?.length?grants.map(g=><GrantCard key={g.id} grant={g} {...approvalScope(g.profileId)} busy={busy} act={act} history={()=>void act({action:'history',id:g.id},g)}/>):<p>尚未收到访问申请。</p>}

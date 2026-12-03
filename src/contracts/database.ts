@@ -48,6 +48,7 @@ export const dbRequest=z.discriminatedUnion('kind',[
 ]);
 export type DbRequest=z.infer<typeof dbRequest>;
 export const dbPageSize=50;
+export const databaseSessionPasswordRequired='连接已保存，请输入数据库密码以重新连接。';
 export interface DbColumn {name:string;type:string;nullable:boolean;primary:boolean}
 const foreignKey=z.object({name:z.string(),schema:z.string(),table:z.string(),
   columns:z.array(z.object({source:z.string(),target:z.string()})).min(1)});
@@ -85,10 +86,10 @@ export type DbReply = AccessReply
   | {kind:'tableSpace';tables:TableSpace[]}
   | {kind:'indexSpace';indexes:IndexSpace[]}
   | {kind:'activity';sessions:DbActivity[]}
-  | {kind:'profiles';profiles:DatabaseProfile[]}
+  | {kind:'profiles';profiles:DatabaseProfile[];passwordForThisRun?:boolean}
   | {kind:'catalog';database:string;schemas:string[];tables:{schema:string;name:string}[]}
   | {kind:'data';columns:DbColumn[];rows:(string|null)[][];more:boolean}
-  | {kind:'sql';historyWarning?:string;sizeLimited?:boolean;columns:string[];rows:(string|null)[][];more:boolean}
+  | {kind:'sql';command?:string;rowCount?:number;historyWarning?:string;sizeLimited?:boolean;columns:string[];rows:(string|null)[][];more:boolean}
   | {kind:'cancelled';historyWarning?:string}
   | {kind:'ok'};
 export interface DatabaseClient {

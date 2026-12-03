@@ -40,7 +40,7 @@ export function McpClientSetupDialog({scope, setup, close, projects}:{
   return <Dialog title="连接 AI 客户端" description={scope} onClose={dismiss} footer={<>
     <button type="button" data-close className="btn btn-secondary" disabled={busy} onClick={dismiss}>{configured?'完成':'返回'}</button>
     {!configured && <button type="button" className="btn btn-primary" disabled={busy || !preview} onClick={()=>void install()}>
-      {busy?'正在写入…':preview?.globalServers.length?'迁移并接入仓库':(preview?.status==='update'?'更新 ':'添加到 ') + names[client]}</button>}
+      {busy?'正在写入…':preview?.shared && preview.status==='update'?'迁移到共享连接':preview?.globalServers.length?(preview.shared?'迁移到共享连接':'迁移并接入仓库'):(preview?.status==='update'?'更新 ':'添加到 ') + names[client]}</button>}
   </>}>
     <div className="mcp-client-setup">
       {projects && <label className="field-label">目标仓库<select className="select" value={target} disabled={busy}
@@ -52,11 +52,11 @@ export function McpClientSetupDialog({scope, setup, close, projects}:{
       }}><option value="codex">Codex</option><option value="cursor">Cursor</option></select></label>
       {error ? <Notice tone="error" actions={<button type="button" className="btn btn-secondary btn-sm"
         onClick={()=>setRefresh(n=>n+1)}>重新读取</button>}>{error}</Notice>
-        : preview ? <><dl><dt>服务</dt><dd>{preview.server}</dd><dt>仓库配置</dt><dd>{preview.file}</dd></dl>
-        {preview.globalServers.length>0 && <p className="caption">将从 {preview.globalFile} 移除以下全局连接：{preview.globalServers.join('、')}。其他仓库如需使用，请分别接入。</p>}
+        : preview ? <><dl><dt>服务</dt><dd>{preview.server}</dd><dt>{preview.shared?'客户端配置':'仓库配置'}</dt><dd>{preview.file}</dd></dl>
+        {preview.globalServers.length>0 && <p className="caption">{preview.shared?'将替换旧项目连接':'将从 '+preview.globalFile+' 移除以下全局连接'}：{preview.globalServers.join('、')}。</p>}
         <p role="status"  className="caption">{configured
-          ? (client==='codex'?'在 Codex 中信任此仓库后，重新打开会话即可使用。':'重新打开此仓库的 Cursor 会话即可使用。')
-          : preview.status === 'update' ? '将更新本仓库的客户端连接。' : '访问凭据保存在工作台的本机用户目录。'}</p></>
+          ? (preview.shared?'重新打开项目会话即可使用同一个连接。':client==='codex'?'在 Codex 中信任此仓库后，重新打开会话即可使用。':'重新打开此仓库的 Cursor 会话即可使用。')
+          : preview.shared ? '每个客户端只需添加一次。已接入项目的旧连接将迁移到 rei-project。' : preview.status === 'update' ? '将更新本仓库的客户端连接。' : '访问凭据保存在工作台的本机用户目录。'}</p></>
         : needsProject && !target ? null : <span className="field-row muted" role="status"><Spinner/>正在读取配置…</span>}
     </div>
   </Dialog>;

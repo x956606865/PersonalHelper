@@ -5,7 +5,7 @@ import Database from 'better-sqlite3';
 import { safeStorage } from 'electron';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { projectAgentServerName } from '../contracts/project-agent';
+import { projectAgentServerName,type ProjectAgentOptions } from '../contracts/project-agent';
 
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 
@@ -23,6 +23,7 @@ export class ProjectAgentMcp {
       closeSync(openSync(this.file, 'a', 0o600));
       this.store = new Database(this.file);
       this.store.exec(`CREATE TABLE IF NOT EXISTS credentials(project_id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, secret BLOB NOT NULL);
+        CREATE TABLE IF NOT EXISTS project_services(project_id TEXT PRIMARY KEY, options TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS document_only(project_id TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS endpoint(id INTEGER PRIMARY KEY CHECK(id=1), port INTEGER NOT NULL);`);
     }
@@ -78,13 +79,19 @@ export class ProjectAgentMcp {
       if (existsSync(this.file) && this.db().prepare('SELECT 1 FROM credentials LIMIT 1').get()) await this.listen();
     });
   }
-  managesApis(projectId: string) {
-    return !existsSync(this.file) || !this.db().prepare('SELECT 1 FROM document_only WHERE project_id=?').get(projectId);
+  projects():string[]{
+    return existsSync(this.file)?this.db().prepare<[],{project_id:string}>('SELECT project_id FROM credentials').all().map(r=>r.project_id):[];
   }
-  setApiManagement(projectId: string, enabled: boolean) {
-    if (enabled === this.managesApis(projectId)) return;
-    this.db().prepare(enabled ? 'DELETE FROM document_only WHERE project_id=?' :
-      'INSERT OR IGNORE INTO document_only(project_id) VALUES(?)').run(projectId);
+  managesApis(projectId: string) {
+    return this.savedServices(projectId)?.manageApis ?? (!existsSync(this.file) || !this.db().prepare('SELECT 1 FROM document_only WHERE project_id=?').get(projectId));
+  }
+  savedServices(id:string):ProjectAgentOptions|undefined {
+    if(!existsSync(this.file))return;
+    const row=this.db().prepare<[string],{options:string}>('SELECT options FROM project_services WHERE project_id=?').get(id);
+    return row ? JSON.parse(row.options) as ProjectAgentOptions : undefined;
+  }
+  setServices(id:string,options:ProjectAgentOptions){
+    this.db().prepare('INSERT OR REPLACE INTO project_services VALUES (?,?)').run(id,JSON.stringify(options));
   }
   enabled(projectId: string) {
     return Boolean(this.http && this.db().prepare('SELECT 1 FROM credentials WHERE project_id=?').get(projectId));

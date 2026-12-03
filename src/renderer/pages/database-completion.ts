@@ -1,5 +1,5 @@
 // Resolve qualified identifiers in simple SELECTs. Strings and comments never introduce relations.
-import {sqlTokens} from './database-sql-statements';
+import {sqlTokens} from '../../contracts/sql-tokens';
 
 interface Token {raw:string;start:number;end:number;identifier?:string}
 function identifier(raw:string){

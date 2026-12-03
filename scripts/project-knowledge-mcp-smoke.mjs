@@ -170,6 +170,14 @@ try {
   const row = page.getByRole('button',{name:/重复订单修复记录/});
   await row.waitFor();
   await search.fill('');
+  const treeNav=page.locator('.doc-tree');
+  for(const category of ['图例','Bug 复盘']){
+    const branch=treeNav.getByRole('button',{name:new RegExp('^'+category)});
+    await branch.waitFor();
+    if(await branch.getAttribute('aria-expanded')==='false')await branch.click();
+    const module=branch.locator('..').getByRole('button',{name:/^订单\s*\d+$/});
+    if(await module.getAttribute('aria-expanded')==='false')await module.click();
+  }
   await page.getByRole('button',{name:/订单翻页时序/}).waitFor();
   await shot('documents');
   await row.click();

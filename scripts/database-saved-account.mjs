@@ -6,7 +6,7 @@ import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import {startMcp} from './database-agent-access.mjs';
 
-const dir=path.resolve('docs/plans/assets/database-saved-account');
+const dir=path.resolve(process.env.REI_ACCOUNT_SHOTS??'docs/plans/assets/database-saved-account');
 const button=(parent,name)=>parent.getByRole('button',{name,exact:true});
 const op=(page,operation)=>page.evaluate(operation=>window.reiPanel.database.request({kind:'agentAccess',operation}),operation);
 export async function exercise(app,page,psql,local,port,password){
@@ -14,7 +14,8 @@ export async function exercise(app,page,psql,local,port,password){
     INSERT INTO ops.orders VALUES(42,'等待发货','private-qa-42'),(43,'仅管理员','private-qa-43');
     ALTER TABLE ops.orders ENABLE ROW LEVEL SECURITY;
     CREATE POLICY orders_42 ON ops.orders FOR SELECT TO browser USING (id=42);
-    GRANT SELECT(id,status) ON ops.orders TO browser;
+    GRANT SELECT(id,status),UPDATE(status) ON ops.orders TO browser;
+    CREATE POLICY orders_update ON ops.orders FOR UPDATE TO browser USING (id=42);
     CREATE VIEW ops.order_status AS SELECT id,status FROM ops.orders WHERE id=42;
     GRANT SELECT ON ops.order_status TO browser`);
   assert.equal(psql(local,"SELECT rolcreaterole OR rolsuper FROM pg_roles WHERE rolname='browser'"),'f');
@@ -30,6 +31,16 @@ export async function exercise(app,page,psql,local,port,password){
     const pid=(await direct.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
     await button(page.getByRole('navigation',{name:'数据库连接'}),'本机开发库').click();
     await page.getByRole('heading',{name:'本机开发库',exact:true}).waitFor();
+    await button(page,'SQL 查询').click();
+    const editor=page.getByRole('textbox',{name:'SQL 草稿'});
+    await editor.fill("UPDATE ops.orders SET status='待打包' WHERE id=42");
+    await editor.press('Meta+Enter');
+    await page.getByText('UPDATE 已执行 · 影响 1 行').waitFor();
+    assert.equal((await direct.query(sql)).rows[0].status,'待打包');
+    await page.screenshot({path:path.join(dir,'manual-write.png')});
+    await editor.fill("UPDATE ops.orders SET status='等待发货' WHERE id=42 RETURNING status");
+    await editor.press('Meta+Enter');
+    await page.getByRole('table',{name:'SQL 查询结果'}).getByRole('cell',{name:'等待发货'}).waitFor();
     const config=await startMcp(app,page);
     await mcp.connect(new StreamableHTTPClientTransport(new URL(config.url),{requestInit:{headers:config.headers}}));
     async function tool(name,args){
@@ -63,9 +74,63 @@ export async function exercise(app,page,psql,local,port,password){
     assert.deepEqual((await external.query(sql)).rows,(await direct.query(sql)).rows);
     await assert.rejects(external.query('SELECT * FROM ops.orders'),{code:'42501'});
     await assert.rejects(external.query("UPDATE ops.orders SET status='已发货'"),/SELECT/);
+    await assert.rejects(tool('query_sql',{id,sql:"UPDATE ops.orders SET status='已发货'"}),/SELECT/);
+    assert.equal((await direct.query(sql)).rows[0].status,'等待发货');
     assert.equal((await external.query('SELECT status FROM ops.order_status')).rows[0].status,'等待发货');
     psql(local,'REVOKE SELECT ON ops.order_status FROM browser');
     await assert.rejects(external.query('SELECT status FROM ops.order_status'),/未获授权|permission denied/);
+    // Separate write grant on the same checked connection. The original grant and URI stay read-only.
+    psql(local,'ALTER TABLE ops.orders ADD COLUMN note text; GRANT SELECT(note),UPDATE(note) ON ops.orders TO browser');
+    const scopeRequest={id,purpose:'修正订单 42 的发货状态',tables:[{...table,columns:['status','note']}]};
+    await assert.rejects(tool('request_update_connection',scopeRequest),/表写入策略/);
+    await dialog.getByText('表写入策略',{exact:true}).click();
+    await dialog.getByLabel('策略目标表').selectOption({label:'ops.orders'});
+    await dialog.getByLabel('写入策略').selectOption('confirm');
+    await dialog.getByLabel('写入策略').evaluate(el=>el.blur());
+    await dialog.getByText('表写入策略',{exact:true}).click();
+    const fields=await tool('list_tables',{id,table,updateFields:true});
+    assert.deepEqual(fields.tables[0].columns,['status','note']);
+    await assert.rejects(tool('list_tables',{table,updateFields:true}),/只读/);
+    const write=await tool('request_update_connection',scopeRequest);
+    assert.notEqual(write.id,id);
+    assert.equal(write.readGrantId,id);
+    const updates=dialog.locator('#db-approval-'+write.id);
+    const propose=(grant,column,value)=>tool('propose_update',{id:grant,table,key:[{column:'id',value:42}],changes:[{column,value}]});
+    await assert.rejects(propose(write.id,'status','待打包'),/有效授权/);
+    await updates.getByLabel('note',{exact:true}).uncheck();
+    await updates.screenshot({path:path.join(dir,'separate-update-scope.png')});
+    await button(updates,'批准更新范围').click();
+    await button(updates,'撤销授权').waitFor();
+    assert.deepEqual((await tool('access_status',{id:write.id})).approved[0].updateColumns,['status']);
+    await assert.rejects(propose(id,'status','待打包'),/有效授权|读取权限/);
+    await assert.rejects(propose(write.id,'note','不可写'),/字段未获更新授权/);
+    await assert.rejects(tool('get_reviewed_connection',{id}),/申请字段范围/);
+    await assert.rejects(tool('get_readonly_connection',{id:write.id}),/原只读授权/);
+    await assert.rejects(external.query("UPDATE ops.orders SET status='待打包' WHERE id=42"),/SELECT/);
+    const first=await propose(write.id,'status','待打包');
+    const row=dialog.locator('#db-approval-'+first.proposal);
+    await row.getByRole('cell',{name:'"等待发货"'}).waitFor();
+    const currentStatus=async()=>(await direct.query(sql)).rows[0].status;
+    assert.equal(await currentStatus(),'等待发货');
+    await row.screenshot({path:path.join(dir,'separate-row-review.png')});
+    await button(row,'批准此次更新').click();
+    await row.waitFor({state:'hidden'});
+    assert.equal(await currentStatus(),'待打包');
+    const reviewed=await tool('get_reviewed_connection',{id:write.id});
+    const writer=new Pg({connectionString:reviewed.uri});
+    writer.on('error',()=>{});
+    await writer.connect();
+    try{
+      const rejected=assert.rejects(writer.query('UPDATE ops.orders SET status=$1 WHERE id=$2',['已发货',42]),/拒绝/);
+      const nextRow=dialog.getByRole('article').filter({hasText:'审批单行更新'});
+      await button(nextRow,'拒绝修改').click();
+      await rejected;
+    }finally{await writer.end();}
+    assert.equal(await currentStatus(),'待打包');
+    await button(updates,'撤销授权').click();
+    await updates.getByText('已撤销',{exact:true}).waitFor();
+    assert.equal((await tool('read_rows',{id,table,filter:{column:'id',value:'42'}})).rows[0][1],'待打包');
+    assert.equal((await external.query('SELECT status FROM ops.orders WHERE id=42')).rows[0].status,'待打包');
     const ended=new Promise(resolve=>external.once('end',resolve));
     await button(card,'撤销授权').click();await ended;
     await card.getByText('已撤销',{exact:true}).waitFor();
@@ -74,7 +139,7 @@ export async function exercise(app,page,psql,local,port,password){
     try{await assert.rejects(fresh.connect());}finally{await fresh.end();}
     await assert.rejects(tool('get_readonly_connection',{id}),/有效/);
     assert.equal((await direct.query('SELECT pg_backend_pid() AS pid')).rows[0].pid,pid);
-    assert.deepEqual((await direct.query(sql)).rows,[{id:42,status:'等待发货'}]);
+    assert.deepEqual((await direct.query(sql)).rows,[{id:42,status:'待打包'}]);
     assert.equal(roles(),before);
     const {entries}=await op(page,{action:'history',id});
     const archived=entries.filter(e=>e.operation==='query' && e.sql===sql && e.outcome==='success');

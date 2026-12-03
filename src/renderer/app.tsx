@@ -139,7 +139,7 @@ function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | n
     return (savedTarget && readSavedWorkspaceTab(workspaceScopeKey(savedTarget))) ?? 'overview';
   });
   const [switcherOpen, setSwitcherOpen] = useState(false);
-  const [groupDialog, setGroupDialog] = useState<'create' | ProjectGroup | null>(null);
+  const [groupDialog, setGroupDialog] = useState<{ group?: ProjectGroup; sharing?: boolean } | null>(null);
   const launchSeq = useRef(0);
   const [pendingDirLaunch, setPendingDirLaunch] = useState<WorkspaceDirectoryLaunchRequest | null>(null);
 
@@ -504,8 +504,10 @@ function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | n
                       }
                     : undefined
                 }
+                sharingGroups={resolvedWorkspace.group ? [resolvedWorkspace.group] : projectGroups.filter(group => group.projectIds.includes(resolvedWorkspace.primaryProject.id))}
+                onEditSharing={group => setGroupDialog({ group, sharing: true })}
                 onEditGroup={
-                  resolvedWorkspace.group ? () => setGroupDialog(resolvedWorkspace.group!) : undefined
+                  resolvedWorkspace.group ? () => setGroupDialog({ group: resolvedWorkspace.group! }) : undefined
                 }
               />
             )}
@@ -570,8 +572,8 @@ function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | n
           currentKey={resolvedWorkspace?.key ?? null}
           inWorkspaceMode={inWorkspace}
           onSelectTarget={(target) => enterWorkspace(target)}
-          onCreateGroup={() => setGroupDialog('create')}
-          onEditGroup={(group) => setGroupDialog(group)}
+          onCreateGroup={() => setGroupDialog({})}
+          onEditGroup={(group) => setGroupDialog({ group })}
           onReturnToFeature={returnToFeature}
           onClose={() => setSwitcherOpen(false)}
         />
@@ -579,25 +581,26 @@ function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | n
 
       {groupDialog && groupsClient && (
         <ProjectGroupDialog
-          initial={groupDialog === 'create' ? undefined : groupDialog}
+          initial={groupDialog.group}
+          initialSection={groupDialog.sharing ? 'sharing' : 'members'}
           projects={activeProjects}
           onClose={() => setGroupDialog(null)}
           onSave={async (payload) => {
             const res =
-              groupDialog === 'create'
+              !groupDialog.group
                 ? await groupsClient.create(payload)
                 : await groupsClient.update(payload);
             if (!res.ok) {
               toast('error', errorText(res.error));
               return false;
             }
-            toast('success', groupDialog === 'create' ? '项目组已创建' : '项目组已保存');
+            toast('success', !groupDialog.group ? '项目组已创建' : '项目组已保存');
             groupsState.reload();
-            enterWorkspace({ kind: 'group', groupId: res.value.id });
+            if (!groupDialog.sharing) enterWorkspace({ kind: 'group', groupId: res.value.id });
             return true;
           }}
           onDelete={
-            groupDialog === 'create'
+            !groupDialog.group
               ? undefined
               : async (id) => {
                   const res = await groupsClient.delete({ id });

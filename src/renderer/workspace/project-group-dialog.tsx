@@ -14,7 +14,7 @@ import { Dialog, Notice, Spinner } from '../components/ui';
 import { HIDEABLE_TAB_OPTIONS } from './workspace-meta';
 
 export function ProjectGroupDialog({
-  initial,
+  initial, initialSection = 'members',
   projects,
   preselectedProjectIds,
   onSave,
@@ -22,6 +22,7 @@ export function ProjectGroupDialog({
   onClose,
 }: {
   initial?: ProjectGroup;
+  initialSection?: 'members' | 'sharing';
   projects: readonly Project[];
   preselectedProjectIds?: readonly string[];
   onSave: (payload: CreateProjectGroupInput) => Promise<boolean>;
@@ -42,7 +43,7 @@ export function ProjectGroupDialog({
   const [hiddenTabs, setHiddenTabs] = useState<HideableWorkspaceTab[]>(() =>
     initial ? [...initial.hiddenTabs] : [],
   );
-  const [section, setSection] = useState<'members'|'sharing'>('members');
+  const [section, setSection] = useState(initialSection);
   const [shares, setShares] = useState<ProjectApiShare[]>(initial?.apiShares ?? []);
   const [saving, setSaving] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -132,7 +133,7 @@ export function ProjectGroupDialog({
     <Dialog
       wide
       title={initial ? '编辑项目组' : '新建项目组'}
-      description={section === 'sharing' ? '使用方可通过自己的项目 MCP 读取共享接口及其关联文档和图例。' : '主项目默认承接组内新建的任务、文档、接口与数据库连接。'}
+      description={section === 'sharing' ? `${name.trim() ? name + ' · ' : ''}使用方可通过自己的项目 MCP 读取共享接口及其关联文档和图例。` : '主项目默认承接组内新建的任务、文档、接口与数据库连接。'}
       onClose={() => {
         if (!saving) onClose();
       }}

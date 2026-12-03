@@ -8,7 +8,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {BrowserWindow,safeStorage} from 'electron';
 import {Client,escapeIdentifier,type ClientConfig} from 'pg';
 import {z} from 'zod';
-import {databaseProfile,dbPageSize,dbRequest,type DatabaseProfile,type DbActivity,type DbReply,type DbRequest} from '../contracts/database';
+import {databaseProfile,databaseSessionPasswordRequired,dbPageSize,dbRequest,type DatabaseProfile,type DbActivity,type DbReply,type DbRequest} from '../contracts/database';
 import {sshEndpoint,sshLabel,type SshHost} from '../contracts/ssh';
 import {databaseSpace} from './database-space';
 import {statementStats,StatementObservation} from './database-statement-stats';
@@ -23,9 +23,24 @@ import {SshPasswords} from './ssh-password';
 import {SshConnection} from './terminal-ssh';
 import {integrationHook} from './terminal-host';
 
-const stored=databaseProfile.extend({secret:z.string().optional()});
+const stored=databaseProfile.extend({secret:z.string().optional(),sessionPasswordId:z.uuid().optional()});
 type Stored=z.infer<typeof stored>;
 const endpoint=(p:DatabaseProfile)=>JSON.stringify([p.host,p.port,p.database,p.user,p.tls,p.ssh && sshEndpoint(p.ssh)]);
+
+function directConnectionError(error:unknown, profile:DatabaseProfile) {
+  const attempts=error instanceof AggregateError ? error.errors : [error];
+  const codes=attempts.map(attempt=>(attempt as NodeJS.ErrnoException | null)?.code);
+  const host=isIP(profile.host)===6 ? '['+profile.host+']' : profile.host;
+  const target=host+':'+profile.port;
+  if(codes.length && codes.every(code=>code==='ECONNREFUSED')){
+    return new Error(target+' 拒绝了连接。请确认 PostgreSQL 已启动，并检查端口是否正确。如果使用 Docker，请填写映射到宿主机的端口。');
+  }
+  if(error instanceof AggregateError){
+    const reasons=[...new Set(codes.filter(Boolean))].join('、');
+    return new Error('无法连接到 '+target+'，已尝试的网络地址均连接失败。请检查地址、端口和网络连接。'+(reasons?'（'+reasons+'）':''));
+  }
+  return error;
+}
 
 function sslOptions(profile:DatabaseProfile):ClientConfig['ssl'][] {
   const mode=profile.tls;
@@ -35,12 +50,28 @@ function sslOptions(profile:DatabaseProfile):ClientConfig['ssl'][] {
   if(mode==='allow')return [false,tls];
   return [mode===false?false:tls];
 }
+
+// macOS Electron builds can lose the async key provider while the system-backed sync provider still works.
+async function encryptDatabasePassword(password:string):Promise<string | undefined> {
+  try {
+    return (await safeStorage.encryptStringAsync(password)).toString('base64');
+  } catch {
+    if(process.platform==='darwin'){
+      try {
+        if(safeStorage.isEncryptionAvailable())return safeStorage.encryptString(password).toString('base64');
+      } catch { /* Both providers are unavailable. Keep the password in memory for this run. */ }
+    }
+    return undefined;
+  }
+}
+
 interface Session {
   accessSession:boolean;config?:ClientConfig;owner:number;target?:string;schemaCache?:DatabaseSchemaCache;client?:Client;sql?:DatabaseSql;ssh?:SshConnection;child?:ChildProcess;catalog?:Extract<DbReply,{kind:'catalog'}>;
 }
 export class DatabaseHost {
   private sessions=new Map<string,Session>();
   private observations=new Map<number,Map<string,StatementObservation>>();
+  private sessionPasswords=new Map<string,string>();
   private directory:string;
   private passwords:SshPasswords;
   private history:DatabaseHistory;
@@ -65,8 +96,22 @@ export class DatabaseHost {
     this.passwords=new SshPasswords(join(root,'ssh-credentials'));
   }
   pendingApprovals(){return this.access.pendingApprovals();}
-  private async password(profile:Stored){
-    return profile.secret?(await safeStorage.decryptStringAsync(Buffer.from(profile.secret,'base64'))).result:'';
+  private async password(profile?:Stored):Promise<string> {
+    if(profile?.sessionPasswordId){
+      const value=this.sessionPasswords.get(profile.sessionPasswordId);
+      if(value!==undefined)return value;
+      throw new Error(databaseSessionPasswordRequired);
+    }
+    if(!profile?.secret)return '';
+    const bytes=Buffer.from(profile.secret,'base64');
+    try {
+      return (await safeStorage.decryptStringAsync(bytes)).result;
+    } catch {
+      if(process.platform==='darwin'){
+        try { return safeStorage.decryptString(bytes); } catch { /* Ask for a replacement below. */ }
+      }
+      throw new Error('无法读取已保存的数据库密码，请编辑连接并重新输入密码。');
+    }
   }
   private cache(p:DatabaseProfile){return new DatabaseSchemaCache(this.root,JSON.stringify([p.id,endpoint(p)]));}
   private file(id:string){return join(this.directory,id+'.json');}
@@ -74,15 +119,17 @@ export class DatabaseHost {
     try{return stored.parse(JSON.parse(await readFile(this.file(id),'utf8')));}
     catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return;throw e;}
   }
+  registerProjectTools(server:import('@modelcontextprotocol/sdk/server/mcp.js').McpServer,owner:()=>number,id:string,name:string,connections:string[]|undefined,check:()=>void){
+    const available = async () => {
+      const {profiles}=await this.list();
+      return profiles.filter(p=>p.projectId===id && (!connections || connections.includes(p.id))).map(p=>p.id);
+    };
+    this.access.registerProject(server,owner,id,name,available,connections,check);
+  }
+  restrictProject(id:string,keep?:string[]){return this.access.restrictProject(id,keep);}
   async projectAgentDirectory(projectId:string):Promise<ProjectAgentDirectory> {
     const {profiles} = await this.list();
-    const scope = this.access.credentialScopes();
-    const visible = new Set(scope.credentials.flatMap(credential => credential.connectionIds));
-    const summary = ({id,name,database}:DatabaseProfile) => ({id,name,database});
-    return {
-      connections:profiles.filter(p => p.projectId === projectId).map(summary),
-      databaseAccess:{...scope, otherConnections:profiles.filter(p => p.projectId !== projectId && visible.has(p.id)).map(summary)},
-    };
+    return {connections:profiles.filter(p => p.projectId === projectId).map(({id,name,database}) => ({id,name,database}))};
   }
   private async list():Promise<Extract<DbReply,{kind:'profiles'}>>{
     await mkdir(this.directory,{mode:0o700,recursive:true});
@@ -150,18 +197,18 @@ export class DatabaseHost {
       }
       const config:ClientConfig={host:profile.host,stream,port:profile.port,user:profile.user,database:profile.database,password:()=>password,
         application_name:'reiPanel database browser',connectionTimeoutMillis:8000,
-        options:'-c default_transaction_read_only=on'};
+        ...(accessSession && {options:'-c default_transaction_read_only=on'})};
       const transports=sslOptions(profile);
       for(const [index,ssl] of transports.entries()){
         config.ssl=ssl;
-        const attempt=s.client=new Client({...config,statement_timeout:10000,options:config.options+' -c search_path=pg_catalog'});
+        const attempt=s.client=new Client({...config,statement_timeout:10000,options:'-c default_transaction_read_only=on -c search_path=pg_catalog'});
         try{await attempt.connect();}
         catch(error){
           await attempt.end().catch(()=>{});
           check();
           const refused=error instanceof Error && (error.message==='The server does not support SSL connections' ||
             (!ssl && (error as NodeJS.ErrnoException).code==='28000'));
-          if(!refused || index+1===transports.length)throw error;
+          if(!refused || index+1===transports.length)throw profile.ssh ? error : directConnectionError(error,profile);
           continue;
         }
         attempt.on('error',lost);attempt.on('end',lost);break;
@@ -181,7 +228,7 @@ export class DatabaseHost {
       check();s.catalog={kind:'catalog',database:current.rows[0].database,schemas:schemas.rows.map(r=>r.name),tables:tables.rows};
       s.schemaCache=this.cache(profile);s.target=JSON.stringify([profile.id,endpoint(profile)]);
       s.config=config;const target=s.target;
-      s.sql=new DatabaseSql(config,client,entry=>this.history.add(target,entry),profile.schema);
+      if(!accessSession)s.sql=new DatabaseSql(config,client,entry=>this.history.add(target,entry),profile.schema);
       return s.catalog;
     } catch(e){if(active())this.close(id);throw e;}
   }
@@ -192,16 +239,31 @@ export class DatabaseHost {
     if(req.kind==='exportCsv')return {kind:'csvExport',saved:await exportResultCsv(BrowserWindow.fromId(owner)!,req)};
     if(req.kind==='save'||req.kind==='test'){
       const p=req.profile,old=await this.load(p.id);
-      const retained=old && endpoint(old)===endpoint(p) ? old.secret : undefined;
+      const retained=old && endpoint(old)===endpoint(p) ? old : undefined;
       if(req.kind==='save'){
         if(p.ssh?.auth?.method==='key')p.ssh=await this.storeSshKeys(owner,p.ssh);
-        const secret=req.password===undefined ? retained : req.password ? (await safeStorage.encryptStringAsync(req.password)).toString('base64') : undefined;
-        await mkdir(this.directory,{mode:0o700,recursive:true});await writeJsonFile(this.file(p.id),{...p,secret});
-        if(old && (old.aiReadonlyAccount!==p.aiReadonlyAccount || endpoint(old)!==endpoint(p)))
+        let secret=retained?.secret,sessionPasswordId=retained?.sessionPasswordId;
+        if(req.password!==undefined){
+          secret=req.password ? await encryptDatabasePassword(req.password) : undefined;
+          if(req.password && !secret && retained?.secret){
+            // Pasting an unchanged password should preserve its working ciphertext.
+            try {
+              if(await this.password(retained)===req.password)secret=retained.secret;
+            } catch { /* A replacement password can still be used for this run. */ }
+          }
+          sessionPasswordId=req.password && !secret ? randomUUID() : undefined;
+        }
+        await mkdir(this.directory,{mode:0o700,recursive:true});
+        await writeJsonFile(this.file(p.id),{...p,secret,sessionPasswordId});
+        if(sessionPasswordId && req.password)this.sessionPasswords.set(sessionPasswordId,req.password);
+        if(old?.sessionPasswordId && old.sessionPasswordId!==sessionPasswordId)this.sessionPasswords.delete(old.sessionPasswordId);
+        if(old && (old.projectId!==p.projectId || old.aiReadonlyAccount!==p.aiReadonlyAccount || endpoint(old)!==endpoint(p)))
           await this.access.profileChanged(p.id);
-        return this.list();
+        const reply=await this.list();
+        if(sessionPasswordId && req.password)reply.passwordForThisRun=true;
+        return reply;
       }
-      const password=req.password ?? (retained?(await safeStorage.decryptStringAsync(Buffer.from(retained,'base64'))).result:'');
+      const password=req.password ?? await this.password(retained);
       const id=randomUUID();try {await this.open(owner,id,async()=>({profile:p,password}));return {kind:'ok'};}finally{this.close(id);}
     }
     if(req.kind==='cachedSchemas'){
@@ -216,6 +278,7 @@ export class DatabaseHost {
     }
     if(!('session' in req))throw new Error('未知的数据库操作。');
     const s=this.sessions.get(req.session);
+    if(s?.accessSession)throw new Error('请通过 AI 授权使用此连接。');
     if(req.kind==='close'){if(s?.owner===owner)this.close(req.session);return {kind:'ok'};}
     if(s?.owner!==owner || !s.client || !s.catalog)throw new Error('数据库已断连。');
     if(req.kind==='sqlHistory')return this.history.list(s.target!,req);

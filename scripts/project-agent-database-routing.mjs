@@ -4,8 +4,12 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import path from 'node:path';
+import {withCodexTools} from './codex-mcp-tools.mjs';
+import { once,EventEmitter } from 'node:events';
+import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { parse } from 'smol-toml';
 
 // Optional --postgres acceptance uses a disposable cluster and never connects to a configured database.
 export async function startRoutingFixture(root) {
@@ -29,7 +33,7 @@ export async function startRoutingFixture(root) {
     started = true;
     sql('postgres',"CREATE ROLE reviewer LOGIN PASSWORD '"+password+"'; CREATE DATABASE orders_qa; CREATE DATABASE orders_dev;");
     for (const database of ['orders_qa','orders_dev']) {
-      sql(database,"CREATE TABLE public.environment_marker(label text); INSERT INTO public.environment_marker VALUES ('"+database+"'); GRANT SELECT ON public.environment_marker TO reviewer;");
+      sql(database,"CREATE TABLE public.environment_marker(id integer PRIMARY KEY,label text); INSERT INTO public.environment_marker VALUES (1,'"+database+"'); GRANT SELECT,UPDATE(label) ON public.environment_marker TO reviewer;");
     }
     return {port,password,close};
   } catch (error) { await close(); throw error; }
@@ -45,11 +49,26 @@ export async function verifyDatabaseRouting(page, app, directory, projectId, pro
   ].join('\n'));
   const ipc = operation=>page.evaluate(op=>window.reiPanel.database.request({kind:'agentAccess',operation:op}),operation);
   const mcp = new Client({name:'environment-routing-acceptance',version:'1'});
-  await ipc({action:'start',profiles:[profiles[0].id,profiles[1].id,profiles[3].id]});
+  assert.equal((await ipc({action:'state'})).endpoint,undefined);
   try {
-    await ipc({action:'copyConfig'});
-    const config = await app.evaluate(({clipboard})=>JSON.parse(clipboard.readText()).mcpServers['rei-database']);
-    await mcp.connect(new StreamableHTTPClientTransport(new URL(config.url),{requestInit:{headers:config.headers}}));
+    const file=await page.evaluate(async id=>{
+      const agent=window.reiPanel.projectAgent;
+      const preview=await agent.setupClient(id,{client:'codex',action:'inspect'});
+      return (await agent.setupClient(id,{client:'codex',action:'install',revision:preview.revision})).file;
+    },projectId);
+    const servers=parse(await readFile(file,'utf8')).mcp_servers;
+    assert.deepEqual(Object.keys(servers),['rei-project']);
+    const entry=servers['rei-project'];
+    await mcp.connect(new StdioClientTransport({command:entry.command,args:entry.args,env:{...process.env,...entry.env},cwd:directory,stderr:'pipe'}));
+    const names=async()=>new Set((await mcp.listTools()).tools.map(tool=>tool.name));
+    assert.equal(mcp.getServerCapabilities().tools.listChanged,true);
+    const changes=new EventEmitter();
+    mcp.setNotificationHandler(ToolListChangedNotificationSchema,()=>{changes.emit('refresh');});
+    const nextList=()=>once(changes,'refresh',{signal:AbortSignal.timeout(6000)}).then(names);
+    const dbOnly=await names();
+    assert.ok(dbOnly.has('request_access') && dbOnly.has('request_update_connection'));
+    assert.ok(!dbOnly.has('save_document') && !dbOnly.has('save_project_api'));
+    for(const excluded of profiles.slice(2))assert.equal((await mcp.callTool({name:'request_access',arguments:{connectionId:excluded.id,purpose:'测试连接范围'}})).isError,true);
     const call = async (name,args) => {
       const reply=await mcp.callTool({name,arguments:args});
       assert.ok(!reply.isError,reply.content[0].text);
@@ -65,7 +84,10 @@ export async function verifyDatabaseRouting(page, app, directory, projectId, pro
       assert.equal(matches.length,1);
       const {id}=await call('request_access',{connectionId:matches[0].connectionId,purpose:'核对 '+db+' 环境标记'});
       assert.equal((await call('access_status',{id})).status,'pending');
+      const sql='SELECT label FROM public.environment_marker';
+      assert.equal((await mcp.callTool({name:'query_sql',arguments:{id,sql}})).isError,true);
       await ipc({action:'approveAccount',id,minutes:15});
+      assert.match(JSON.stringify(await call('query_sql',{id,sql})),new RegExp(db));
       const {run}=await call('request_script_run',{id,cwd:directory,script:'check-environment.mjs',args:[]});
       assert.equal((await call('script_run_status',{id,run})).status,'pending');
       await ipc({action:'approveScript',id:run,revision:1});
@@ -77,8 +99,57 @@ export async function verifyDatabaseRouting(page, app, directory, projectId, pro
       }
       assert.equal(result.exitCode,0,result.stderr);
       assert.equal(result.stdout.trim(),db);
+      if(db==='orders_qa'){
+        const table={schema:'public',name:'environment_marker'};
+        const state=await ipc({action:'state'});
+        const endpoint=state.endpoints.find(ep=>ep.profile===matches[0].connectionId);
+        await ipc({action:'writePolicy',target:endpoint.target,table,confirm:true});
+        const update=await call('request_update_connection',{id,purpose:'验证逐条审批',tables:[{...table,columns:['label']}]});
+        const edit={id:update.id,table,key:[{column:'id',value:1}],changes:[{column:'label',value:'reviewed'}]};
+        assert.equal((await mcp.callTool({name:'propose_update',arguments:edit})).isError,true);
+        await ipc({action:'approveUpdateScope',id:update.id,tables:update.requestedUpdates,minutes:15});
+        const proposal=await call('propose_update',edit);
+        assert.equal(proposal.status,'pending');
+        assert.match(JSON.stringify(await call('query_sql',{id,sql})),/orders_qa/);
+        await ipc({action:'approveUpdate',id:proposal.proposal,revision:proposal.revision});
+        assert.equal((await call('update_status',{id:update.id,proposal:proposal.proposal})).status,'committed');
+        assert.match(JSON.stringify(await call('query_sql',{id,sql})),/reviewed/);
+        await call('release_access',{id:update.id});
+      }
       assert.equal((await call('release_access',{id})).status,'released');
     }
+    const apply=options=>page.evaluate(async({projectId,options})=>{
+      const agent=window.reiPanel.projectAgent;
+      const diff=await agent.preview(projectId,options);
+      await agent.apply(projectId,options,diff.hash);
+    },{projectId,options});
+    const {id}=await call('request_access',{connectionId:profiles[0].id,purpose:'验证停用会撤销授权'});
+    await ipc({action:'approveAccount',id,minutes:15});
+    for(const [documents,manageApis,includeDatabase] of [[false,true,false],[true,false,false],[true,false,true],[false,true,true],[true,true,true],[true,true,false]]){
+      const [exposed]=await Promise.all([nextList(),apply({documents,manageApis,includeDatabase})]);
+      assert.equal(exposed.has('save_document'),documents);
+      assert.equal(exposed.has('save_project_api'),manageApis);
+      assert.equal(exposed.has('request_access'),includeDatabase);
+    }
+    assert.equal((await ipc({action:'state'})).grants.find(g=>g.id===id).status,'revoked');
+    if(process.argv.includes('--codex')){
+      await withCodexTools(directory,{...process.env,CODEX_HOME:path.dirname(file)},async openChat=>{
+        const existingChat=await openChat();
+        assert.ok(!(await existingChat('rei-project')).has('list_connections'));
+        const [updated]=await Promise.all([nextList(),apply({documents:true,manageApis:true,includeDatabase:true})]);
+        assert.ok(updated.has('request_access'));
+        const freshChat=await openChat();
+        const tools=await freshChat('rei-project');
+        assert.ok(tools.has('request_access') && tools.has('list_connections') && tools.has('save_document'));
+        console.log('PASS same Codex app server discovers newly enabled database tools in a fresh chat.');
+      },process.env.REI_TEST_CODEX_BIN);
+    }
+    const [empty]=await Promise.all([nextList(),apply({documents:false,manageApis:false,includeDatabase:false})]);
+    assert.equal(empty.size,0);
+    assert.equal(await page.evaluate(async id=>(await window.reiPanel.projectAgent.status(id)).enabled,projectId),false);
+    const [restored]=await Promise.all([nextList(),apply({documents:false,manageApis:false,includeDatabase:true,connectionIds:profiles.slice(0,2).map(p=>p.id)})]);
+    assert.ok(restored.has('request_access'));
+    assert.equal((await ipc({action:'state'})).endpoint,undefined);
     console.log('PASS PostgreSQL QA and Dev: independent approved grants and script runs, distinct database markers, both grants released.');
-  } finally { await mcp.close(); await ipc({action:'stop'}); }
+  } finally { await mcp.close(); }
 }

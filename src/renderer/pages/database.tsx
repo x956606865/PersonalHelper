@@ -1,9 +1,9 @@
 import {DatabaseAccessDialog} from './database-access';
 import {useEffect,useState,useRef} from 'react';
-import {databaseProfile,dbPageSize,type DatabaseProfile,type DbReply,type SchemaSnapshot,type TableDefinition,type TableFilter,type TableSort} from '../../contracts/database';
+import {databaseProfile,databaseSessionPasswordRequired,dbPageSize,type DatabaseProfile,type DbReply,type SchemaSnapshot,type TableDefinition,type TableFilter,type TableSort} from '../../contracts/database';
 import {parseDatabaseUrl} from '../../contracts/database-url';
 import {sshLabel} from '../../contracts/ssh';
-import {Dialog,Notice} from '../components/ui';
+import {Dialog,Notice,useToast} from '../components/ui';
 import {Icon} from '../components/icon';
 import {api} from '../lib/bridge';
 import {useLive} from '../lib/live';
@@ -26,7 +26,8 @@ type Catalog=Extract<DbReply,{kind:'catalog'}>;
 type Data=Extract<DbReply,{kind:'data'}>;
 const newProfile=():DatabaseProfile=>({id:crypto.randomUUID(),name:'',host:'127.0.0.1',port:5432,database:'postgres',user:'postgres',tls:false});
 
-function ConnectionForm({initial,existing,projects,close,saved}:{initial:DatabaseProfile;existing:boolean;projects:Project[];close:()=>void;saved:(profiles:DatabaseProfile[])=>void}) {
+function ConnectionForm({initial,existing,projects,close,saved}:{initial:DatabaseProfile;existing:boolean;projects:Project[];close:()=>void;saved:(profiles:DatabaseProfile[],passwordChanged:boolean)=>void}) {
+  const toast=useToast();
   const [form,setForm]=useState(initial),[password,setPassword]=useState<string>(),[busy,setBusy]=useState(false);
   const [mode,setMode]=useState(initial.ssh?'ssh':'direct'),[error,setError]=useState(''),[tested,setTested]=useState(false);
   const [url,setUrl]=useState(''),[importNote,setImportNote]=useState('');
@@ -55,7 +56,10 @@ function ConnectionForm({initial,existing,projects,close,saved}:{initial:Databas
     setBusy(true);reset();
     try {
       const result=await db!.request({kind,profile:candidate,password});
-      if(result.kind==='profiles')saved(result.profiles);else setTested(true);
+      if(result.kind==='profiles'){
+        if(result.passwordForThisRun)toast('info','连接已保存，密码仅在本次运行中记住。下次启动时需要重新输入。');
+        saved(result.profiles,password!==undefined);
+      }else setTested(true);
     } catch(e){setError(message(e));}finally{setBusy(false);}
   }
   const field=(label:string,key:'name'|'host'|'database'|'user')=><label>{label}<input className="input" value={form[key]} onChange={e=>{setForm({...form,[key]:e.target.value});reset();}}/></label>;
@@ -97,8 +101,8 @@ function ConnectionForm({initial,existing,projects,close,saved}:{initial:Databas
         </select></label>
       </fieldset>
       <label className="db-ai-account-option"><input type="checkbox" checked={!!form.aiReadonlyAccount}
-        onChange={e=>{setForm({...form,aiReadonlyAccount:e.target.checked});reset();}}/>允许 AI 申请使用此只读账号</label>
-      {busy && <span role="status">正在处理…</span>}{tested && <span role="status">只读连接测试成功</span>}{error && <Notice tone="error">{error}</Notice>}
+        onChange={e=>{setForm({...form,aiReadonlyAccount:e.target.checked});reset();}}/>允许 AI 申请按此账号的可读范围查询</label>
+      {busy && <span role="status">正在处理…</span>}{tested && <span role="status">连接测试成功</span>}{error && <Notice tone="error">{error}</Notice>}
     </div>
   </Dialog>;
 }
@@ -245,11 +249,13 @@ function ConnectionBrowser({profile,profiles,project,edit,view,setView}:{profile
   }
   return <section className="db-browser" aria-label="当前数据库连接">
     <div className="db-identity"><div><h2>{profile.name}</h2><code>{profile.database}</code>{project && <span className="db-project"><Icon name="folder" size={14}/>{project.name}</span>}</div>
-      <span className="db-state" data-state={error?'off':catalog?'on':'wait'}>{error?'已断连':catalog?'只读连接':'连接中'}</span>
+      <span className="db-state" data-state={error?'off':catalog?'on':'wait'}>{error?'已断连':catalog?'已连接':'连接中'}</span>
       {catalog && <button className="btn btn-ghost btn-sm" onClick={()=>void disconnect()}>断开连接</button>}
       <button className="btn btn-ghost btn-icon" aria-label="编辑连接" onClick={edit}><Icon name="pencil" size={16}/></button></div>
     <div className="db-endpoint">{profile.ssh?'SSH · '+sshLabel(profile.ssh)+' → ':'直连 · '}{profile.host}:{profile.port}</div>
-    {error ? <><div className="db-offline"><p role="alert">{error}</p><button className="btn btn-secondary" onClick={()=>setAttempt(n=>n+1)}>重新连接</button></div><OfflineDefinitions profile={profile}/></>
+    {error ? <><div className="db-offline"><p role="alert">{error}</p>{error===databaseSessionPasswordRequired
+      ? <button className="btn btn-secondary" onClick={edit}>输入密码</button>
+      : <button className="btn btn-secondary" onClick={()=>setAttempt(n=>n+1)}>重新连接</button>}</div><OfflineDefinitions profile={profile}/></>
       : !catalog ? <p role="status">正在打开数据库…</p> : <><div className="db-tabs" aria-label="数据库视图">
       <button aria-pressed={view==='tables'} onClick={()=>setView('tables')}>表浏览</button>
       <button aria-pressed={view==='sql'} onClick={()=>setView('sql')}>SQL 查询</button>
@@ -279,6 +285,7 @@ export function DatabasePage({openAccess,workspaceScope}:{openAccess:(profile:st
   const projects=useLive(listAllProjects,[listener=>api.projects.subscribe(listener)],[]);
   const lastSqlConnection='reipanel.database.lastSqlConnection';
   const [view,setView]=useState<DatabaseView>('tables');
+  const [credentialRevision,setCredentialRevision]=useState(0);
   const [manual,setManual]=useState<DatabaseProfile|'overview'>();
   const [profiles,setProfiles]=useState<DatabaseProfile[]>([]),[selected,setSelected]=useState(''),[editing,setEditing]=useState<DatabaseProfile>();
   const [error,setError]=useState(''),[loaded,setLoaded]=useState(false);
@@ -318,7 +325,7 @@ export function DatabasePage({openAccess,workspaceScope}:{openAccess:(profile:st
     {visibleProfiles.length>0 && <nav className="db-connections" aria-label="数据库连接">{visibleProfiles.map(p=><button key={p.id} aria-pressed={p.id===profile?.id}
       onClick={()=>setSelected(p.id)}><Icon name="database" size={16}/>{p.name}{((workspaceScope && workspaceScope.projects.length > 1) || visibleProfiles.some(other=>other.id!==p.id && other.name===p.name)) &&
         <small>{p.projectId?(projects.data?.find(project=>project.id===p.projectId)?.name??'已关联项目'):'未关联项目'}</small>}</button>)}</nav>}
-    {profile ? <ConnectionBrowser key={JSON.stringify({...profile,projectId:undefined})} profile={profile} profiles={visibleProfiles} project={projects.data?.find(p=>p.id===profile.projectId)} view={view} setView={setView} edit={()=>setEditing(profile)}/> : loaded && <div className="db-empty"><Icon name="database" size={40}/><h2>{workspaceScope ? '当前项目还没有关联数据库连接' : '还没有数据库连接'}</h2><p>{workspaceScope ? '可以为本项目组新建 PostgreSQL 连接，或将已有的未关联连接一键绑定到主项目。' : '添加 PostgreSQL 连接以浏览表和数据。'}</p>
+    {profile ? <ConnectionBrowser key={JSON.stringify({...profile,projectId:undefined,credentialRevision})} profile={profile} profiles={visibleProfiles} project={projects.data?.find(p=>p.id===profile.projectId)} view={view} setView={setView} edit={()=>setEditing(profile)}/> : loaded && <div className="db-empty"><Icon name="database" size={40}/><h2>{workspaceScope ? '当前项目还没有关联数据库连接' : '还没有数据库连接'}</h2><p>{workspaceScope ? '可以为本项目组新建 PostgreSQL 连接，或将已有的未关联连接一键绑定到主项目。' : '添加 PostgreSQL 连接以浏览表和数据。'}</p>
       {workspaceScope && (
         <div className="field-row">
           <button type="button" className="btn btn-primary btn-sm" onClick={()=>setEditing(createSeed())}><Icon name="plus" size={14}/>新建本项目连接</button>
@@ -332,6 +339,9 @@ export function DatabasePage({openAccess,workspaceScope}:{openAccess:(profile:st
     </div>}
     {manual && <DatabaseAccessDialog initial={manual==='overview'?'':manual.id} overview={manual==='overview'} manualProfile={manual==='overview'?undefined:manual} close={()=>setManual(undefined)}/>}
     {editing && <ConnectionForm initial={editing} existing={profiles.some(p=>p.id===editing.id)} projects={projects.data??[]} close={()=>setEditing(undefined)}
-      saved={rows=>{setProfiles(rows);setSelected(editing.id);setEditing(undefined);}}/>}
+      saved={(rows,passwordChanged)=>{
+        if(passwordChanged && editing.id===profile?.id)setCredentialRevision(value=>value+1);
+        setProfiles(rows);setSelected(editing.id);setEditing(undefined);
+      }}/>}
   </div></main>;
 }

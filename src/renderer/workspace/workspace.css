@@ -482,7 +482,7 @@
 /* Overview directory cards */
 .ws-dir-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
   gap: 12px;
 }
 
@@ -516,10 +516,17 @@
   min-width: 0;
 }
 
-.ws-dir-path {
-  font-size: 12px;
-  color: var(--muted-foreground);
+.ws-dir-card .project-dir {
+  display: grid;
+  grid-template-columns: auto auto auto 1fr;
+  margin: 0;
 }
+.ws-dir-card .project-dir > svg { grid-row: 1; }
+.ws-dir-card .project-dir > span:first-of-type { grid-column: 2 / -1; min-width: 0; }
+.ws-dir-card .project-dir > .badge { grid-column: 1 / -1; justify-self: start; }
+.ws-dir-card .project-dir > button:first-of-type { grid-column: 1 / span 2; }
+.ws-dir-card .project-agent-open { justify-self: start; }
+.ws-import-projects { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .ws-dir-actions {
   display: flex;

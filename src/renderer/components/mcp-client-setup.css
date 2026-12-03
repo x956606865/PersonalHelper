@@ -5,3 +5,5 @@
 .mcp-client-setup dd { margin: 0; overflow-wrap: anywhere; font-family: var(--font-mono, monospace); font-size: 13px; }
 .mcp-client-setup dd + dt { margin-top: 9px; }
 .mcp-client-setup p { margin: 0; overflow-wrap: anywhere; }
+
+.mcp-client-setup .notice { min-width: 0; overflow-wrap: anywhere; }

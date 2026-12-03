@@ -24,6 +24,7 @@ export interface AccessGrant {
   projectId?:string;projectName?:string;
   source?:'manual';
   requestedUpdates?:SavedUpdateTable[];
+  readGrantId?:string;
   account?:string;
   renewals?:{at:number;previousExpires:number;expires:number}[];
   extensions?:AccessExtension[];initialApproved?:ApprovedTable[];

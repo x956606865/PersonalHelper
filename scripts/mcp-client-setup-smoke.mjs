@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import {execFileSync,spawn} from 'node:child_process';
-import {createInterface} from 'node:readline';
+import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {setTimeout as delay} from 'node:timers/promises';
+import {withCodexTools} from './codex-mcp-tools.mjs';
 import {mkdir,mkdtemp,readFile,realpath,rm,stat,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -16,7 +18,7 @@ const home=path.join(root,'home'),codex=path.join(home,'codex'),profile=path.joi
 const front=path.join(root,'frontend'),back=path.join(root,'backend'),outside=path.join(root,'other');
 const codexUser=path.join(codex,'config.toml'),cursorUser=path.join(home,'.cursor','mcp.json');
 const configPath=(repo,client)=>client==='codex'?path.join(repo,'.codex/config.toml'):path.join(repo,'.cursor/mcp.json');
-const shots=path.resolve('docs/plans/assets/repo-mcp-client');
+const shots=path.resolve('docs/plans/assets/shared-project-mcp');
 const env={...process.env,HOME:home,CODEX_HOME:codex,USERPROFILE:home};
 const unrelated='http://127.0.0.1:1234/other',legacy='Bearer synthetic-migration-fixture';
 const oldNames=['rei-project-123456789abc','rei-database'];
@@ -40,29 +42,10 @@ function effective(repo){
 }
 
 async function codexTool(repo,server,tool,expected=true) {
-  const child=spawn('codex',['app-server','--stdio'],{cwd:repo,env,stdio:['pipe','pipe','pipe']});
-  child.stderr.resume();
-  let next=0;
-  const pending=new Map();
-  const input=createInterface({input:child.stdout});
-  input.on('line',line=>{
-    const message=JSON.parse(line), waiter=pending.get(message.id);
-    if(waiter){pending.delete(message.id);waiter(message);}
+  await withCodexTools(repo,env,async openChat=>{
+    const tools=await openChat();
+    assert.equal((await tools(server,{allowUnavailable:!expected})).has(tool),expected,'Unexpected Codex tools for '+server);
   });
-  const send=(method,params)=>new Promise((resolve,reject)=>{
-    const id=++next;
-    const timer=setTimeout(()=>{pending.delete(id);reject(Error('Codex app-server timeout: '+method));},35000);
-    pending.set(id,r=>{clearTimeout(timer);r.error?reject(Error(method+': '+r.error.message)):resolve(r.result);});
-    child.stdin.write(JSON.stringify({id,method,params})+'\n');
-  });
-  try{
-    await send('initialize',{clientInfo:{name:'repo_acceptance',title:'ReiPanel',version:'1.0'},capabilities:{experimentalApi:true}});
-    child.stdin.write(JSON.stringify({method:'initialized'})+'\n');
-    const {thread}=await send('thread/start',{cwd:repo,ephemeral:true,approvalPolicy:'never'});
-    const status=await send('mcpServerStatus/list',{threadId:thread.id,serverName:server,detail:'toolsAndAuthOnly'});
-    const actual=status.data.find(x=>x.name===server);
-    assert.equal(Boolean(actual && Object.hasOwn(actual.tools ?? {},tool)),expected,'Unexpected Codex tools for '+server+' '+(actual?.toolsError??''));
-  }finally{input.close();child.kill();}
 }
 
 try{
@@ -90,17 +73,43 @@ try{
   }
   const frontId=await create('订单前端',front),backId=await create('订单后端',back);
   const name=id=>'rei-project-'+id.replaceAll('-','').slice(0,12);
+  const duplicate=await create('订单前端副本',front);
+  await app.evaluate(({clipboard})=>{let copied='';clipboard.writeText=s=>{copied=s};clipboard.readText=()=>copied;});
+  await page.evaluate(id=>window.reiPanel.projectAgent.copyConfig(id),duplicate);
+  const retired=await app.evaluate(({clipboard})=>Object.values(JSON.parse(clipboard.readText()).mcpServers)[0]);
+  const archive=async id=>page.evaluate(async id=>{
+    const projects=window.reiPanel.projects,p=await projects.get({id});
+    const r=await projects.setArchived({id,expectedRevision:p.value.revision,archived:true});
+    if(!r.ok)throw Error(r.error.message);
+  },id);
+  const oldName=name(duplicate),oldLocal=configPath(front,'codex');
+  const privateDir=path.join(profile,'mcp-client-bindings');
+  const binding=path.join(privateDir,createHash('sha256').update(JSON.stringify([front,oldName,'codex'])).digest('hex')+'.json');
+  await mkdir(path.dirname(oldLocal),{recursive:true});await mkdir(privateDir,{recursive:true});
+  const previous='# ReiPanel MCP '+oldName+' begin\n[mcp_servers.'+oldName+']\ncommand="node"\nargs='+JSON.stringify([path.join(privateDir,'mcp-repository-bridge.cjs'),binding])+'\n# ReiPanel MCP '+oldName+' end\n';
+  await writeFile(oldLocal,'# 仓库设置\n'+previous);await writeFile(binding,'{}');
+  const credentials=path.join(profile,'project-agent.sqlite'),backup=path.join(root,'before-archive.sqlite');
+  execFileSync('sqlite3',[credentials,"VACUUM INTO '"+backup.replaceAll("'","''")+"'"]);
+  await archive(duplicate);
+  for(let i=0;i<60 && (await readFile(oldLocal,'utf8')).includes(oldName);i++)await delay(50);
+  assert.equal(await readFile(oldLocal,'utf8'),'# 仓库设置\n');
+  await assert.rejects(stat(binding),{code:'ENOENT'});
+  assert.equal((await fetch(retired.url,{method:'POST',headers:retired.headers})).status,401);
+  // An old installation can still have a stale managed block following an earlier archive.
+  await writeFile(oldLocal,'# 仓库设置\n'+previous);
   const button=name=>page.getByRole('button',{name,exact:true});
   const modal=page.getByRole('dialog',{name:'连接 AI 客户端'});
   await button('项目').click();await page.locator('.project-card-head').filter({hasText:'订单前端'}).click();
   await button('注入项目 Agent').click();await button('连接 AI 客户端').click();
-  await modal.getByText(configPath(front,'codex'),{exact:true}).waitFor();
-  await modal.getByText(/rei-project-123456789abc、rei-database/).waitFor();
+  await modal.getByText(codexUser,{exact:true}).waitFor();
+  await modal.getByText(/将替换旧项目连接.*rei-project-123456789abc/).waitFor();
   await page.screenshot({path:path.join(shots,'frontend-migration.png')});
   await writeFile(codexUser,codexOriginal+oldCodex+'# 外部编辑\n');
-  await button('迁移并接入仓库').click();await modal.getByRole('alert').getByText(/已变化/).waitFor();
-  await button('重新读取').click();await button('迁移并接入仓库').click();await button('完成').waitFor();
-  await modal.getByText(/在 Codex 中信任此仓库/).waitFor();
+  await button('迁移到共享连接').click();await modal.getByRole('alert').getByText(/已变化/).waitFor();
+  await button('重新读取').click();await button('迁移到共享连接').click();await button('完成').waitFor();
+  await modal.getByText(/重新打开项目会话/).waitFor();
+  await modal.screenshot({path:path.join(shots,'shared-installed.png')});
+  assert.equal(await readFile(oldLocal,'utf8'),'# 仓库设置\n');
   await button('完成').click();await button('取消').click();
   const serviceConfig=async(id,client)=>{
     await page.evaluate(async({id,client})=>{
@@ -109,45 +118,41 @@ try{
       if(preview.status!=='configured')await setup({action:'install',client,revision:preview.revision});
     },{id,client});
   };
-  await serviceConfig(frontId,'cursor');await serviceConfig(backId,'codex');await serviceConfig(backId,'cursor');
-  assert.deepEqual(Object.keys(parseToml(await readFile(codexUser,'utf8')).mcp_servers),['other']);
+  await serviceConfig(frontId,'cursor');
+  assert.deepEqual(Object.keys(parseToml(await readFile(codexUser,'utf8')).mcp_servers).sort(),['other','rei-database','rei-project']);
   assert.equal(parseToml(await readFile(codexUser,'utf8')).mcp_servers.other.url,unrelated);
   assert.ok((await readFile(codexUser,'utf8')).includes('# 外部编辑'));
-  assert.deepEqual(parseJsonc(await readFile(cursorUser,'utf8')).mcpServers,{other:{url:unrelated}});
+  assert.equal(parseJsonc(await readFile(cursorUser,'utf8')).mcpServers.other.url,unrelated);
   await page.evaluate(async()=>{await window.reiPanel.database.request({kind:'agentAccess',operation:{action:'start',profiles:[]}});});
   await button('数据库').click();await button('AI 访问').click();
   const cred=page.getByRole('group',{name:'默认客户端',exact:true});
   await cred.getByRole('button',{name:'连接 AI 客户端'}).click();
   await modal.getByRole('combobox',{name:'目标仓库'}).selectOption(backId);
   await modal.getByText(configPath(back,'codex'),{exact:true}).waitFor();
-  await button('添加到 Codex').click();await button('完成').waitFor();
+  await button('迁移并接入仓库').click();await button('完成').waitFor();
   await modal.getByRole('combobox',{name:'AI 客户端'}).selectOption('cursor');
   await modal.getByText(configPath(back,'cursor'),{exact:true}).waitFor();
-  await button('添加到 Cursor').click();await button('完成').waitFor();
+  await button('迁移并接入仓库').click();await button('完成').waitFor();
   await win.evaluate(w=>w.setContentSize(960,620));await page.waitForFunction(()=>innerWidth===960);
   await button('完成').focus();await page.screenshot({path:path.join(shots,'backend-database.png')});
-  assert.deepEqual(effective(front),['other',name(frontId)].sort());
-  assert.deepEqual(effective(back),['other','rei-database',name(backId)].sort());
-  assert.deepEqual(effective(outside),['other']);
-  await codexTool(front,name(frontId),'search_documents');
+  assert.deepEqual(effective(front),['other','rei-project']);
+  assert.deepEqual(effective(back),['other','rei-database','rei-project']);
+  assert.deepEqual(effective(outside),['other','rei-project']);
+  await codexTool(front,'rei-project','search_documents');
+  await codexTool(outside,'rei-project','search_documents',false);
   await codexTool(back,'rei-database','list_connections');
+  const codexEntry=parseToml(await readFile(codexUser,'utf8')).mcp_servers['rei-project'];
+  const cursorEntry=parseJsonc(await readFile(cursorUser,'utf8')).mcpServers['rei-project'];
   for(const [repo,id,title] of [[front,frontId,'订单前端开发说明'],[back,backId,'订单后端开发说明']]){
-    for(const clientName of ['codex','cursor']){
-      const content=await readFile(configPath(repo,clientName),'utf8');
-      assert.doesNotMatch(content,/Bearer |Authorization|http_headers/);
-      const entries=clientName==='codex'?parseToml(content).mcp_servers:parseJsonc(content).mcpServers;
-      assert.deepEqual(Object.keys(entries).sort(),(repo===back?[name(id),'rei-database']:[name(id)]).sort());
-      const entry=entries[name(id)];
-      assert.ok(!path.resolve(entry.args[1]).startsWith(repo+path.sep));
-      assert.equal((await stat(entry.args[1])).mode&0o777,0o600);
+    for(const entry of [codexEntry,cursorEntry]){
+      assert.doesNotMatch(JSON.stringify(entry),/Bearer |Authorization/);
+      assert.equal((await stat(path.join(entry.args[1],id+'.json'))).mode&0o777,0o600);
       const peer=await connect(entry,repo);
-      const result=await peer.callTool({name:'search_documents',arguments:{}});
+      const listed=(await peer.listTools()).tools.find(t=>t.name==='search_documents');
+      assert.deepEqual(listed.inputSchema.properties.projectId.enum,[id]);
+      const result=await peer.callTool({name:'search_documents',arguments:{projectId:id}});
       assert.ok(!result.isError);assert.deepEqual(JSON.parse(result.content[0].text).items.map(r=>r.title),[title]);
-      if(repo===back){
-        const db=await connect(entries['rei-database'],back);
-        assert.ok((await db.listTools()).tools.some(t=>t.name==='list_connections'));
-        if(clientName==='codex')await assert.rejects(connect(entry,front));
-      }
+      await assert.rejects(peer.callTool({name:'search_documents',arguments:{projectId:id===frontId?backId:frontId}}),/projectId/);
     }
   }
   const nested=path.join(back,'web');
@@ -160,10 +165,27 @@ try{
   await writeFile(backFile,backSettings);
   await serviceConfig(nestedId,'codex');
   const backServers=parseToml(backSettings).mcp_servers;
-  await assert.rejects(connect(backServers[name(backId)],nested));
+  const nestedClient=await connect(codexEntry,nested);
+  assert.ok(!(await nestedClient.callTool({name:'search_documents',arguments:{projectId:nestedId}})).isError);
   await assert.rejects(connect(backServers['rei-database'],nested));
-  await codexTool(nested,name(nestedId),'search_documents');
-  await codexTool(nested,name(backId),'save_project_api',false);
+  await codexTool(nested,'rei-project','search_documents');
+
   await codexTool(nested,'rei-database','list_connections',false);
-  console.log('PASS trusted Codex chooses frontend/backend repositories; Cursor repo configs; authenticated stdio project and DB tools; old global migration; private credentials and stale previews.');
+  await archive(nestedId);
+  await assert.rejects(nestedClient.callTool({name:'search_documents',arguments:{projectId:nestedId}}));
+  // Simulate an upgrade from the previous version, which kept the archived project's credential.
+  await Promise.allSettled(clients.splice(0).map(c=>c.close()));await app.close();app=undefined;
+  execFileSync('sqlite3',[credentials,"ATTACH '"+backup.replaceAll("'","''")+"' AS older; INSERT INTO credentials SELECT * FROM older.credentials WHERE project_id='"+duplicate+"'"]);
+  await writeFile(oldLocal,'# 仓库设置\n'+previous);await writeFile(binding,'{}');
+  app=await _electron.launch({executablePath:packaged?path.resolve('out/Rei 工作台-darwin-'+process.arch+'/Rei 工作台.app/Contents/MacOS/reiPanel'):electron,
+    args:[...(packaged?[]:['.']),'--core-user-data='+profile,'--use-mock-keychain'],env:desktopEnv});
+  const reopened=await app.firstWindow();
+  await reopened.waitForFunction(()=>Boolean(window.reiPanel?.projectAgent));
+  assert.equal((await reopened.evaluate(id=>window.reiPanel.projectAgent.status(id),duplicate)).enabled,false);
+  assert.equal((await fetch(retired.url,{method:'POST',headers:retired.headers})).status,401);
+  assert.equal(await readFile(oldLocal,'utf8'),'# 仓库设置\n');
+  await assert.rejects(stat(binding),{code:'ENOENT'});
+  const restored=await connect(codexEntry,front);
+  assert.ok(!(await restored.callTool({name:'search_documents',arguments:{projectId:frontId}})).isError);
+  console.log('PASS archived duplicate relinquishes repository and credentials; one shared entry, projectId isolation; trusted Codex chooses frontend/backend repositories; Cursor repo configs; authenticated stdio project and DB tools; old global migration; private credentials and stale previews.');
 }finally{await Promise.allSettled(clients.map(c=>c.close()));await app?.close();await rm(root,{recursive:true,force:true});}

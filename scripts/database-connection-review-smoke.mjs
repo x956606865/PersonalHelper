@@ -34,7 +34,7 @@ try{
   assert.equal(await label('库名').inputValue(),'alice');assert.equal(await label('连接名').inputValue(),'alice');
   await button('取消').click();await button('新建连接').click();
   await importUrl('postgres://browser:'+password+'@127.0.0.1:'+port+'/postgres?sslmode=prefer&schema=public');
-  const test=async()=>{await button('测试连接').click();await form.getByText('只读连接测试成功').waitFor();};
+  const test=async()=>{await button('测试连接').click();await form.getByText('连接测试成功').waitFor();};
   await test();await button('保存连接').click();await form.waitFor({state:'hidden'});await button('编辑连接').click();
   const load=async()=>JSON.parse(await readFile(path.join(profile,'database-connections',saved.id+'.json'),'utf8'));
   const [saved]=await page.evaluate(async()=>(await window.reiPanel.database.request({kind:'list'})).profiles);

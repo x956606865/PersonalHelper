@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import type { Milestone, ProjectOverview } from '../../contracts/milestones';
-import type { Project, ProjectDirectory } from '../../contracts/organization';
+import type { Project } from '../../contracts/organization';
 import type { ContentOwner, ProjectDocumentSummary } from '../../contracts/project-content';
-import type { WorkspaceTab } from '../../contracts/project-groups';
+import type { ProjectGroup, WorkspaceTab } from '../../contracts/project-groups';
 import { success } from '../../contracts/result';
 import { mergeWorkspaceItems } from '../../core/project-workspace';
 import type { ResolvedWorkspace } from '../../core/project-workspace';
@@ -12,6 +12,7 @@ import { LoadError, Skeleton, useAction, useToast } from '../components/ui';
 import { api, errorText } from '../lib/bridge';
 import { useLive } from '../lib/live';
 import { daysBetween, relativeDay, todayIn } from '../lib/time';
+import { ProjectDirectoryBar } from '../pages/project-directory';
 import { ProjectLinksSection } from '../pages/project-links';
 import { importFiles, MilestoneDialog, ProjectStatus, updatedLabel, useProjectImagePreview } from '../pages/projects';
 import { SubprojectTargetSelect } from './workspace-subproject-bar';
@@ -21,13 +22,15 @@ export function WorkspaceOverview({
   zone,
   onSelectTab,
   onOpenTerminalAtDirectory,
-  onEditGroup,
+  onEditGroup, sharingGroups, onEditSharing,
 }: {
   workspace: ResolvedWorkspace;
   zone: string;
   onSelectTab: (tab: WorkspaceTab) => void;
   onOpenTerminalAtDirectory?: (project: Project, directory: string) => void;
   onEditGroup?: () => void;
+  sharingGroups: readonly ProjectGroup[];
+  onEditSharing: (group: ProjectGroup) => void;
 }) {
   const today = todayIn(zone);
   const toast = useToast();
@@ -69,22 +72,6 @@ export function WorkspaceOverview({
       return success(totals);
     },
     [(l) => api.tasks.subscribe(l), (l) => api.milestones.subscribe(l), (l) => api.projects.subscribe(l)],
-    [projectIdsKey],
-  );
-
-  const directoriesState = useLive(
-    async () => {
-      const results = await Promise.all(
-        workspace.projects.map((p) => api.projectDirectory.get({ id: p.id })),
-      );
-      const list: Array<{ project: Project; dir: ProjectDirectory }> = [];
-      for (let i = 0; i < workspace.projects.length; i++) {
-        const res = results[i]!;
-        if (res.ok) list.push({ project: workspace.projects[i]!, dir: res.value });
-      }
-      return success(list);
-    },
-    [(l) => api.projects.subscribe(l)],
     [projectIdsKey],
   );
 
@@ -169,6 +156,16 @@ export function WorkspaceOverview({
             )}
           </div>
           <div className="head-actions">
+            {sharingGroups.length === 1 && <button type="button" className="btn btn-secondary"
+              onClick={() => onEditSharing(sharingGroups[0]!)}>接口共享</button>}
+            {sharingGroups.length > 1 && <select className="select compact-select" aria-label="选择接口共享项目组"
+              value="" onChange={e => {
+                const group = sharingGroups.find(g => g.id === e.target.value);
+                if (group) onEditSharing(group);
+              }}>
+              <option value="" disabled>接口共享…</option>
+              {sharingGroups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+            </select>}
             {workspace.kind === 'group' && onEditGroup && (
               <button type="button" className="btn btn-secondary" onClick={onEditGroup}>
                 <Icon name="pencil" size={14} />
@@ -203,51 +200,46 @@ export function WorkspaceOverview({
             </h2>
           </div>
           <div className="ws-dir-grid">
-            {(directoriesState.data ?? []).map(({ project, dir }) => (
+            {workspace.projects.map(project => (
               <div key={project.id} className="ws-dir-card">
-                <div className="ws-dir-head">
-                  <span className="ws-dir-name">
-                    <span className="ellipsis">{project.name}</span>
-                    {isGroup && project.id === workspace.primaryProject.id && (
-                      <span className="badge badge-accent ws-subproject-tag">主项目</span>
-                    )}
-                  </span>
-                  <div className="ws-dir-actions">
-                    {dir.state === 'ok' && dir.directory && (
-                      <>
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-secondary"
-                          onClick={() =>
-                            void run(`finder-${project.id}`, () =>
-                              api.dock.openDirectory({ kind: 'project', projectId: project.id }),
-                            )
-                          }
-                        >
-                          <Icon name="folder" size={12} />
-                          Finder
-                        </button>
-                        {onOpenTerminalAtDirectory && api.terminal && (
+                <ProjectDirectoryBar projectId={project.id} revision={project.revision} agentLabel="项目 Agent 与 MCP">
+                  {dir => <div className="ws-dir-head">
+                    <span className="ws-dir-name">
+                      <span className="ellipsis">{project.name}</span>
+                      {isGroup && project.id === workspace.primaryProject.id && (
+                        <span className="badge badge-accent ws-subproject-tag">主项目</span>
+                      )}
+                    </span>
+                    <div className="ws-dir-actions">
+                      {dir.state === 'ok' && dir.directory && (
+                        <>
                           <button
                             type="button"
-                            className="btn btn-xs btn-primary"
-                            onClick={() => onOpenTerminalAtDirectory(project, dir.directory!)}
+                            className="btn btn-xs btn-secondary"
+                            onClick={() =>
+                              void run(`finder-${project.id}`, () =>
+                                api.dock.openDirectory({ kind: 'project', projectId: project.id }),
+                              )
+                            }
                           >
-                            <Icon name="terminal" size={12} />
-                            打开终端
+                            <Icon name="folder" size={12} />
+                            Finder
                           </button>
-                        )}
-                      </>
-                    )}
-                  </div>
-                </div>
-                <div className="ws-dir-path mono ellipsis" title={dir.directory ?? undefined}>
-                  {dir.state === 'none'
-                    ? '未设置项目主目录'
-                    : dir.state === 'missing'
-                      ? `主目录不存在：${dir.directory ?? ''}`
-                      : dir.directory}
-                </div>
+                          {onOpenTerminalAtDirectory && api.terminal && (
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-primary"
+                              onClick={() => onOpenTerminalAtDirectory(project, dir.directory!)}
+                            >
+                              <Icon name="terminal" size={12} />
+                              打开终端
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>}
+                </ProjectDirectoryBar>
                 <ProjectStatus
                   projectId={project.id}
                   onOpen={(tab) => onSelectTab(tab)}

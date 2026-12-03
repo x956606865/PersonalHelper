@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import type { ProjectDirectory } from '../../contracts/organization';
 import { newTaskId } from '../../contracts/result';
 import { api, errorText } from '../lib/bridge';
 import { useLive } from '../lib/live';
@@ -47,7 +48,7 @@ export async function applyNewProjectDirectory(projectId: string, chosen: Chosen
 }
 
 /** Home directory line under the project title: set, change, clear, and the missing state (PROJECT-R34). */
-export function ProjectDirectoryBar({ projectId, revision }: { projectId: string; revision: number }) {
+export function ProjectDirectoryBar({ projectId, revision, children, agentLabel }: { projectId: string; revision: number; agentLabel?: string; children?: (directory: ProjectDirectory) => ReactNode }) {
   const { run, pending } = useAction();
   const [clearing, setClearing] = useState(false);
   const [injecting, setInjecting] = useState(false);
@@ -69,6 +70,7 @@ export function ProjectDirectoryBar({ projectId, revision }: { projectId: string
   if (!d) return null;
   const busy = pending.choose || pending.set;
   return <>
+    {children?.(d)}
     <div className="project-dir">
       <Icon name="folder" size={14} />
       {d.directory ? <span className={`mono ellipsis${d.state === 'missing' ? ' strike' : ''}`} title={d.directory} data-selectable>{d.directory}</span>
@@ -79,7 +81,7 @@ export function ProjectDirectoryBar({ projectId, revision }: { projectId: string
       {d.directory && <button type="button" className="btn btn-xs btn-ghost subtle" onClick={() => setClearing(true)}>清除</button>}
       {api.projectAgent && <button type="button" className="btn btn-xs btn-secondary project-agent-open"
         disabled={busy} title={d.state === 'ok' ? '预览项目 AGENTS.md 的修改' : '管理项目 MCP 连接'}
-        onClick={() => setInjecting(true)}>{d.state === 'ok' ? '注入项目 Agent' : '项目 Agent'}</button>}
+        onClick={() => setInjecting(true)}>{agentLabel ?? (d.state === 'ok' ? '注入项目 Agent' : '项目 Agent')}</button>}
     </div>
     {injecting && api.projectAgent && <ProjectAgentDialog key={projectId}
       client={api.projectAgent} projectId={projectId} directory={d.state === 'ok' ? d.directory : null} onClose={() => setInjecting(false)} />}

@@ -9,7 +9,7 @@ import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/st
 import {Client} from 'pg';
 import {startMcp} from './database-agent-access.mjs';
 
-const dir=path.resolve('docs/plans/assets/database-mcp-update-connection');
+const dir=path.resolve(process.env.REI_ACCOUNT_UPDATE_SHOTS??'docs/plans/assets/database-mcp-update-connection');
 const button=(scope,name)=>scope.getByRole('button',{name,exact:true});
 const purpose='把 QA 订单 42 改为已取消';
 const table={schema:'ops',name:'orders'};

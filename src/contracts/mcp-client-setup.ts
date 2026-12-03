@@ -10,6 +10,7 @@ export type McpClientName = McpClientSetupInput['client'];
 export interface McpClientSetupPreview {
   file: string;
   server: string;
+  shared?: boolean;
   status: 'add' | 'update' | 'configured';
   revision: string;
   globalFile: string;

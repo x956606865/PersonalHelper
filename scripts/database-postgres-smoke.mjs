@@ -145,12 +145,12 @@ async function save(name,host,p,ssh){
     await dialog.getByLabel('数据库密码').fill(password);
   }
   await dialog.getByRole('button',{name:'测试连接'}).click();
-  await dialog.getByText('只读连接测试成功').waitFor();
-  if(projectFixtures || multiMcp || (accountPreview || manualAccount) && ssh)await dialog.getByLabel('允许 AI 申请使用此只读账号').check();
+  await dialog.getByText('连接测试成功').waitFor();
+  if(projectFixtures || multiMcp || (accountPreview || manualAccount) && ssh)await dialog.getByLabel('允许 AI 申请按此账号的可读范围查询').check();
   if(savedAccount && !ssh){
-    const opt=dialog.getByLabel('允许 AI 申请使用此只读账号');
+    const opt=dialog.getByLabel('允许 AI 申请按此账号的可读范围查询');
     assert.equal(await opt.isChecked(),false);await opt.check();
-    const dir=path.resolve('docs/plans/assets/database-saved-account');await mkdir(dir,{recursive:true});
+    const dir=path.resolve(process.env.REI_ACCOUNT_SHOTS??'docs/plans/assets/database-saved-account');await mkdir(dir,{recursive:true});
     await dialog.screenshot({path:path.join(dir,'setting.png')});
   }
   if(connectionImport && ssh){

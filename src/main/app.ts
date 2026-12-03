@@ -733,6 +733,8 @@ if (!app.requestSingleInstanceLock()) {
         for (const window of windows.keys()) {
           if (!window.isDestroyed() && window.webContents.getURL() === trustedURL) window.webContents.send(channel, event);
         }
+        if(event.type==='project.changed' && (event.reason==='archived' || event.reason==='updated'))
+          void projectAgent?.changed(event.projectId,event.reason).catch(error=>console.error('Updating project MCP binding failed:',error));
         // Archiving or restoring a project hides or shows its pin.
         if (event.type === 'project.changed') void dockHost?.refresh().catch(error => console.error('Dock refresh failed:', error));
       }, onResourceChanged: (event) => {
@@ -766,6 +768,12 @@ if (!app.requestSingleInstanceLock()) {
     const startAt = (projectId: string | undefined) => projectDirectoryHost!.startingPoint(projectId);
     const groupStore = new FileProjectGroupsStore(path.join(userData, 'project-groups.json'));
     projectAgent = registerProjectAgent(userData,{
+      databaseTools:(server,id,name,ids,check)=>database.registerProjectTools(server,()=>{
+        const owner=mainWindows()[0];
+        if(!owner)throw new Error('请先打开工作台主窗口接收数据库审批。');
+        return owner.id;
+      },id,name,ids,check),
+      restrictDatabase:(id,keep)=>database.restrictProject(id,keep),
       inboundShares: async id => (await groupStore.list()).flatMap(group => (group.apiShares ?? []).filter(
         share => share.consumerProjectId === id && group.projectIds.includes(id) && group.projectIds.includes(share.sourceProjectId))),
       suggestImport: input => classifyImport(aiSettings,input),
@@ -776,7 +784,7 @@ if (!app.requestSingleInstanceLock()) {
         return window;
       },
       databaseDirectory:async id=>terminals ? database.projectAgentDirectory(id)
-        : {connections:[], databaseAccess:{running:false,credentials:[],otherConnections:[]}},
+        : {connections:[]},
     });
     await projectAgent.restore().catch(error=>console.error('Restoring project MCP failed:',error));
     const envApplied = new EnvAppliedStore(path.join(userData, 'env-applied.json'));

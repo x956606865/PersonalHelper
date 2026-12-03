@@ -78,7 +78,7 @@ export function SqlEditor({session,profile,schemas,snapshot,target,formId,tabNam
     catch{if(current.current===run){setStatus(previous);setError('取消失败，请重试。');}}
   }
   const busy=status==='running' || status==='planning' || status==='fullExport' || status==='stopping';
-  return <section className="db-sql" aria-label="只读 SQL 查询">
+  return <section className="db-sql" aria-label="SQL 编辑器">
     <form id={formId} onSubmit={e=>{e.preventDefault();void execute();}}>
       <SqlDraftInput editor={editor} value={sql} change={updateDraft} session={session} schemas={schemas} snapshot={snapshot}/>
     </form>
@@ -89,14 +89,16 @@ export function SqlEditor({session,profile,schemas,snapshot,target,formId,tabNam
       onChange={e=>setLimit(Number(e.target.value) as Limit)}>{[50,100,500].map(n=><option key={n} value={n}>{n} 行</option>)}</select></label>
       {busy?<button className="btn btn-secondary btn-sm" disabled={status==='stopping'} onClick={()=>void cancel()}>{result?'取消导出':'取消查询'}</button>:
         <><button className="btn btn-secondary btn-sm" disabled={!activeSql.trim()} onClick={()=>void execute('explain')}>查看计划</button>
-        <button className="btn btn-primary btn-sm" disabled={!activeSql.trim()} type="submit" form={formId}>
+        <button className="btn btn-primary btn-sm" disabled={!activeSql.trim()} type="submit" form={formId} title="按当前账号权限执行一条 SQL，成功后自动提交">
           {start!==end?'执行选区':ranges.length>1?'执行当前语句':'执行'} <kbd>⌘↵</kbd></button></>}</div>
     {history && <SqlHistoryDialog session={session} location={profile.name+' · '+profile.database} close={()=>setHistory(false)} fill={fillDraft}/>}
     {error && <Notice tone="error">{error}</Notice>}
-    {result?<div className="db-sql-result-head"><span className="db-sql-status" role="status">{result.more?'仅显示前 ':'返回 '}{result.rows.length} 行{result.sizeLimited && ' · 达到预览大小上限'}</span>
-      <div className="db-csv-actions"><button className="btn btn-secondary btn-sm" disabled={exporting || busy} onClick={()=>void exportCsv()} title="导出为 CSV"><Icon name="download" size={14}/>导出这 {result.rows.length} 行</button>
-        <button className="btn btn-secondary btn-sm" disabled={exporting || busy} onClick={()=>void execute('exportFullCsv')} title={result.source}>
-          {status==='fullExport'?'正在导出全部…':status==='stopping'?'正在取消…':'重跑原查询并导出全部…'}</button></div>
+    {result?<div className="db-sql-result-head"><span className="db-sql-status" role="status">{result.columns.length
+      ? (result.more?'仅显示前 ':'返回 ')+result.rows.length+' 行'
+      : (result.command??'语句')+' 已执行'+(result.rowCount!==undefined?' · 影响 '+result.rowCount+' 行':'')}{result.sizeLimited && ' · 达到预览大小上限'}</span>
+      {result.columns.length>0 && <div className="db-csv-actions"><button className="btn btn-secondary btn-sm" disabled={exporting || busy} onClick={()=>void exportCsv()} title="导出为 CSV"><Icon name="download" size={14}/>导出这 {result.rows.length} 行</button>
+        {(!result.command || result.command==='SELECT') && <button className="btn btn-secondary btn-sm" disabled={exporting || busy} onClick={()=>void execute('exportFullCsv')} title={result.source}>
+          {status==='fullExport'?'正在导出全部…':status==='stopping'?'正在取消…':'重跑原查询并导出全部…'}</button>}</div>}
     </div>:status!=='idle' && <p className="db-sql-status" role="status">{status==='cancelled'?'查询已取消':status==='stopping'?'正在取消…':status==='planning'?'正在读取计划…':'正在查询…'}</p>}
     {parameters && parameters.source===activeSql && <div className="db-statement-plan">
       <PlanParameters key={parameters.source} types={parameters.types} busy={busy} submit={values=>void execute('explain',values)}
@@ -104,7 +106,7 @@ export function SqlEditor({session,profile,schemas,snapshot,target,formId,tabNam
     </div>}
     {plan && plan.source===activeSql && <section aria-label="预计执行计划" className="db-plan">
       <h3>预计执行计划</h3><PlanTable steps={plan.data.steps}/></section>}
-    {result && <div className="db-scroll"><table aria-label="SQL 查询结果"><thead><tr>{result.columns.map((name,i)=><th scope="col" key={i}>{name}</th>)}</tr></thead>
+    {result && result.columns.length>0 && <div className="db-scroll"><table aria-label="SQL 查询结果"><thead><tr>{result.columns.map((name,i)=><th scope="col" key={i}>{name}</th>)}</tr></thead>
       <tbody>{result.rows.map((row,i)=><tr key={i}>{row.map((v,j)=><td key={j} title={v??'NULL'}>{v===null?<em>NULL</em>:v}</td>)}</tr>)}</tbody></table></div>}
   </section>;
 }

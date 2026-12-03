@@ -55,12 +55,11 @@ try {
     const options={includeDatabase:true,connectionIds:Object.values(targets)};
     const diff=await api.projectAgent.preview(p.id,options);
     await api.projectAgent.apply(p.id,options,diff.hash);
+    await api.projectAgent.copyConfig(p.id);
     return targets;
   },{port:fixture.port,password:fixture.password});
   const db=op=>page.evaluate(operation=>window.reiPanel.database.request({kind:'agentAccess',operation}),op);
-  await db({action:'start',profiles:Object.values(ids)});
-  await db({action:'copyConfig'});
-  const config=await app.evaluate(({clipboard})=>JSON.parse(clipboard.readText()).mcpServers['rei-database']);
+  const config=await app.evaluate(({clipboard})=>Object.values(JSON.parse(clipboard.readText()).mcpServers)[0]);
   await page.getByRole('button',{name:'数据库',exact:true}).click();
   await page.getByRole('button',{name:'AI 访问',exact:true}).click();
   const buttonCard=id=>page.locator('#db-approval-'+id);
@@ -76,9 +75,9 @@ try {
     const args=['exec','--json','--ignore-user-config','--approve-for-me','-C',repo,
       '--disable','shell_tool','--disable','unified_exec','--disable','plugins',
       '-c','model_reasoning_effort="low"','-c','shell_environment_policy.inherit="none"',
-      '-c','mcp_servers.rei-database.url='+JSON.stringify(config.url),
-      '-c','mcp_servers.rei-database.bearer_token_env_var="REI_ACCEPTANCE_TOKEN"',
-      '-c','mcp_servers.rei-database.enabled_tools='+JSON.stringify(modelTools),
+      '-c','mcp_servers.rei-project.url='+JSON.stringify(config.url),
+      '-c','mcp_servers.rei-project.bearer_token_env_var="REI_ACCEPTANCE_TOKEN"',
+      '-c','mcp_servers.rei-project.enabled_tools='+JSON.stringify(modelTools),
     ];
     if(index===1)args.push('resume',session);
     if(index===2)args.push('--ephemeral');

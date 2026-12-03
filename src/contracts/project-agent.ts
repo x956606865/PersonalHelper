@@ -10,14 +10,7 @@ export interface ProjectAgentConnection {
   database: string;
 }
 
-export interface ProjectDatabaseAccess {
-  running: boolean;
-  credentials: {id:string; name:string; connectionIds:string[]}[];
-  otherConnections: ProjectAgentConnection[];
-}
-
 export interface ProjectAgentDirectory {
-  databaseAccess: ProjectDatabaseAccess;
   connections: ProjectAgentConnection[];
 }
 
@@ -28,19 +21,21 @@ export interface SharedApiSource {
 }
 
 export interface ProjectAgentStatus extends ProjectAgentDirectory {
+  savedServices?: ProjectAgentOptions;
   sharedSources: SharedApiSource[];
   manageApis: boolean;
   enabled: boolean;
 }
 
 export interface ProjectAgentOptions {
+  documents?: boolean;
   manageApis?: boolean;
   includeDatabase: boolean;
   connectionIds?: string[];
 }
 
 export interface ProjectAgentPreview {
-  savedDatabaseOptions?: ProjectAgentOptions;
+  savedOptions?: ProjectAgentOptions;
   filePath: string;
   before: string;
   after: string;
@@ -58,5 +53,5 @@ export interface ProjectAgentClient {
   setupClient(projectId: string, input: McpClientSetupInput): Promise<McpClientSetupPreview>;
   copyConfig(projectId: string): Promise<void>;
   preview(projectId: string, options: ProjectAgentOptions): Promise<ProjectAgentPreview>;
-  apply(projectId: string, options: ProjectAgentOptions, previewHash: string): Promise<void>;
+  apply(projectId: string, options: ProjectAgentOptions, previewHash: string | null): Promise<void>;
 }

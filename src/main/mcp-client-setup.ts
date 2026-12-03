@@ -10,6 +10,7 @@ import { mcpClientSetupInput, type McpClientName, type McpClientSetupPreview } f
 type Settings = Record<string,unknown>;
 const object = (v:unknown):v is Settings => v !== null && typeof v === 'object' && !Array.isArray(v);
 const hash = (v:string) => createHash('sha256').update(v).digest('hex');
+const sharedName = 'rei-project';
 const ownedName = (n:string) => n === 'rei-database' || /^rei-project-[0-9a-f]{12}$/.test(n);
 const same = (a:unknown,b:unknown) => isDeepStrictEqual(a,b,{skipPrototype:true});
 
@@ -108,7 +109,7 @@ async function checkAncestorServers(repository:string, globalFile:string) {
 }
 
 const writing = new Set<string>();
-export async function setupMcpClient(config:string, raw:unknown, scope:{directory:string;userData:string}):Promise<McpClientSetupPreview> {
+export async function setupMcpClient(config:string, raw:unknown, scope:{directory:string;userData:string;sharedProject?:boolean;prepareShared?:()=>Promise<void>}):Promise<McpClientSetupPreview> {
   const input=mcpClientSetupInput.parse(raw);
   const [name,server]=Object.entries(JSON.parse(config).mcpServers)[0] as [string,{url:string;headers:{Authorization:string}}];
   const repository=await realpath(scope.directory);
@@ -132,26 +133,69 @@ export async function setupMcpClient(config:string, raw:unknown, scope:{director
   const [before,globalBefore,oldBinding,oldBridge,binary]=await Promise.all([
     readConfig(file),readConfig(globalFile),readConfig(binding),readConfig(bridge),readFile(path.join(__dirname,'mcp-repository-bridge.cjs'),'utf8'),
   ]);
-  const globalServers=Object.keys(settings(input.client,globalBefore,globalFile).servers).filter(ownedName);
+  const shared=scope.sharedProject===true;
+  const installedName=shared?sharedName:name;
+  const globalServers=Object.keys(settings(input.client,globalBefore,globalFile).servers)
+    .filter(n=>ownedName(n) && (!shared || n!=='rei-database'));
   let globalAfter=globalBefore;
   for(const legacy of globalServers)globalAfter=changeServer(input.client,globalAfter,globalFile,legacy);
   const existing=settings(input.client,before,file).servers;
-  if(name!=='rei-database' && Object.keys(existing).some(k=>ownedName(k) && k!=='rei-database' && k!==name))
-    throw new Error('该仓库已接入另一个 ReiPanel 项目，请先在 '+file+' 核对项目。');
-  const after=changeServer(input.client,before,file,name,desired);
-  const revisionOf=(contents:string,global:string,secret:string,runner:string)=>hash(JSON.stringify([file,globalFile,contents,global,secret,runner,descriptor,desired]));
+  let after=before;
+  let destination=desired;
+  if(shared){
+    for(const legacy of Object.keys(existing).filter(n=>ownedName(n) && n!=='rei-database'))
+      after=changeServer(input.client,after,file,legacy);
+    destination={...desired,args:[bridge,path.join(privateDir,'projects'),'--projects']};
+    globalAfter=changeServer(input.client,globalAfter,globalFile,installedName,destination);
+  }else after=changeServer(input.client,before,file,name,desired);
+  const revisionOf=(contents:string,global:string,secret:string,runner:string)=>hash(JSON.stringify([file,globalFile,contents,global,secret,runner,shared?installedName:descriptor,destination]));
   const revision=revisionOf(before,globalBefore,oldBinding,oldBridge);
-  const configured=after===before && oldBinding===descriptor && oldBridge===binary && globalServers.length===0;
-  const preview:McpClientSetupPreview={file,globalFile,globalServers,server:name,revision,status:configured?'configured':existing[name]?'update':'add'};
+  const configured=after===before && (shared || oldBinding===descriptor) && oldBridge===binary && globalBefore===globalAfter;
+  const preview:McpClientSetupPreview={file:shared?globalFile:file,globalFile,globalServers,server:installedName,shared,revision,status:configured?'configured':(shared?before!==after:existing[name])?'update':'add'};
   if(input.action==='inspect')return preview;
   if(input.revision!==revision || writing.has(globalFile))throw new Error('客户端配置已变化，请重新读取。');
-  if(configured)return preview;
+  if(configured){if(shared)await scope.prepareShared?.();return preview;}
   writing.add(globalFile);
   try {
     await replace(bridge,oldBridge,binary);
-    await replace(binding,oldBinding,descriptor);
+    if(shared)await scope.prepareShared?.();
+    else await replace(binding,oldBinding,descriptor);
     await replace(file,before,after);
     await replace(globalFile,globalBefore,globalAfter);
-    return {...preview,status:'configured',globalServers:[],revision:revisionOf(after,globalAfter,descriptor,binary)};
+    return {...preview,status:'configured',globalServers:[],revision:revisionOf(after,globalAfter,shared?oldBinding:descriptor,binary)};
   } finally {writing.delete(globalFile);}
+}
+
+// The shared bridge reads private routes from the workbench, never from the repository.
+export const projectRoutes=(userData:string)=>path.join(userData,'mcp-client-bindings','projects');
+// Already-installed clients execute the private copy on their next connection.
+export async function refreshProjectBridge(userData:string){
+  const file=path.join(userData,'mcp-client-bindings','mcp-repository-bridge.cjs');
+  const previous=await readConfig(file);
+  if(previous)await replace(file,previous,await readFile(path.join(__dirname,'mcp-repository-bridge.cjs'),'utf8'));
+}
+export async function saveProjectRoute(userData:string,id:string,directory:string,config:string,services:string[]){
+  const file=path.join(projectRoutes(userData),id+'.json');
+  const repository=await realpath(directory);
+  const server=Object.values(JSON.parse(config).mcpServers)[0] as {url:string;headers:{Authorization:string}};
+  await replace(file,await readConfig(file),JSON.stringify({id,repository,url:server.url,headers:server.headers,services}));
+}
+export async function removeProjectRoute(userData:string,id:string){
+  await unlink(path.join(projectRoutes(userData),id+'.json')).catch(error=>{if(error.code!=='ENOENT')throw error;});
+}
+export async function removeProjectClientBindings(userData:string,directory:string,name:string,clients:readonly McpClientName[]=['codex','cursor']){
+  const repository=await realpath(directory),privateDir=path.join(userData,'mcp-client-bindings');
+  for(const client of clients){
+    const folder=path.join(repository,client==='codex'?'.codex':'.cursor');
+    const file=path.join(folder,client==='codex'?'config.toml':'mcp.json');
+    const binding=path.join(privateDir,hash(JSON.stringify([repository,name,client]))+'.json');
+    await unlink(binding).catch(error=>{if(error.code!=='ENOENT')throw error;});
+    const info=await lstat(folder).catch(error=>{if(error.code!=='ENOENT')throw error;return undefined;});
+    if(!info?.isDirectory())continue;
+    const before=await readConfig(file);
+    if(!before.includes(name))continue;
+    const entry=settings(client,before,file).servers[name];
+    if(object(entry) && Array.isArray(entry.args) && entry.args[1]===binding)
+      await replace(file,before,changeServer(client,before,file,name));
+  }
 }

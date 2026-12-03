@@ -19,7 +19,7 @@ WHERE status = 'failed' AND started_at >= now() - interval '1 hour'
 GROUP BY service
 ORDER BY failures DESC, service;`;
 export async function verifySql(page,psql,local,remote){
-  const shots=path.resolve('docs/plans/assets/database-postgres/sql');
+  const shots=path.resolve(process.env.REI_SQL_SHOTS??'docs/plans/assets/database-postgres/sql');
   await mkdir(shots,{recursive:true});
   const editor=page.getByRole('textbox',{name:'SQL 草稿'});
   const result=page.getByRole('table',{name:'SQL 查询结果'});
@@ -46,13 +46,32 @@ export async function verifySql(page,psql,local,remote){
   const before=[snapshot(local),snapshot(remote)];
   assert.equal(psql(remote,"SELECT has_table_privilege('browser','ops.service_runs','UPDATE')"),'t');
   await run("UPDATE ops.service_runs SET status = 'passed' WHERE service = 'worker';");
-  await page.getByRole('alert').filter({hasText:'25006'}).waitFor();
-  await screenshot('readonly');
+  await page.getByText('UPDATE 已执行 · 影响 7 行').waitFor();
+  assert.equal(psql(remote,"SELECT count(*) FROM ops.service_runs WHERE service='worker' AND status='passed'"),'7');
+  await screenshot('manual-update');
+  const after=snapshot(remote);
+  await run('DELETE FROM ops.service_runs');
+  await page.getByRole('alert').filter({hasText:/permission denied/i}).waitFor();
   await editor.fill("COMMIT; UPDATE ops.service_runs SET status = 'passed';");
   await editor.press('Meta+a');await editor.press('Meta+Enter');
-  await page.getByRole('alert').filter({hasText:/syntax|multiple/i}).waitFor();
-  assert.deepEqual([snapshot(local),snapshot(remote)],before);
+  await page.getByRole('alert').filter({hasText:/事务控制|syntax|multiple/i}).waitFor();
+  assert.deepEqual([snapshot(local),snapshot(remote)],[before[0],after]);
 
+  psql(remote,'GRANT CREATE ON SCHEMA ops TO browser');
+  await run('CREATE TABLE ops.editor_check (id integer UNIQUE DEFERRABLE INITIALLY DEFERRED)');
+  await page.getByText('CREATE 已执行',{exact:true}).waitFor();
+  await run('INSERT INTO ops.editor_check SELECT n FROM generate_series(1,121) n RETURNING id');
+  await page.getByText('仅显示前 100 行',{exact:true}).waitFor();
+  assert.equal(psql(remote,'SELECT count(*) FROM ops.editor_check'),'121');
+  await run('INSERT INTO ops.editor_check VALUES (1)');
+  await page.getByRole('alert').filter({hasText:/duplicate key/i}).waitFor();
+  assert.equal(psql(remote,'SELECT count(*) FROM ops.editor_check'),'121');
+  psql(remote,"ALTER ROLE browser SET default_transaction_read_only='on'");
+  await run('UPDATE ops.editor_check SET id=200 WHERE id=121');
+  await page.getByRole('alert').filter({hasText:'25006'}).waitFor();
+  psql(remote,'ALTER ROLE browser RESET default_transaction_read_only');
+  await run('DROP TABLE ops.editor_check');
+  await page.getByText('DROP 已执行',{exact:true}).waitFor();
   const slow='SELECT pg_sleep(15)';
   await run(slow);
   let pid='';
@@ -84,5 +103,5 @@ export async function verifySql(page,psql,local,remote){
   for(let n=0;n<30 && activeRemote()!=='0';n++)await delay(100);
   assert.equal(activeRemote(),'0');
   await run(ranking);await page.getByText('返回 2 行',{exact:true}).waitFor();assert.deepEqual(await rows(),['payments5','worker2']);
-  console.log('PASS: same SQL, local payments=5 vs SSH worker=7; drafts isolated; UPDATE rejected with 25006, both snapshots unchanged; remote backend '+pid+' cancelled; 50/200 rows; empty result columns');
+  console.log('PASS: same SQL, local payments=5 vs SSH worker=7; drafts isolated; authorized UPDATE committed only remotely, DELETE denied; remote backend '+pid+' cancelled; 50/200 rows; empty result columns');
 }
