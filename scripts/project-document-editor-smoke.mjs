@@ -10,7 +10,7 @@ const shots = path.resolve('.cache/project-document-editor');
 await mkdir(shots, { recursive: true });
 await writeFile(path.join(root, 'navigation.json'), JSON.stringify(['projects']));
 const markdown = [
-  '## 第一周的观察', '', '先从每天都会打开的页面开始。把 **最重要的决定** 写在前面，给下一次讨论留一点空间。', '',
+  '## 第一周的观察', '', '先从每天都会打开的页面开始。把 **最重要的决定** 写在前面，给下一次讨论留一点空间。对照 `Sprint 02` 的试用反馈，再排本周的优先级。', '',
   '> 读完这篇记录，应该能说清楚我们要验证什么。', '',
   '| 主题 | 负责人 |', '| --- | --- |', '| 交互细节 | 设计组 |', '| 实际试用 | 产品组 |', '',
   '### 下次见面前', '', '- [x] 整理访谈笔记', '- [ ] 收集第二轮反馈', '',
@@ -54,13 +54,37 @@ try {
   const reader = page.locator('.rich-md-reader');
   const editor = page.getByRole('textbox', { name: '文档正文' });
   const stored = () => page.evaluate(async id => (await window.reiPanel.projectContent.getDocument({ id })).value.markdown, ids.note);
+  async function typography(area) {
+    const styles = {};
+    for (const selector of ['p', 'strong', 'h2', 'h3', 'code', 'td']) {
+      styles[selector] = await area.locator(selector).first().evaluate(el => {
+        const { fontFamily, fontSize, fontWeight, lineHeight } = getComputedStyle(el);
+        return { fontFamily, fontSize, fontWeight, lineHeight };
+      });
+    }
+    return styles;
+  }
   await reader.getByRole('columnheader', { name: '主题' }).waitFor();
+  const readingType = await typography(reader);
+  const paragraphWidth = await reader.locator('p').first().evaluate(el => el.clientWidth);
+  assert.equal(readingType.p.fontSize, '16px');
+  assert.equal(readingType.p.lineHeight, '24px');
+  assert.ok(parseFloat(readingType.h2.fontSize) > parseFloat(readingType.h3.fontSize));
+  assert.match(readingType.p.fontFamily, /sans-serif$/);
+  for (const heading of [readingType.h2, readingType.h3]) {
+    assert.equal(heading.fontFamily, readingType.p.fontFamily);
+    assert.ok(Number(heading.fontWeight) > Number(readingType.p.fontWeight));
+  }
+  assert.match(readingType.code.fontFamily, /monospace/);
+  assert.ok(Number(readingType.strong.fontWeight) > Number(readingType.p.fontWeight));
   assert.equal(await reader.getByRole('checkbox').count(), 2);
   await page.mouse.move(12, 20);
   await page.screenshot({ path: path.join(shots, 'reading.png'), animations: 'disabled' });
   await button('编辑').click();
   await editor.waitFor();
   assert.equal(await editor.evaluate(el => document.activeElement === el), true);
+  assert.equal(await editor.locator('p').first().evaluate(el => el.clientWidth), paragraphWidth);
+  assert.deepEqual(await typography(editor), readingType, 'editing and reading use the same type scale');
   const toolbar = page.locator('.vditor-toolbar');
   await toolbar.getByRole('button', { name: '插入表格引用' }).waitFor();
   assert.ok(await toolbar.locator('svg').first().evaluate(el => parseFloat(getComputedStyle(el).strokeWidth) > 0));
