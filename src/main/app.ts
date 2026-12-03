@@ -923,11 +923,20 @@ if (!app.requestSingleInstanceLock()) {
       verifySender(event, args, 0);
       return { ok: true, value: navigation.get() };
     });
+    const notifyNavigation = () => {
+      for (const window of windows.keys()) if (trusted(window)) window.webContents.send('navigation:changed');
+    };
+    ipcMain.handle('navigation:layout', (event, ...args: unknown[]) => {
+      verifySender(event, args, 0);
+      return { ok: true, value: navigation.getLayout() };
+    });
+    ipcMain.handle('navigation:configure', (event, ...args: unknown[]) => {
+      verifySender(event, args, 1);
+      return navigation.configure(args[0], notifyNavigation);
+    });
     ipcMain.handle('navigation:set', (event, ...args: unknown[]) => {
       verifySender(event, args, 2);
-      return navigation.set(args[0], args[1], () => {
-        for (const window of windows.keys()) if (trusted(window)) window.webContents.send('navigation:changed');
-      });
+      return navigation.set(args[0], args[1], notifyNavigation);
     });
     const trusted = (window: BrowserWindow) => !window.isDestroyed() && window.webContents.getURL() === trustedURL;
     servicesHost = new ServicesHost({

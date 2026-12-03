@@ -125,7 +125,7 @@ export function App({ initialWorkspace }: { initialWorkspace: TerminalWorkspace 
 }
 
 function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | null }) {
-  const enabled = useContext(NavigationContext);
+  const { enabled, order, folded } = useContext(NavigationContext);
   const toast = useToast();
   const [perspective, setPerspective] = useState<PerspectiveMode>(readSavedPerspective);
   const [requested, setRoute] = useState<Route>(() => ({
@@ -381,7 +381,8 @@ function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | n
     navigate,
   ]);
 
-  const featureNav = useMemo(() => nav.filter((n) => enabled.includes(n.page)), [enabled]);
+  const orderedNav = useMemo(() => order.flatMap(page => nav.filter(item => item.page === page)), [order]);
+  const featureNav = orderedNav.filter(item => enabled.includes(item.page));
   const httpScope = useMemo(
     () =>
       inWorkspace && resolvedWorkspace
@@ -422,7 +423,8 @@ function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | n
       <div className="shell" inert={Boolean(reload)}>
         <WorkspaceRail
           mode={inWorkspace ? 'workspace' : 'feature'}
-          featureNav={featureNav}
+          featureNav={featureNav.filter(item => !folded.includes(item.page))}
+          moreNav={featureNav.filter(item => folded.includes(item.page))}
           activeFeaturePage={route.page}
           onSelectFeaturePage={(page) => navigate({ page })}
           onOpenSettings={() => setRoute({ page: 'settings' })}
@@ -439,7 +441,7 @@ function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | n
         {settingsActive && (
           <SettingsPage
             initialSection={route.section}
-            nav={nav}
+            nav={orderedNav}
             theme={theme}
             onTheme={(t) => {
               setTheme(t);

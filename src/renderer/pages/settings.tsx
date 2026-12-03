@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState } from 'react';
 import type { DragShelfClient } from '../../contracts/desktop';
-import type { NavigationPage } from '../../contracts/navigation';
+import type { NavigationChange, NavigationPage } from '../../contracts/navigation';
 import type { Theme } from '../app';
 import { Icon, type IconName } from '../components/icon';
 import { Notice, Spinner, useAction } from '../components/ui';
@@ -42,7 +42,9 @@ export function SettingsPage({ theme, onTheme, zone, nav, initialSection }: {
   theme: Theme; onTheme: (t: Theme) => void; zone: string;
   nav: Array<{ page: NavigationPage; label: string; icon: IconName }>;
 }) {
-  const enabled = useContext(NavigationContext);
+  const { enabled, folded } = useContext(NavigationContext);
+  const [dragging, setDragging] = useState<NavigationPage>();
+  const [over, setOver] = useState<NavigationPage>();
   const prefs = useLive(() => api.env.getPreferences(), [(l) => api.env.subscribe(l)], []);
   const year = Number(todayIn(zone).slice(0, 4));
   const holidays = useLive(() => api.holidays.query({ startDate: `${year}-01-01`, endDate: `${year}-12-31` }), [(l) => api.holidays.subscribe(l)], [year]);
@@ -72,17 +74,49 @@ export function SettingsPage({ theme, onTheme, zone, nav, initialSection }: {
           </div>
           <div className="field" role="group" aria-labelledby="navigation-label">
             <span className="field-label" id="navigation-label">功能模块</span>
-            <div className="navigation-options">
-              {nav.map(({ page, label, icon }) => <label key={page} className="navigation-option">
-                <Icon name={icon} size={16} /><span>{label}</span>
-                <input type="checkbox" checked={enabled.includes(page)}
-                  disabled={pending.navigation || (enabled.length === 1 && enabled[0] === page)}
-                  onChange={event => { const checked = event.currentTarget.checked; void run('navigation', () => api.navigation.set(page, checked)); }} />
-              </label>)}
-              {api.shelf && <ShelfOption shelf={api.shelf} />}
+            <div className="module-order">
+              {nav.map(({ page, label, icon }, index) => {
+                const checked = enabled.includes(page);
+                const apply = (change: NavigationChange) => void run('navigation', () => api.navigation.configure(change));
+                const move = (target: NavigationPage, position: 'before' | 'after') => apply({ kind: 'move', page, target, position });
+                return <div className="module-row" key={page} data-drop={dragging !== page && over === page || undefined}
+                  onDragOver={event => {
+                    if (!dragging) return;
+                    event.preventDefault(); event.dataTransfer.dropEffect = 'move'; setOver(page);
+                  }}
+                  onDrop={event => {
+                    if (!dragging) return;
+                    event.preventDefault();
+                    if (dragging !== page) apply({ kind: 'move', page: dragging, target: page,
+                      position: nav.findIndex(item => item.page === dragging) < index ? 'after' : 'before' });
+                    setDragging(undefined); setOver(undefined);
+                  }}>
+                  <span className="module-grip" draggable={!pending.navigation} title={`拖动排序：${label}`}
+                    onDragStart={event => {
+                      event.dataTransfer.setData('text/plain', page); event.dataTransfer.effectAllowed = 'move';
+                      event.dataTransfer.setDragImage(event.currentTarget.parentElement!, 18, 16); setDragging(page);
+                    }} onDragEnd={() => { setDragging(undefined); setOver(undefined); }}><Icon name="grip" size={14} /></span>
+                  <label className="module-toggle">
+                    <input type="checkbox" checked={checked} disabled={pending.navigation || (checked && enabled.length === 1)}
+                      onChange={event => apply({ kind: 'enable', page, enabled: event.currentTarget.checked })} />
+                    <Icon name={icon} size={16} /><span>{label}</span>
+                  </label>
+                  <select className="select module-position" aria-label={label + '展示位置'} value={folded.includes(page) ? 'more' : 'rail'}
+                    disabled={!checked || pending.navigation} onChange={event => apply({ kind: 'fold', page, folded: event.target.value === 'more' })}>
+                    <option value="rail">导航栏</option><option value="more">更多</option>
+                  </select>
+                  <div className="module-arrows">
+                    <button className="btn btn-icon btn-sm btn-ghost" aria-label={'上移' + label} disabled={!index || pending.navigation}
+                      onClick={() => move(nav[index - 1]!.page, 'before')}><Icon name="chevronUp" size={14} /></button>
+                    <button className="btn btn-icon btn-sm btn-ghost" aria-label={'下移' + label} disabled={index === nav.length - 1 || pending.navigation}
+                      onClick={() => move(nav[index + 1]!.page, 'after')}><Icon name="chevronDown" size={14} /></button>
+                  </div>
+                </div>;
+              })}
             </div>
             {enabled.length === 1 && <span className="caption muted">至少保留一个导航页面</span>}
           </div>
+          {api.shelf && <div className="field"><ShelfOption shelf={api.shelf} /></div>}
           {portableVersion && <div className="field">
             <span className="field-label">应用更新 <span className="caption muted">v{portableVersion}</span></span>
             <div><button type="button" className="btn btn-sm btn-secondary" disabled={pending.offlineUpdate}

@@ -286,6 +286,8 @@ const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
     chooseFile: () => ipcRenderer.invoke('portable-update:choose'),
   },
   navigation: {
+    getLayout: () => ipcRenderer.invoke('navigation:layout'),
+    configure: change => ipcRenderer.invoke('navigation:configure', change),
     get: () => ipcRenderer.invoke('navigation:get'),
     set: (page, enabled) => ipcRenderer.invoke('navigation:set', page, enabled),
     subscribe: listener => onChanged('navigation:changed', listener),

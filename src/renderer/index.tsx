@@ -22,7 +22,7 @@ if (dock) document.body.classList.add('rp-dock');
 function Desktop() {
   const [workspace, setWorkspace] = useState<TerminalWorkspace | null | undefined>(api.terminal ? undefined : null);
   useEffect(() => { if (api.terminal) void api.terminal.getWorkspace().then(setWorkspace, () => setWorkspace(null)); }, []);
-  const prefs = useLive(() => api.navigation.get(), [api.navigation.subscribe], []);
+  const prefs = useLive(() => api.navigation.getLayout(), [api.navigation.subscribe], []);
   if (!prefs.data) return prefs.error ? <LoadError message={errorText(prefs.error)} onRetry={prefs.reload} /> : <Spinner />;
   if (workspace === undefined) return <Spinner />;
   return <NavigationContext.Provider value={prefs.data}>{dock ? <DockApp /> : <App initialWorkspace={workspace} />}</NavigationContext.Provider>;

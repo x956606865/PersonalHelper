@@ -34,3 +34,21 @@
 }
 
 .ai-sample-answer { overflow-wrap: anywhere; padding: 12px; border-radius: var(--radius-sm); background: var(--muted); }
+
+.module-order { display: grid; gap: 2px; }
+.module-row { display: flex; align-items: center; gap: 10px; border-radius: var(--radius-md); padding: 4px 6px; }
+.module-row:hover, .module-row:focus-within { background: var(--muted); }
+.module-row[data-drop] { background: var(--accent); }
+.module-grip { display: grid; place-items: center; color: var(--muted-foreground); cursor: grab; padding: 5px 0; }
+.module-grip:active { cursor: grabbing; }
+.module-toggle { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; font-size: 13px; cursor: pointer; }
+.module-toggle input { accent-color: var(--primary); margin: 0; width: 15px; height: 15px; }
+.module-toggle svg { flex-shrink: 0; color: var(--muted-foreground); }
+.module-position { width: 88px; min-height: 30px; font-size: 12px; }
+.module-position:disabled { opacity: .55; }
+.module-arrows { display: flex; }
+@media (max-width: 640px) {
+  .module-row { gap: 5px; }
+  .module-toggle { gap: 6px; }
+  .module-toggle svg { display: none; }
+}

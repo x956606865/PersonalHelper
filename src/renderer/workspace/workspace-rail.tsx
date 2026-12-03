@@ -1,3 +1,4 @@
+import { useEffect, useId, useRef, useState } from 'react';
 import type { NavigationPage } from '../../contracts/navigation';
 import { PRODUCT_NAME } from '../../contracts/product';
 import type { WorkspaceTab } from '../../contracts/project-groups';
@@ -14,9 +15,72 @@ export interface FeatureNavItem {
   key?: string;
 }
 
+function MoreModules({ items, active, select }: {
+  items: readonly FeatureNavItem[]; active: string; select: (page: NavigationPage) => void;
+}) {
+  const [mode, setMode] = useState<'hover' | 'pinned' | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const hideTimer = useRef<number>(undefined);
+  useEffect(() => () => window.clearTimeout(hideTimer.current), []);
+  const id = useId();
+  const open = mode !== null;
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setMode(null); };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (root.current?.contains(document.activeElement)) trigger.current?.focus();
+      setMode(null);
+    };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', escape);
+    return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
+  }, [open]);
+  function focusItem(index: number) {
+    requestAnimationFrame(() => menu.current?.querySelectorAll<HTMLButtonElement>('button')[index]?.focus());
+  }
+  return <div className="rail-more" ref={root}
+    onPointerEnter={e => {
+      window.clearTimeout(hideTimer.current);
+      if (e.pointerType === 'mouse') setMode(current => current ?? 'hover');
+    }}
+    onPointerLeave={() => {
+      if (mode === 'hover') hideTimer.current = window.setTimeout(() => {
+        if (!menu.current?.contains(document.activeElement)) setMode(current => current === 'hover' ? null : current);
+      }, 150);
+    }}
+    onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setMode(null); }}>
+    <button type="button" ref={trigger} className="rail-item" aria-expanded={open} aria-haspopup="menu" aria-controls={id}
+      data-active={items.some(item => item.page === active) || undefined}
+      onClick={() => { if (mode === 'pinned') setMode(null); else { setMode('pinned'); focusItem(0); } }}
+      onKeyDown={e => {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'ArrowRight') {
+          e.preventDefault(); setMode('pinned'); focusItem(e.key === 'ArrowUp' ? items.length - 1 : 0);
+        }
+      }}><Icon name="more" size={20} />更多</button>
+    {open && <div className="rail-more-bridge"><div id={id} ref={menu} className="rail-more-menu" role="menu" aria-label="更多模块"
+      onKeyDown={e => {
+        const index = Array.from(e.currentTarget.children).indexOf(document.activeElement as Element);
+        const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+        if (step) { e.preventDefault(); focusItem((index + step + items.length) % items.length); }
+        if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); focusItem(e.key === 'Home' ? 0 : items.length - 1); }
+        if (e.key === 'ArrowLeft') { e.preventDefault(); trigger.current?.focus(); setMode(null); }
+      }}>
+      {items.map(item => <button type="button" role="menuitem" key={item.page} tabIndex={-1}
+        aria-current={active === item.page ? 'page' : undefined}
+        onClick={() => { trigger.current?.focus(); setMode(null); select(item.page); }}>
+        <Icon name={item.icon} size={16} /><span>{item.label}</span>{item.key && <kbd>⌘{item.key}</kbd>}
+      </button>)}
+    </div></div>}
+  </div>;
+}
+
 export function WorkspaceRail({
   mode,
   featureNav,
+  moreNav = [],
   activeFeaturePage,
   onSelectFeaturePage,
   onOpenSettings,
@@ -31,6 +95,7 @@ export function WorkspaceRail({
 }: {
   mode: PerspectiveMode;
   featureNav: readonly FeatureNavItem[];
+  moreNav?: readonly FeatureNavItem[];
   activeFeaturePage: NavigationPage | 'settings';
   onSelectFeaturePage: (page: NavigationPage) => void;
   onOpenSettings: () => void;
@@ -111,6 +176,7 @@ export function WorkspaceRail({
       </div>
 
       <div className="rail-foot">
+        {!inWorkspace && moreNav.length > 0 && <MoreModules items={moreNav} active={activeFeaturePage} select={onSelectFeaturePage} />}
         {inWorkspace && (
           <button
             type="button"

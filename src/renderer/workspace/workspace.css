@@ -707,3 +707,21 @@
   .ws-share-fields { grid-template-columns: 1fr 1fr; }
   .ws-share-fields .btn { grid-column: 1/-1; justify-self: end; }
 }
+
+.rail-more { position: relative; }
+.rail-more > button[data-active], .rail-more > button[aria-expanded=true] {
+  background: var(--sidebar-accent); color: var(--sidebar-accent-foreground); opacity: 1;
+}
+.rail-more-bridge { position: absolute; z-index: 35; left: 100%; bottom: 0; padding-left: 12px; }
+.rail-more-menu {
+  width: 186px; max-height: calc(100dvh - 100px); overflow-y: auto;
+  display: grid; gap: 2px; padding: 6px; border-radius: var(--radius-lg); background: var(--popover);
+  border: 1px solid var(--border); box-shadow: var(--shadow-soft); animation: fade-in var(--dur-fast) var(--ease-out);
+}
+.rail-more-menu button {
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 0; border-radius: var(--radius-sm);
+  background: transparent; color: var(--foreground); text-align: left; font-size: 13px;
+}
+.rail-more-menu button:hover { background: var(--muted); }
+.rail-more-menu button[aria-current] { background: var(--accent); color: var(--accent-foreground); }
+.rail-more-menu kbd { margin-left: auto; color: var(--muted-foreground); font: inherit; font-size: 11px; }
