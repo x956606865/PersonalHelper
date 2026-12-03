@@ -53,12 +53,13 @@ export async function listenDatabaseMcp(directory:McpDirectory,port?:number){
 
       const connectionId=z.uuid().optional().describe('ID from list_connections. Required for a new task when multiple connections are available. An existing task stays bound to its original database.');
       server.registerTool('list_connections',{description:[
-        'Discover shared database connections without opening a database. Filter by the connection name and optional project name supplied by the user.',
+        'Discover shared database connections without opening a database. Filter by the connection name and optional project name or project ID supplied by the user or the project’s AGENTS.md.',
         'Match only details the user actually supplied. When several connections match, show their projects and ask the user to choose. Wait for their reply before requesting access or reading a database. Never infer a project from list order.',
         'Use the unique matching connectionId for subsequent calls. Omit unspecified filters; unassigned connections can be used normally.',
       ].join(' '),inputSchema:{name:z.string().trim().min(1).optional().describe('Exact saved connection name, e.g. QA.'),
-        projectName:z.string().trim().min(1).optional().describe('Exact workbench project name, only if the user named a project.')}},async({name,projectName})=>{
-        const connections=(await directory.list(credential)).filter(c=>(!name || c.name===name) && (!projectName || c.projectName===projectName));
+        projectId:z.uuid().optional().describe('Stable project ID in the repository AGENTS.md.'),
+        projectName:z.string().trim().min(1).optional().describe('Exact workbench project name.')}},async({name,projectId,projectName})=>{
+        const connections=(await directory.list(credential)).filter(c=>(!name || c.name===name) && (!projectId || c.projectId===projectId) && (!projectName || c.projectName===projectName));
         return content({connections});
       });
       const grantFilters={

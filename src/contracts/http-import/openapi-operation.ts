@@ -4,6 +4,18 @@ import {obj,rows,str,type Fields} from './common';
 
 export type Resolve=(value:unknown)=>Fields;
 
+export function operationPurpose(operation:Fields):string {
+  const summary=str(operation.summary).trim(), description=str(operation.description).trim();
+  return [summary,description].filter((value,i,all)=>value && all.indexOf(value)===i).join(' — ').slice(0,2000);
+}
+
+// Stored operation documents contain a single route and method.
+export function storedOperation(doc:Fields) {
+  const paths=obj(doc.paths), path=Object.keys(paths)[0] ?? '';
+  const item=obj(paths[path]), method=Object.keys(item).find(key=>/^(get|put|post|delete|options|head|patch|trace)$/i.test(key)) ?? '';
+  return {path,method,operation:obj(item[method])};
+}
+
 export function resolvePointer(doc:Fields,ref:string):unknown{
   if(!ref.startsWith('#/'))throw new Error('外部引用需先合并到文档：'+ref);
   let node:unknown=doc;

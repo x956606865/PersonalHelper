@@ -7,6 +7,8 @@ import {readBodyDefinition} from '../../contracts/http-body-definition';
 import {resolver} from '../../contracts/http-import/openapi-operation';
 import {obj} from '../../contracts/http-import/common';
 import {OperationDocs} from './http-operation-docs';
+import {apiDefinition,requestRoute,sameRoute,splitApiAddress} from '../../contracts/project-knowledge-apis';
+import {ApiKnowledgeDialog} from './project-knowledge-apis';
 import {ParameterName} from './http-parameter-definition';
 import {VariableField,VariableOptions} from './http-variable-field';
 import {archiveValues,credentialVariableNames,credentialVariables} from '../../contracts/http-archive-values';
@@ -146,11 +148,11 @@ function ResponseCard({item,select,saveField,onSaveExample}:{onSaveExample:()=>v
       </section>;
 }
 
-function storedTab({id,number,draft,paused,envId,auth,tab,ws,exampleId,draftCopy}:RequestTab):WorkspaceTab{
+function storedTab({id,number,draft,paused,envId,auth,tab,ws,exampleId,draftCopy,baseRoute}:RequestTab):WorkspaceTab{
   const multipart=draft.multipart?.map(part=>part.kind==='text'?{kind:part.kind,disabled:part.disabled,name:part.name,mediaType:part.mediaType,value:part.value}:
     {kind:part.kind,disabled:part.disabled,name:part.name,hint:part.file?.name??part.hint,mediaType:part.mediaType});
   const binary=draft.binary?{hint:draft.binary.hint}:undefined;
-  return {id,number,draft:{...draft,multipart,binary},paused,envId,auth,tab,ws,exampleId,draftCopy};
+  return {id,number,draft:{...draft,multipart,binary},paused,envId,auth,tab,ws,exampleId,draftCopy,baseRoute};
 }
 
 // Compare editable values, including incomplete drafts. Workspace and library schemas can order keys differently.
@@ -229,7 +231,14 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       });
       return;
     }
-    setEntries(rows=>[...rows.filter(entry=>!ids.has(entry.id)),...changed].sort((a,b)=>a.name.localeCompare(b.name)));
+    setEntries(rows=>{
+      const byId=new Map(rows.map(row=>[row.id,row]));
+      const merged=changed.map(entry=>{
+        const prior=byId.get(entry.id);
+        return prior && prior.kind!=='websocket' && entry.kind!=='websocket' ? {...entry,knowledge:prior.knowledge} : entry;
+      });
+      return [...rows.filter(entry=>!ids.has(entry.id)),...merged].sort((a,b)=>a.name.localeCompare(b.name));
+    });
   }
   function rememberEntry(entry:SavedRequest){rememberEntries([entry]);}
   const layoutRef=useRef<HTMLDivElement>(null);
@@ -273,7 +282,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     const byId=new Map(old?.tabs.map(t=>[t.id,t]));
     const changed=tabs.filter(t=>{
       const before=byId.get(t.id);
-      return !before || before.draftCopy!==t.draftCopy || before.exampleId!==t.exampleId || before.ws!==t.ws || before.draft!==t.draft || before.paused!==t.paused || before.envId!==t.envId || before.auth!==t.auth || before.tab!==t.tab;
+      return !before || before.baseRoute!==t.baseRoute || before.draftCopy!==t.draftCopy || before.exampleId!==t.exampleId || before.ws!==t.ws || before.draft!==t.draft || before.paused!==t.paused || before.envId!==t.envId || before.auth!==t.auth || before.tab!==t.tab;
     });
     const ids=tabs.map(t=>t.id);
     if(!changed.length && old?.activeId===activeId && old.focus===focus && old.tabs.length===tabs.length && old.tabs.every((t,i)=>t.id===ids[i]))return;
@@ -319,6 +328,8 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   const environment=environments.find(e=>e.id===envId);
   const selected=entries.find(e=>e.id===id);
   const selectedHttp=selected?.kind==='websocket'?undefined:selected;
+  const savedRoute=selectedHttp && requestRoute(selectedHttp.request);
+  const routeConflict=savedRoute && active.baseRoute && !sameRoute(savedRoute,active.baseRoute) && !sameRoute(savedRoute,requestRoute(active.draft));
   const [exampleDialog,setExampleDialog]=useState<{entryId:string;action:ExampleAction;example?:RequestExample}>();
   const dialogEntry=entries.find(e=>e.id===exampleDialog?.entryId && e.kind!=='websocket');
   const dialogExamples=dialogEntry && dialogEntry.kind!=='websocket'?dialogEntry.examples??[]:[];
@@ -394,7 +405,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     updateHeaders(rows);
   }
   const [loadError,setLoadError]=useState('');
-  const [modal,setModal]=useState<'import'|'save'|'saveAs'|'responseExample'|'openapi'|'preview'>(),[value,setValue]=useState(''),[feedback,setFeedback]=useState('');
+  const [modal,setModal]=useState<'import'|'save'|'saveAs'|'responseExample'|'openapi'|'knowledge'|'preview'>(),[value,setValue]=useState(''),[feedback,setFeedback]=useState('');
   const [closingId,setClosingId]=useState<string>();
   const closingTab=tabs.find(item=>item.id===closingId);
   const closingEntry=entries.find(entry=>entry.id===closingId);
@@ -405,15 +416,35 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     return {...item,transfer:item.transfer.phase==='sending'?{id:sendId,phase:'receiving'}:item.transfer,
       events:events?(item.events??[]).concat(events):item.events};
   }))),[]);
+  const refreshSavedTabs=useEffectEvent((requests:SavedRequest[])=>{
+    const prior=new Map(entries.map(entry=>[entry.id,entry]));
+    const next=new Map(requests.map(entry=>[entry.id,entry]));
+    setTabs(items=>items.map(item=>{
+      const before=prior.get(item.id),after=next.get(item.id);
+      if(!after || after.kind==='websocket' || item.ws)return item;
+      const baseline=item.baseRoute ?? requestRoute(before && before.kind!=='websocket'?before.request:after.request);
+      if(!before || before.kind==='websocket' || item.exampleId || item.transfer ||
+        item.draft.binary?.file || item.draft.multipart?.some(part=>part.file) || hasUnsavedChanges(item,before) ||
+        sameValues(before.request,after.request))return item.baseRoute?item:{...item,baseRoute:baseline};
+      return {...item,baseRoute:requestRoute(after.request),draft:after.request,blankQueryRows:undefined,paused:after.paused??{query:[],headers:[]},auth:after.auth};
+    }));
+  });
   useEffect(()=>{
-    let active=true;
-    Promise.all([client.readLibraryFiles(),client.listFolders(),client.projectQuery(),client.projectPolicy()]).then(([files,dirs,query,policy])=>{
-      if(!active)return;
-      setEnvironments(files.environments);setFolders(dirs);setEntries(files.requests);setProjectQuery(query);setProjectPolicy(policy);setLibraryReady(true);
-      if(files.unreadable.length)setLoadError('以下文件无法读取：'+files.unreadable.join('、'));
-    }).catch(e=>{if(active)setLoadError(errorText(e));});
-    return ()=>{active=false;};
-  },[]);
+    let generation=0;
+    const load=async()=>{
+      const version=++generation;
+      try{
+        const [files,dirs,query,policy]=await Promise.all([client.readLibraryFiles(),client.listFolders(),client.projectQuery(),client.projectPolicy()]);
+        if(version!==generation)return;
+        refreshSavedTabs(files.requests);
+        setEnvironments(files.environments);setFolders(dirs);setEntries(files.requests);setProjectQuery(query);setProjectPolicy(policy);setLibraryReady(true);
+        setLoadError(files.unreadable.length?'以下文件无法读取：'+files.unreadable.join('、'):'');
+      }catch(e){if(version===generation)setLoadError(errorText(e));}
+    };
+    void load();
+    const stop=client.onKnowledgeChanged(linksOnly=>{if(!linksOnly)void load();});
+    return ()=>{generation++;stop();};
+  },[client]);
   const strip=useRef<HTMLDivElement>(null);
   const addressInput=useRef<HTMLInputElement>(null);
   const focusPastedAddress=useRef(false);
@@ -468,7 +499,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
   function open(request?:HttpRequest,savedId?:string,savedPaused?:PausedRows,auth?:HttpAuth){
     if(savedId && tabs.some(item=>item.id===savedId)){setActiveId(savedId);return;}
     const reuse=request && !selected && isBlankRequest(active);
-    const item={...createTab(reuse?active.number:nextNumber.current++,envId,request,savedId??(reuse?id:undefined),savedPaused),auth};
+    const item={...createTab(reuse?active.number:nextNumber.current++,envId,request,savedId??(reuse?id:undefined),savedPaused),auth,baseRoute:savedId && request?requestRoute(request):undefined};
     setTabs(items=>reuse?items.map(old=>old.id===id?item:old):[...items,item]);
     setActiveId(item.id);
   }
@@ -597,7 +628,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         if(!validated.success || JSON.stringify(validated.data)!==JSON.stringify(prior.request)
           || JSON.stringify(item.paused)!==JSON.stringify(prior.paused??{query:[],headers:[]})
           || JSON.stringify(item.auth)!==JSON.stringify(prior.auth))return item;
-        return {...item,draft:entry.request,blankQueryRows:undefined,paused:entry.paused??{query:[],headers:[]},auth:entry.auth};
+        return {...item,baseRoute:requestRoute(entry.request),draft:entry.request,blankQueryRows:undefined,paused:entry.paused??{query:[],headers:[]},auth:entry.auth};
       }));
     }
     rememberEntry(entry);
@@ -659,7 +690,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
       if(!keepExample)setTabs(items=>items.map(item=>{
         if(item.id!==entry.id || item.transfer || item.exampleId===example?.id)return item;
         const draft=example?applyExample(entry.request,example):entry.request;
-        return {...item,draft,blankQueryRows:undefined,exampleId:example?.id,auth:example?.source?example.source.auth:entry.auth,
+        return {...item,baseRoute:requestRoute(entry.request),draft,blankQueryRows:undefined,exampleId:example?.id,auth:example?.source?example.source.auth:entry.auth,
           paused:{headers:example?.source?[]:entry.paused?.headers??[],query:example?example.pausedQuery??[]:entry.paused?.query??[]},
           tab:draft.body || draft.pausedForm?.length || draft.multipart || draft.binary?'请求体':'查询参数'};
       }));
@@ -671,12 +702,12 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     const example:RequestExample={...exampleValues(checked(),selectedHttp.request.headers),id:crypto.randomUUID(),name,
       pausedQuery:paused.query.length?paused.query:undefined};
     const entry={...selectedHttp,examples:[...selectedHttp.examples??[],example]};
-    await client.save(entry);rememberEntry(entry);update({exampleId:example.id});toast('success','示例已保存');
+    await client.save(entry,requestRoute(selectedHttp.request));rememberEntry(entry);update({exampleId:example.id});toast('success','示例已保存');
   }
   async function persistExamples(examples:RequestExample[]){
     if(!dialogEntry || dialogEntry.kind==='websocket')return;
     const entry={...dialogEntry,examples};
-    await client.save(entry);
+    await client.save(entry,requestRoute(dialogEntry.request));
     rememberEntry(entry);
     setTabs(items=>items.map(item=>item.id===entry.id && item.exampleId && !examples.some(e=>e.id===item.exampleId)?{...item,exampleId:undefined}:item));
   }
@@ -687,7 +718,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
     const entry=selectedHttp??{id,name:requestName || name,folderId:contextFolder,auth:captured.source.auth,
       request:applyExample(emptyRequest(),example)};
     const saved={...entry,examples:[...selectedHttp?.examples??[],example]};
-    await client.save(saved);rememberEntry(saved);if(active.draftCopy)update({draftCopy:undefined});toast('success','已保存示例「'+name+'」');
+    await client.save(saved,selectedHttp && requestRoute(selectedHttp.request));rememberEntry(saved);if(active.draftCopy)update({draftCopy:undefined});toast('success','已保存示例「'+name+'」');
   }
   async function save(){
     const target=closingTab??active;
@@ -719,18 +750,18 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
           savedPaused.query=http.paused?.query??[];
           if(currentExample.source)savedPaused.headers=http.paused?.headers??[];
         }
-        entry={...metadata,reference:http?.reference,bodyDefinition:http?.bodyDefinition,parameters:http?.parameters,openApi:modal==='saveAs'?undefined:http?.openApi,auth:currentExample?.source?http?.auth:target.auth,request,examples,paused:savedPaused.query.length || savedPaused.headers.length?savedPaused:undefined};
+        entry={...metadata,knowledge:modal==='saveAs'?undefined:http?.knowledge,reference:http?.reference,bodyDefinition:http?.bodyDefinition,parameters:http?.parameters,openApi:modal==='saveAs'?undefined:http?.openApi,auth:currentExample?.source?http?.auth:target.auth,request,examples,paused:savedPaused.query.length || savedPaused.headers.length?savedPaused:undefined};
       }
-      await client.save(entry);
+      await client.save(entry,modal==='saveAs' || !http?undefined:target.baseRoute??requestRoute(http.request));
       rememberEntry(entry);
       if(closingTab){closeTab({...closingTab,draftCopy:undefined});setClosingId(undefined);}
       else if(modal==='saveAs'){
         if(entry.kind==='websocket')openSocket(entry.request,entry.id,entry.auth);
         else{
-          const item={...createTab(nextNumber.current++,envId,draft,entry.id,paused),auth:active.auth,tab,exampleId:active.exampleId};
+          const item={...createTab(nextNumber.current++,envId,draft,entry.id,paused),baseRoute:requestRoute(entry.request),auth:active.auth,tab,exampleId:active.exampleId};
           setTabs(items=>[...items,item]);setActiveId(item.id);
         }
-      }else if(target.draftCopy)update({draftCopy:undefined});
+      }else update({draftCopy:undefined,baseRoute:entry.kind==='websocket'?undefined:requestRoute(entry.request)});
       setModal(undefined);toast('success','请求已保存');
     }catch(e){setFeedback(errorText(e));}finally{setSaving(false);}
   }
@@ -927,10 +958,17 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         authFields={authFields} validAuth={validAuth} environmentReady={(!envId || !!environment) && folderReady} draft={active.ws} name={selected?.name} libraryReady={libraryReady} save={dialog} change={ws=>update({ws})} phase={active.socketPhase}
         log={active.socketLog} error={active.socketError} run={runSocket}/>:
       <section key={id} id={panelId+'-request'} className="http-card http-request-pane" aria-label="请求编辑器"><header><h2 title={selected?.name}>{currentExample? <>{selected?.name}<span className="http-example-context"> / {currentExample.name}</span></>:selected?.name??(active.draftCopy?tabTitle(active):'新请求')}</h2>
-        <div className="http-card-actions">{selectedHttp?.reference && <button className="btn btn-ghost btn-sm" title="接口文档" onClick={()=>setModal('openapi')}><Icon name="book" size={14}/>接口文档</button>}<button className="btn btn-ghost btn-sm" title="历史" onClick={()=>setShowHistory(true)}><Icon name="clock" size={14}/>历史</button>
+        <div className="http-card-actions">{selectedHttp && <button className="btn btn-ghost btn-sm" onClick={()=>setModal('knowledge')}><Icon name="book" size={14}/>接口知识</button>}{selectedHttp?.reference && <button className="btn btn-ghost btn-sm" title="接口文档" onClick={()=>setModal('openapi')}><Icon name="book" size={14}/>接口文档</button>}<button className="btn btn-ghost btn-sm" title="历史" onClick={()=>setShowHistory(true)}><Icon name="clock" size={14}/>历史</button>
         <button className="btn btn-ghost btn-icon btn-sm" aria-label="复制为 cURL" title="复制为 cURL" disabled={incompleteRequest} onClick={()=>void copyCurl()}><Icon name="copy" size={14}/></button>
         {selected && <button className="btn btn-ghost btn-sm" disabled={busy || invalidBase || timeoutInvalid || !validAuth || !draft.url.trim()} aria-label="另存为" title="另存为" onClick={()=>dialog('saveAs')}><Icon name="file" size={14}/></button>}
         <button className="btn btn-secondary btn-sm" disabled={busy || invalidBase || timeoutInvalid || !validAuth || !draft.url.trim()} onClick={()=>dialog('save')}>保存请求</button></div></header>
+        {routeConflict && <Notice tone="warning" actions={<>
+          <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>{
+            const {prefix,suffix}=splitApiAddress(draft.url);
+            update({baseRoute:savedRoute,draft:{...draft,method:savedRoute.method,url:prefix+savedRoute.path+suffix}});
+          }}>采用最新路由</button>
+          <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>update({baseRoute:savedRoute})}>保留草稿路由</button>
+        </>}>接口路由已更新为 <code>{savedRoute.method} {savedRoute.path}</code>。请确认当前草稿使用的路由。</Notice>}
         <div className="http-controls">
           <div className="http-address" data-method={draft.method}><select className="input" disabled={busy} aria-label="请求方法" value={draft.method} onChange={e=>{
             const method=e.target.value as HttpRequest['method'];update({draft:{...draft,method},tab:!allowsHttpBody(method) && tab==='请求体'?'查询参数':tab});
@@ -1032,6 +1070,7 @@ function HttpEditor({visible,initial}:{visible:boolean;initial:HttpWorkspace|nul
         const row=defaults.find(row=>row.pair[0].toLowerCase()===key);
         return row?(row.folderId?folderIndex.paths.get(row.folderId)??'文件夹':'项目'):'接口';
       }} binaryType={binary?.file?.type} close={()=>setModal(undefined)}/>}
+    {modal==='knowledge' && selectedHttp && <ApiKnowledgeDialog projectId={projectId} definition={apiDefinition(selectedHttp,folderIndex.byId)} onClose={()=>setModal(undefined)}/>}
     {modal==='openapi' && selectedHttp?.reference && <OperationDocs entry={selectedHttp} busy={busy} close={()=>setModal(undefined)}
       server={(base,path)=>{const {query,fragment}=queryParts(draft.url);setDraft({...draft,url:base.replace(/\/$/,'')+path+(query?'?'+query:'')+fragment});setModal(undefined);}}/>}
     {pendingExample && <Dialog title="切换前放弃当前草稿？" closeLabel="关闭" onClose={()=>setPendingExample(undefined)}

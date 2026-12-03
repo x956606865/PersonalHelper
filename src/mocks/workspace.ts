@@ -29,7 +29,7 @@ import { attachmentLookupSchema, attachmentNameSchema, ATTACHMENT_MAX_BYTES, ext
   NOTE_MAX_ATTACHMENTS, saveTaskNoteSchema, taskNoteSchema } from '../contracts/task-notes';
 import type { Attachment, TaskNote, TaskNotesClient } from '../contracts/task-notes';
 import { detectAttachmentMediaType } from '../core/attachment-content';
-import { projectNoteSchema, projectDocumentSchema, createProjectDocumentSchema, getProjectNoteSchema, saveProjectNoteSchema,
+import { getProjectDocumentSchema, projectNoteSchema, projectDocumentSchema, createProjectDocumentSchema, getProjectNoteSchema, saveProjectNoteSchema,
   updateProjectDocumentSchema, deleteProjectDocumentSchema, listProjectDocumentsSchema, normalizeDocumentQuery,
   contentAttachmentLookupSchema, importContentAttachmentSchema } from '../contracts/project-content';
 import type { ProjectContentClient, ProjectNote, ProjectDocument, ProjectContent, ContentOwner, DocumentChangedEvent } from '../contracts/project-content';
@@ -359,20 +359,20 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
       return saveTask(found.value, next.value, 'subtasks', events, timestamp);
     });
   }
-  function findDocument(id: string, expectedRevision?: number): Result<ProjectDocument> {
+  function findDocument(id: string, expectedRevision?: number, projectId?: string): Result<ProjectDocument> {
     const item = documents.get(id);
-    if (!item) return reject({ code: 'DOCUMENT_NOT_FOUND', documentId: id, writeOutcome: 'not_committed', message: '文档不存在。' });
+    if (!item || (projectId !== undefined && projectId !== item.projectId)) return reject({ code: 'DOCUMENT_NOT_FOUND', documentId: id, writeOutcome: 'not_committed', message: '文档不存在。' });
     if (expectedRevision !== undefined && expectedRevision !== item.revision) return reject({ code: 'DOCUMENT_CONFLICT', documentId: id,
       expectedRevision, currentRevision: item.revision, writeOutcome: 'not_committed', message: '文档已发生变化，请重新读取。' });
     return success(item);
   }
   function readContent(owner: ContentOwner, expectedRevision?: number): Result<ProjectContent> {
-    if (owner.kind === 'document') return findDocument(owner.id, expectedRevision);
+    if (owner.kind === 'document') return findDocument(owner.id, expectedRevision, owner.projectId);
     const project = findProject(owner.id, expectedRevision); if (!project.ok) return project;
     return success({ kind: 'project', projectId: owner.id, revision: project.value.revision,
       ...(projectNotes.get(owner.id) ?? { markdown: '', attachments: [] }) });
   }
-  function saveContent(current: ProjectContent, changes: { markdown?: string; title?: string; attachments?: Attachment[] },
+  function saveContent(current: ProjectContent, changes: Partial<Pick<ProjectDocument, 'markdown' | 'title' | 'category' | 'module' | 'attachments'>>,
     events: Event[], reason: DocumentChangedEvent['reason'] = 'updated'): ProjectContent {
     const next = { ...current, ...changes, revision: nextRevision(current.revision) };
     const timestamp = now();
@@ -383,6 +383,8 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
       events.push({ type: 'project.changed', projectId: project.id, revision: next.revision, reason: 'notes' });
     } else {
       const document: ProjectDocument = { ...current, ...changes, revision: next.revision, updatedAt: timestamp };
+      if (document.category === 'general') delete document.category;
+      if (!document.module) delete document.module;
       documents.set(document.id, document);
       events.push({ type: 'project-document.changed', documentId: document.id, projectId: document.projectId, revision: document.revision, reason });
       return document;
@@ -392,7 +394,7 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
   function contentAsset(owner: ContentOwner, attachmentId: string, accessible = false): Result<Attachment> {
     const content = readContent(owner); if (!content.ok) return content;
     const asset = content.value.attachments.find((item) => item.id === attachmentId);
-    if (!asset) return reject({ code: 'CONTENT_ATTACHMENT_NOT_FOUND', owner, attachmentId, writeOutcome: 'not_committed', message: '此内容没有该附件。' });
+    if (!asset) return reject({ code: 'CONTENT_ATTACHMENT_NOT_FOUND', owner: { kind: owner.kind, id: owner.id }, attachmentId, writeOutcome: 'not_committed', message: '此内容没有该附件。' });
     if (accessible && (options.missingAttachmentIds?.includes(attachmentId) || !attachmentBytes.has(attachmentId)))
       return reject({ code: 'FILE_UNAVAILABLE', writeOutcome: 'not_committed', message: '模拟内部附件副本缺失。' });
     return success(asset);
@@ -797,30 +799,45 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
         const project = findProject(value.projectId); if (!project.ok) return project;
         const timestamp = now();
         const document: ProjectDocument = { ...value, kind: 'document', attachments: [], revision: 1, createdAt: timestamp, updatedAt: timestamp };
+        if (document.category === 'general') delete document.category;
+        if (!document.module) delete document.module;
         documents.set(document.id, document);
         events.push({ type: 'project-document.changed', documentId: document.id, projectId: document.projectId, revision: 1, reason: 'created' });
         return success(document);
       }),
-      getDocument: (input) => call(entityLookupSchema, input, false, (value) => findDocument(value.id)),
+      getDocument: (input) => call(getProjectDocumentSchema, input, false, (value) => findDocument(value.id, undefined, value.projectId)),
       listDocuments: (input) => call(listProjectDocumentsSchema, input, false, (value) => {
         const project = findProject(value.projectId); if (!project.ok) return project;
+        const { scope, category, module } = value;
+        const terms = value.query.split(/\s+/u).filter(Boolean);
+        const matches = (document: ProjectDocument) => {
+          const title = normalizeDocumentQuery(document.title);
+          if (scope !== 'content') return title.includes(value.query);
+          const fields = [title, document.markdown.toLowerCase(), document.module?.toLowerCase() ?? ''];
+          return terms.every(term => fields.some(field => field.includes(term)));
+        };
         const rows = [...documents.values()].filter((document) => document.projectId === value.projectId
-          && normalizeDocumentQuery(document.title).includes(value.query)
+          && (!category || (document.category ?? 'general') === category) && (module === undefined || (document.module ?? '') === module) && matches(document)
           && (!value.cursor || document.updatedAt < value.cursor.updatedAt || (document.updatedAt === value.cursor.updatedAt && document.id < value.cursor.id)))
           .sort((a, b) => descending({ id: a.id, createdAt: a.updatedAt }, { id: b.id, createdAt: b.updatedAt }));
-        const items = rows.slice(0, value.limit).map(({ kind: _kind, markdown: _markdown, attachments: _attachments, ...summary }) => summary);
+        const items = rows.slice(0, value.limit).map(({ kind: _kind, markdown, attachments: _attachments, ...summary }) => {
+          const start = Math.max(0, markdown.toLowerCase().indexOf(terms[0] ?? '') - 32);
+          return scope === 'content' && terms.length && markdown ? { ...summary, snippet: markdown.slice(start, start + 120) } : summary;
+        });
         const last = items.at(-1);
         return success({ items, nextCursor: rows.length > value.limit && last
-          ? { projectId: value.projectId, query: value.query, updatedAt: last.updatedAt, id: last.id } : null });
+          ? { projectId: value.projectId, query: value.query, ...(scope && { scope }), ...(category && { category }), ...(module !== undefined && { module }), updatedAt: last.updatedAt, id: last.id } : null });
       }),
       updateDocument: (input) => call(updateProjectDocumentSchema, input, true, (value, events) => {
-        const found = findDocument(value.id, value.expectedRevision); if (!found.ok) return found;
+        const found = findDocument(value.id, value.expectedRevision, value.projectId); if (!found.ok) return found;
         const remove = value.changes.removeAttachmentIds ?? [];
         for (const attachmentId of remove) { const asset = contentAsset({ kind: 'document', id: value.id }, attachmentId); if (!asset.ok) return asset; }
         const title = value.changes.title ?? found.value.title, markdown = value.changes.markdown ?? found.value.markdown;
         let content: ProjectContent = found.value;
-        if (title !== found.value.title || markdown !== content.markdown || remove.length) {
-          content = saveContent(content, { title, markdown, attachments: content.attachments.filter((asset) => !remove.includes(asset.id)) }, events);
+        const category = value.changes.category ?? found.value.category ?? 'general', module = value.changes.module ?? found.value.module ?? '';
+        if (title !== found.value.title || markdown !== content.markdown || category !== (found.value.category ?? 'general') ||
+          module !== (found.value.module ?? '') || remove.length) {
+          content = saveContent(content, { title, markdown, category, module, attachments: content.attachments.filter((asset) => !remove.includes(asset.id)) }, events);
           remove.forEach((attachmentId) => attachmentBytes.delete(attachmentId));
         }
         return success({ content, cleanupPending: Boolean(options.cleanupPending && remove.length) });
@@ -835,9 +852,9 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
       chooseFiles: () => client.taskNotes.chooseFiles(),
       importAttachment: (input) => importSelected(importContentAttachmentSchema, input, (value) => value.attachmentId, (value, asset, events) => {
         const current = readContent(value.owner, value.expectedRevision); if (!current.ok) return current;
-        if (hasAsset(value.attachmentId)) return reject({ code: 'CONTENT_ATTACHMENT_ALREADY_EXISTS', owner: value.owner,
+        if (hasAsset(value.attachmentId)) return reject({ code: 'CONTENT_ATTACHMENT_ALREADY_EXISTS', owner: { kind: value.owner.kind, id: value.owner.id },
           attachmentId: value.attachmentId, writeOutcome: 'not_committed', message: '附件 ID 已存在。' });
-        if (current.value.attachments.length >= NOTE_MAX_ATTACHMENTS) return reject({ code: 'CONTENT_ATTACHMENT_LIMIT', owner: value.owner,
+        if (current.value.attachments.length >= NOTE_MAX_ATTACHMENTS) return reject({ code: 'CONTENT_ATTACHMENT_LIMIT', owner: { kind: value.owner.kind, id: value.owner.id },
           writeOutcome: 'not_committed', message: '每篇最多 50 个附件。' });
         const attachments = [...current.value.attachments, asset].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
         const content = saveContent(current.value, { attachments }, events, 'attachment');

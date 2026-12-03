@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {socketDraft} from './http-websocket';
 import {binaryBody} from './http-client';
+import {apiRouteSchema} from './project-knowledge-apis';
 import {httpMethods} from './http-method';
 
 // Editor rows may be incomplete, unlike a request validated for sending.
@@ -21,6 +22,7 @@ const auth=z.discriminatedUnion('kind',[
 ]);
 export const workspaceTab=z.object({
   id:z.uuid(),number:z.number().int().positive(),envId:z.string(),auth:auth.optional(),
+  baseRoute:apiRouteSchema.optional(),
   draftCopy:z.object({name:z.string().max(120),folderId:z.uuid().optional()}).optional(),
   exampleId:z.uuid().optional(),ws:socketDraft.optional(),tab:z.enum(['查询参数','请求头','请求体','鉴权']),paused:z.object({query:paused,headers:paused}),
   draft:z.object({baseUrlVariable:z.string().optional(),method:z.enum(httpMethods),url:z.string(),headers:z.array(pair),body:z.string(),pausedForm:paused.optional(),timeoutSeconds:z.number().optional(),followRedirects:z.boolean().optional(),

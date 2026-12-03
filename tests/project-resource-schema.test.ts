@@ -51,3 +51,17 @@ test('migration six preserves old notes and enforces project resource ownership'
     assert.equal((db.prepare('SELECT count(*) AS n FROM tasks').get() as {n:number}).n, 1);
   } finally { db.close(); }
 });
+
+test('migration twenty backfills existing document text without revising or reclassifying user content', () => {
+  const db = new Database(':memory:');
+  try {
+    migrateTaskDatabase(db, taskMigrations.slice(0, 19));
+    db.prepare('INSERT INTO projects(id,name,category,created_at,updated_at) VALUES(?,?,?,?,?)').run(id(1), '试点', 'other', now, now);
+    db.prepare('INSERT INTO project_documents(id,project_id,title,title_search,markdown,created_at,updated_at,revision) VALUES(?,?,?,?,?,?,?,?)')
+      .run(id(2), id(1), '方案', '方案', '兼容性迁移', now, now, 7);
+    migrateTaskDatabase(db);
+    assert.deepEqual(db.prepare('SELECT revision, category, module FROM project_documents WHERE id=?').get(id(2)),
+      { revision: 7, category: 'general', module: '' });
+    assert.equal(db.prepare("SELECT markdown FROM project_document_search WHERE project_document_search MATCH ?").pluck().get('"兼容性"'), '兼容性迁移');
+  } finally { db.close(); }
+});

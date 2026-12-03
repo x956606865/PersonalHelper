@@ -204,7 +204,7 @@ try {
     await pair('终端 / 输出搜索',()=>button('搜索当前窗格').click(),'input[aria-label="搜索终端输出"]',
       ()=>page.keyboard.press('Escape'),{selector:'input[aria-label="搜索终端输出"]',absent:true},'keydown');
     await visit('项目');await page.locator('.project-card-head').filter({hasText:'交互走查'}).click();await page.locator('.page').getByRole('button',{name:'项目视角',exact:true}).click();
-    await pair('项目视角 / 文档与概览',()=>rail('文档').click(),'input[aria-label="按标题搜索文档"]',
+    await pair('项目视角 / 文档与概览',()=>rail('文档').click(),'input[aria-label="搜索文档"]',
       ()=>rail('概览').click(),'#ws-h-note');
   } else if(section==='motion'){
     await page.evaluate(async projectId=>{

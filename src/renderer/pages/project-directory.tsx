@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { newTaskId } from '../../contracts/result';
 import { api, errorText } from '../lib/bridge';
 import { useLive } from '../lib/live';
+import { ProjectAgentDialog } from './project-agent-dialog';
 import { Icon } from '../components/icon';
 import { Dialog, Spinner, useAction, useToast } from '../components/ui';
 
@@ -49,6 +50,7 @@ export async function applyNewProjectDirectory(projectId: string, chosen: Chosen
 export function ProjectDirectoryBar({ projectId, revision }: { projectId: string; revision: number }) {
   const { run, pending } = useAction();
   const [clearing, setClearing] = useState(false);
+  const [injecting, setInjecting] = useState(false);
   const dir = useLive(() => api.projectDirectory.get({ id: projectId }),
     [(l) => api.projects.subscribe((e) => { if (e.projectId === projectId) l(); })], [projectId]);
   // A directory moved in Finder produces no event, so it is re-checked when the window comes back.
@@ -75,7 +77,12 @@ export function ProjectDirectoryBar({ projectId, revision }: { projectId: string
       <button type="button" className="btn btn-xs btn-ghost subtle" disabled={busy} onClick={() => void choose()}>
         {busy && <Spinner />}{d.state === 'missing' ? '重新选择' : d.directory ? '更换' : '设置目录'}</button>
       {d.directory && <button type="button" className="btn btn-xs btn-ghost subtle" onClick={() => setClearing(true)}>清除</button>}
+      {api.projectAgent && <button type="button" className="btn btn-xs btn-secondary project-agent-open"
+        disabled={busy} title={d.state === 'ok' ? '预览项目 AGENTS.md 的修改' : '管理项目 MCP 连接'}
+        onClick={() => setInjecting(true)}>{d.state === 'ok' ? '注入项目 Agent' : '项目 Agent'}</button>}
     </div>
+    {injecting && api.projectAgent && <ProjectAgentDialog key={projectId}
+      client={api.projectAgent} projectId={projectId} directory={d.state === 'ok' ? d.directory : null} onClose={() => setInjecting(false)} />}
     {clearing && <Dialog title="清除项目目录？" description="只是不再记录这个目录，磁盘上的文件、已登记的 Git 仓库和 env 目标都不受影响。"
       onClose={() => setClearing(false)} footer={<>
         <button type="button" className="btn btn-sm btn-ghost" data-close onClick={() => setClearing(false)}>取消</button>

@@ -1,0 +1,6 @@
+.document-filters, .document-metadata { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.document-filters { margin-block: 8px; }
+.document-filters .input { flex: 1 1 95px; min-width: 0; }
+.document-metadata label { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.document-metadata label > span { white-space: nowrap; }
+.document-metadata .input { width: auto; max-width: 12em; }

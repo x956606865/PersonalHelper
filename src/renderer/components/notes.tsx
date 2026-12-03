@@ -13,20 +13,21 @@ const size = (bytes: number) => bytes < 1024 ? `${bytes} B` : bytes < 1024 ** 2 
  */
 export function NotesEditor({ markdown, attachments, placeholder, onSave, onAddFiles, onOpenAttachment, onOpenLink, startEditing, label, previewImage }: {
   markdown: string; attachments: Attachment[]; placeholder: string; startEditing?: boolean; label: string; previewImage: PreviewImage;
-  onSave: (markdown: string, removeIds: string[]) => Promise<boolean>;
+  onSave: (markdown: string, removeIds: string[], originalMarkdown: string) => Promise<boolean>;
   onAddFiles: () => Promise<void>; onOpenAttachment: (id: string) => void; onOpenLink: (url: string) => void;
 }) {
-  const [editing, setEditing] = useState(!!startEditing);
+  const [originalMarkdown, setOriginalMarkdown] = useState<string | null>(startEditing ? markdown : null);
+  const editing = originalMarkdown !== null;
   const richEditor = useRef<MarkdownEditorHandle>(null);
   const [remove, setRemove] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [adding, setAdding] = useState(false);
   const save = async () => {
-    if (saving) return;
+    if (saving || originalMarkdown === null) return;
     setSaving(true);
     try {
-      const ok = await onSave(richEditor.current?.getMarkdown() ?? markdown, remove);
-      if (ok) { setEditing(false); setRemove([]); }
+      const ok = await onSave(richEditor.current?.getMarkdown() ?? originalMarkdown, remove, originalMarkdown);
+      if (ok) { setOriginalMarkdown(null); setRemove([]); }
     } finally { setSaving(false); }
   };
   return <div onKeyDownCapture={e => {
@@ -36,13 +37,13 @@ export function NotesEditor({ markdown, attachments, placeholder, onSave, onAddF
     }
   }} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
     {editing ? <>
-      <div inert={saving}><RichMarkdownEditor ref={richEditor} initialValue={markdown} previewImage={previewImage} label={label} placeholder="开始写作…" /></div>
+      <div inert={saving}><RichMarkdownEditor ref={richEditor} initialValue={originalMarkdown} previewImage={previewImage} label={label} placeholder="开始写作…" /></div>
       <div className="field-row">
         <button type="button" className="btn btn-sm btn-primary" disabled={saving} onClick={() => void save()}>{saving && <Spinner />}保存</button>
-        <button type="button" className="btn btn-sm btn-ghost" disabled={saving} onClick={() => { setEditing(false); setRemove([]); }}>取消</button>
+        <button type="button" className="btn btn-sm btn-ghost" disabled={saving} onClick={() => { setOriginalMarkdown(null); setRemove([]); }}>取消</button>
         <span className="caption muted">{/Mac/.test(navigator.platform) ? '⌘S' : 'Ctrl+S'}</span>
       </div>
-    </> : <MarkdownReadingField markdown={markdown} placeholder={placeholder} onEdit={() => setEditing(true)}
+    </> : <MarkdownReadingField markdown={markdown} placeholder={placeholder} onEdit={() => setOriginalMarkdown(markdown)}
       previewImage={previewImage} onOpenAttachment={onOpenAttachment} onOpenLink={onOpenLink} />}
     <div className="field-row">
       {attachments.filter((a) => !remove.includes(a.id)).map((a) => <span key={a.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 2, maxWidth: '100%' }}>

@@ -117,6 +117,41 @@ try {
   assert.match(await stored(), /手记已更新/);
   assert.doesNotMatch(await stored(), /shouji/);
 
+  const externalUpdate = changes => page.evaluate(async ({ id, changes }) => {
+    const client = window.reiPanel.projectContent;
+    const current = await client.getDocument({ id });
+    const write = await client.updateDocument({ id, expectedRevision: current.value.revision, changes });
+    if (!write.ok) throw Error(JSON.stringify(write.error));
+  }, { id: ids.note, changes });
+  await button('编辑').click();
+  await editor.waitFor();
+  await editor.locator('p').first().click();
+  await page.keyboard.press('End');
+  await page.keyboard.insertText('用户草稿用于合并');
+  assert.match(await editor.innerText(), /用户草稿用于合并/);
+  await externalUpdate({ markdown: '外部保存的新版正文', module: '正文并发' });
+  await page.waitForFunction(() => document.querySelector('[aria-label="所属模块"]')?.value === '正文并发');
+  await button('保存').click();
+  await page.getByText(/正文已在其他位置更新/).waitFor();
+  assert.equal(await stored(), '外部保存的新版正文');
+  assert.match(await editor.innerText(), /用户草稿用于合并/);
+  await page.screenshot({ path: path.join(shots, 'concurrent-draft.png'), animations: 'disabled' });
+  await button('取消').click();
+  await reader.getByText('外部保存的新版正文').waitFor();
+
+  await button('编辑').click();
+  await editor.waitFor();
+  await editor.locator('p').first().click();
+  await page.keyboard.press('End');
+  await page.keyboard.insertText('保留元数据更新');
+  assert.match(await editor.innerText(), /保留元数据更新/);
+  await externalUpdate({ module: '模块已更新' });
+  await page.waitForFunction(() => document.querySelector('[aria-label="所属模块"]')?.value === '模块已更新');
+  await button('保存').click();
+  await reader.getByText(/保留元数据更新/).first().waitFor();
+  assert.match(await stored(), /保留元数据更新/);
+
+
   await open('访谈逐字稿');
   await button('编辑').click();
   await editor.waitFor();

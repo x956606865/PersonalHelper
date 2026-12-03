@@ -134,6 +134,7 @@ export class HttpFolders {
     })();
     return {folders,ids};
   }
+  close(){this.db.close();}
   create(parent:unknown,input:unknown):HttpFolder{
     const parentId=this.destination(parent)??null;
     const name=z.string().trim().min(1).max(120).parse(input);

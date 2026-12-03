@@ -1,5 +1,6 @@
 import {registerRss, type RssHost} from './rss';
 import {registerHttpIpc} from './http-ipc';
+import {registerProjectAgent} from './project-agent-ipc';
 import {defaultHttpProjectId} from '../contracts/http-project';
 import {DatabaseHost} from './database';
 import { SshPasswords } from './ssh-password';
@@ -116,6 +117,7 @@ let notesHost: TaskNotesHost | undefined;
 let envHost: EnvHost | undefined;
 let servicesHost: ServicesHost | undefined;
 let gitHost: GitHost | undefined;
+let projectAgent: ReturnType<typeof registerProjectAgent> | undefined;
 let projectDirectoryHost: ProjectDirectoryHost | undefined;
 let dockHost: DockHost | undefined;
 let dockWindow: BrowserWindow | undefined;
@@ -473,6 +475,7 @@ const quit = new QuitCoordinator({
   },
   close: async () => {
     closing = true;
+    await projectAgent?.shutdown();
     await database.shutdownAccess();
     await Promise.all(mainWindows().map(window=>database.release(window.id)));
     shelf?.close();
@@ -655,7 +658,7 @@ if (!app.requestSingleInstanceLock()) {
       if(!mainWindows().includes(window))throw new Error('RSS 仅可在主窗口使用。');
       return window;
     },()=>{for(const window of mainWindows())if(trusted(window))window.webContents.send('rss:changed');},(id)=>!closing && Boolean(findWindow(id)));
-    registerHttpIpc(userData,(event,args,count)=>{
+    const knowledgeHttp = registerHttpIpc(userData,(event,args,count)=>{
       const window=verifySender(event,args,count);
       if(!mainWindows().includes(window))throw new Error('接口请求仅可在主窗口使用。');
       return window;
@@ -669,6 +672,10 @@ if (!app.requestSingleInstanceLock()) {
         throw new Error(created.error.message);
       }
       throw new Error(project.error.message);
+    },(id, linksOnly)=>{
+      for (const window of mainWindows()) {
+        if (!window.isDestroyed() && window.webContents.getURL() === trustedURL) window.webContents.send('http:knowledge-changed:'+id, linksOnly);
+      }
     });
     const appRoot = app.getAppPath();
     const portable = windowsRelease && process.arch === 'x64' && existsSync(path.join(appRoot, 'portable-base.json'));
@@ -752,6 +759,20 @@ if (!app.requestSingleInstanceLock()) {
     }
     // PROJECT-R32: dialogs opened from a project start at its home directory when it still exists.
     const startAt = (projectId: string | undefined) => projectDirectoryHost!.startingPoint(projectId);
+    projectAgent = registerProjectAgent(userData,{
+      request:(op,input)=>core!.request(op,input), directory:startAt, http:knowledgeHttp,
+      verify:(event,args,count)=>{
+        const window=verifySender(event,args,count);
+        if (!mainWindows().includes(window)) throw new Error('项目 Agent 仅可在主窗口配置。');
+        return window;
+      },
+      connections:async id=>{
+        if (!terminals) return [];
+        const result=await database.request(0,{kind:'list'});
+        return result.kind==='profiles' ? result.profiles.filter(p=>p.projectId===id).map(({id,name})=>({id,name})) : [];
+      },
+    });
+    await projectAgent.restore().catch(error=>console.error('Restoring project MCP failed:',error));
     const envApplied = new EnvAppliedStore(path.join(userData, 'env-applied.json'));
     envHost = new EnvHost({
       request: (operation, input) => core!.request(operation, input),

@@ -75,6 +75,15 @@ npm start
 
 开发数据库为 `.local-data/development/data/reipanel.sqlite`；打包版使用 `~/Library/Application Support/reiPanel/data/reipanel.sqlite`。默认诊断页只读取任务，不创建示例任务。原存储诊断工具通过 `npm run start:spike` 启动，继续使用独立的 `spike.sqlite`。
 
+## 项目 Agent 与 MCP
+
+1. 在项目详情绑定本地目录，点击「注入项目 Agent」。
+2. 在弹窗中启用项目 MCP，复制配置到 AI 客户端的 MCP 设置。客户端与工作台需在同一台机器运行。
+3. 选择写入项目文档与接口规则，或再加入数据库规则。在差异预览中核对 `AGENTS.md`，点击「确认写入」。工作台只维护带有 ReiPanel 标记的区块。
+4. 让 Agent 先查项目文档与接口，再记录需求、设计、图例、变更和修复。打开项目的「文档」可按分类和模块查找，打开已保存 HTTP 请求的「接口知识」可查看用途、约束及关联记录。
+
+数据库访问沿用「数据库」里的 `rei-database` MCP 配置、共享范围和审批。注入时可指定本项目的连接，项目 ID 和连接 ID 会随规则写入。项目 MCP 的访问令牌保存在复制给客户端的配置中，请将配置保存在本机。
+
 ## 验证与打包
 
 ```sh

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { resultSchema, revisionSchema, taskIdSchema, validate } from './result';
-import { entityLookupSchema } from './organization';
+import { getProjectDocumentSchema } from './project-content';
 import type { Result } from './result';
 import { contentAttachmentLookupSchema, contentOwnerSchema, contentWriteSchema, createProjectDocumentSchema,
   deletedProjectDocumentSchema, deleteProjectDocumentSchema, getProjectNoteSchema, importContentAttachmentSchema,
@@ -32,7 +32,7 @@ export function validateProjectContentInput(operation: ProjectContentOperation, 
     case 'getNote': return validate(getProjectNoteSchema, input);
     case 'saveNote': return validate(saveProjectNoteSchema, input);
     case 'createDocument': return validate(createProjectDocumentSchema, input);
-    case 'getDocument': return validate(entityLookupSchema, input);
+    case 'getDocument': return validate(getProjectDocumentSchema, input);
     case 'listDocuments': return validate(listProjectDocumentsSchema, input);
     case 'updateDocument': return validate(updateProjectDocumentSchema, input);
     case 'deleteDocument': return validate(deleteProjectDocumentSchema, input);
@@ -66,7 +66,7 @@ export function validateProjectContentCoreInput(operation: ProjectContentCoreOpe
     case 'projectContent.getNote': return validate(getProjectNoteSchema, input);
     case 'projectContent.saveNote': return validate(saveProjectNoteSchema, input);
     case 'projectContent.createDocument': return validate(createProjectDocumentSchema, input);
-    case 'projectContent.getDocument': return validate(entityLookupSchema, input);
+    case 'projectContent.getDocument': return validate(getProjectDocumentSchema, input);
     case 'projectContent.listDocuments': return validate(listProjectDocumentsSchema, input);
     case 'projectContent.updateDocument': return validate(updateProjectDocumentSchema, input);
     case 'projectContent.deleteDocument': return validate(deleteProjectDocumentSchema, input);

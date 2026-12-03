@@ -1,6 +1,6 @@
 import { success, validate } from '../contracts/result';
 import type { Result, TaskError } from '../contracts/result';
-import { entityLookupSchema } from '../contracts/organization';
+import { getProjectDocumentSchema } from '../contracts/project-content';
 import { attachmentSchema, NOTE_MAX_ATTACHMENTS } from '../contracts/task-notes';
 import type { Attachment } from '../contracts/task-notes';
 import { contentOwnerSchema, getProjectNoteSchema, saveProjectNoteSchema, createProjectDocumentSchema,
@@ -14,12 +14,15 @@ import { fromAsset } from './task-notes-store';
 import type { AssetRow } from './task-notes-store';
 
 interface DocumentSummaryRow {
-  id: string; project_id: string; title: string; revision: number; created_at: string; updated_at: string;
+  id: string; project_id: string; title: string; category: string; module: string; snippet?: string; revision: number; created_at: string; updated_at: string;
 }
 interface DocumentRow extends DocumentSummaryRow { markdown: string }
 const fromSummary = (row: DocumentSummaryRow): ProjectDocumentSummary => documentSummarySchema.parse({
   id: row.id, projectId: row.project_id, title: row.title, revision: row.revision,
   createdAt: row.created_at, updatedAt: row.updated_at,
+  ...(row.category !== 'general' ? { category: row.category } : {}),
+  ...(row.module ? { module: row.module } : {}),
+  ...(row.snippet ? { snippet: row.snippet } : {}),
 });
 const reject = <T>(error: TaskError): Result<T> => ({ ok: false, error });
 const importGuardSchema = importContentAttachmentSchema.omit({ selectionId: true });
@@ -47,24 +50,24 @@ export class ProjectContentStore implements ProjectContentStorePort {
     return success(projectNoteSchema.parse({ kind: 'project', projectId, revision: project.value.revision,
       markdown: row?.markdown ?? '', attachments: this.attachments({ kind: 'project', id: projectId }) }));
   }
-  private findDocument(id: string, revision?: number): Result<ProjectDocument> {
+  private findDocument(id: string, revision?: number, projectId?: string): Result<ProjectDocument> {
     const row = this.ports.db.prepare('SELECT * FROM project_documents WHERE id = ?').get(id) as DocumentRow | undefined;
-    if (!row) return reject({ code: 'DOCUMENT_NOT_FOUND', documentId: id, writeOutcome: 'not_committed', message: '文档不存在。' });
+    if (!row || (projectId !== undefined && row.project_id !== projectId)) return reject({ code: 'DOCUMENT_NOT_FOUND', documentId: id, writeOutcome: 'not_committed', message: '文档不存在。' });
     if (revision !== undefined && row.revision !== revision) return reject({ code: 'DOCUMENT_CONFLICT', documentId: id,
       expectedRevision: revision, currentRevision: row.revision, writeOutcome: 'not_committed', message: '文档已发生变化，请重新读取。' });
     return success(projectDocumentSchema.parse({ ...fromSummary(row), kind: 'document', markdown: row.markdown,
       attachments: this.attachments({ kind: 'document', id }) }));
   }
   private find(owner: ContentOwner, revision?: number): Result<ProjectContent> {
-    return owner.kind === 'project' ? this.findNote(owner.id, revision) : this.findDocument(owner.id, revision);
+    return owner.kind === 'project' ? this.findNote(owner.id, revision) : this.findDocument(owner.id, revision, owner.projectId);
   }
   getNote(input: unknown): Result<ProjectNote> {
     const parsed = validate(getProjectNoteSchema, input); if (!parsed.ok) return parsed;
     return this.ports.read(() => this.findNote(parsed.value.projectId));
   }
   getDocument(input: unknown): Result<ProjectDocument> {
-    const parsed = validate(entityLookupSchema, input); if (!parsed.ok) return parsed;
-    return this.ports.read(() => this.findDocument(parsed.value.id));
+    const parsed = validate(getProjectDocumentSchema, input); if (!parsed.ok) return parsed;
+    return this.ports.read(() => this.findDocument(parsed.value.id, undefined, parsed.value.projectId));
   }
   get(owner: ContentOwner): Result<ProjectContent> {
     const parsed = validate(contentOwnerSchema, owner); if (!parsed.ok) return parsed;
@@ -81,7 +84,7 @@ export class ProjectContentStore implements ProjectContentStorePort {
     else events.push({ type: 'project-document.changed', documentId: id, projectId: content.projectId, revision: content.revision + 1, reason });
   }
   private missing<T>(owner: ContentOwner, attachmentId: string): Result<T> {
-    return reject({ code: 'CONTENT_ATTACHMENT_NOT_FOUND', owner, attachmentId, writeOutcome: 'not_committed', message: '此内容没有该附件。' });
+    return reject({ code: 'CONTENT_ATTACHMENT_NOT_FOUND', owner: { kind: owner.kind, id: owner.id }, attachmentId, writeOutcome: 'not_committed', message: '此内容没有该附件。' });
   }
   private checkRemovals(owner: ContentOwner, content: ProjectContent, ids: string[]): Result<true> {
     for (const attachmentId of ids) if (!content.attachments.some((asset) => asset.id === attachmentId)) return this.missing(owner, attachmentId);
@@ -112,44 +115,74 @@ export class ProjectContentStore implements ProjectContentStorePort {
   }
   createDocument(input: unknown): Result<ProjectDocument> {
     const parsed = validate(createProjectDocumentSchema, input); if (!parsed.ok) return parsed;
-    const { id, projectId, title, markdown } = parsed.value;
+    const { id, projectId, title, markdown, category = 'general', module = '' } = parsed.value;
     return this.ports.transaction((markWrite, events) => {
       if (this.ports.db.prepare('SELECT 1 FROM project_documents WHERE id = ?').get(id)) return reject({ code: 'DOCUMENT_ALREADY_EXISTS',
         documentId: id, writeOutcome: 'not_committed', message: '文档 ID 已存在，请读取现有文档。' });
       const project = this.ports.findProject(projectId); if (!project.ok) return project;
       const timestamp = this.ports.now(); markWrite();
-      this.ports.db.prepare(`INSERT INTO project_documents (id, project_id, title, title_search, markdown, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)`).run(id, projectId, title, normalizeDocumentQuery(title), markdown, timestamp, timestamp);
+      this.ports.db.prepare(`INSERT INTO project_documents (id, project_id, title, title_search, markdown, category, module, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, projectId, title, normalizeDocumentQuery(title), markdown, category, module, timestamp, timestamp);
       events.push({ type: 'project-document.changed', documentId: id, projectId, revision: 1, reason: 'created' });
       return this.findDocument(id);
     });
   }
   listDocuments(input: unknown): Result<ProjectDocumentPage> {
     const parsed = validate(listProjectDocumentsSchema, input); if (!parsed.ok) return parsed;
-    const { projectId, query, limit, cursor } = parsed.value;
+    const { projectId, query, limit, cursor, scope, category, module } = parsed.value;
     return this.ports.read(() => {
       const project = this.ports.findProject(projectId); if (!project.ok) return project;
-      const rows = this.ports.db.prepare(`SELECT id, project_id, title, revision, created_at, updated_at FROM project_documents
-        WHERE project_id = @projectId AND instr(title_search, @query) > 0
-        ${cursor ? 'AND (updated_at, id) < (@cursorTime, @cursorId)' : ''}
-        ORDER BY updated_at DESC, id DESC LIMIT @limit`).all({ projectId, query, cursorTime: cursor?.updatedAt ?? null,
-          cursorId: cursor?.id ?? null, limit: limit + 1 }) as DocumentSummaryRow[];
+      const clauses = ['project_id = @projectId'];
+      const params: Record<string, string | number> = { projectId, limit: limit + 1 };
+      if (category) { clauses.push('category = @category'); params.category = category; }
+      if (module !== undefined) { clauses.push('module = @module'); params.module = module; }
+      let snippet = '';
+      if (query && scope === 'content') {
+        const terms = [...new Set(query.split(/\s+/u).filter(Boolean))];
+        // Trigram MATCH handles literal substrings of 3+ characters. Short Chinese terms use instr.
+        const indexed = terms.filter(term => [...term].length >= 3);
+        if (indexed.length) {
+          params.search = indexed.map(term => '"' + term.replaceAll('"', '""') + '"').join(' AND ');
+          clauses.push('rowid IN (SELECT rowid FROM project_document_search WHERE project_document_search MATCH @search)');
+        }
+        terms.filter(term => [...term].length < 3).forEach((term, i) => {
+          params['word' + i] = term;
+          clauses.push(`(instr(title_search, @word${i}) OR instr(lower(markdown), @word${i}) OR instr(lower(module), @word${i}))`);
+        });
+        if (terms.length) {
+          params.firstTerm = terms[0]!;
+          snippet = ', substr(markdown, max(1, instr(lower(markdown), @firstTerm) - 32), 120) AS snippet';
+        }
+      } else if (query) {
+        clauses.push('instr(title_search, @query) > 0');
+        params.query = query;
+      }
+      if (cursor) {
+        clauses.push('(updated_at, id) < (@cursorTime, @cursorId)');
+        params.cursorTime = cursor.updatedAt;
+        params.cursorId = cursor.id;
+      }
+      const rows = this.ports.db.prepare(`SELECT id, project_id, title, category, module, revision, created_at, updated_at ${snippet}
+        FROM project_documents WHERE ${clauses.join(' AND ')} ORDER BY updated_at DESC, id DESC LIMIT @limit`).all(params) as DocumentSummaryRow[];
       const items = rows.slice(0, limit).map(fromSummary), last = items.at(-1);
-      return success({ items, nextCursor: rows.length > limit && last ? { projectId, query, updatedAt: last.updatedAt, id: last.id } : null });
+      return success({ items, nextCursor: rows.length > limit && last
+        ? { projectId, query, ...(scope && { scope }), ...(category && { category }), ...(module !== undefined && { module }), updatedAt: last.updatedAt, id: last.id } : null });
     });
   }
   updateDocument(input: unknown): Result<ProjectDocument> {
     const parsed = validate(updateProjectDocumentSchema, input); if (!parsed.ok) return parsed;
     const { id, expectedRevision, changes } = parsed.value;
     return this.ports.transaction((markWrite, events) => {
-      const current = this.findDocument(id, expectedRevision); if (!current.ok) return current;
+      const current = this.findDocument(id, expectedRevision, parsed.value.projectId); if (!current.ok) return current;
       const owner: ContentOwner = { kind: 'document', id }, removeIds = changes.removeAttachmentIds ?? [];
       const checked = this.checkRemovals(owner, current.value, removeIds); if (!checked.ok) return checked;
       const title = changes.title ?? current.value.title, markdown = changes.markdown ?? current.value.markdown;
-      if (title === current.value.title && markdown === current.value.markdown && !removeIds.length) return current;
+      const category = changes.category ?? current.value.category ?? 'general', module = changes.module ?? current.value.module ?? '';
+      if (title === current.value.title && markdown === current.value.markdown && category === (current.value.category ?? 'general')
+          && module === (current.value.module ?? '') && !removeIds.length) return current;
       markWrite();
-      this.ports.db.prepare('UPDATE project_documents SET title = ?, title_search = ?, markdown = ? WHERE id = ?')
-        .run(title, normalizeDocumentQuery(title), markdown, id);
+      this.ports.db.prepare('UPDATE project_documents SET title = ?, title_search = ?, markdown = ?, category = ?, module = ? WHERE id = ?')
+        .run(title, normalizeDocumentQuery(title), markdown, category, module, id);
       this.removeAttachments(owner, removeIds);
       this.touch(current.value, events, 'updated');
       return this.findDocument(id);
@@ -173,8 +206,8 @@ export class ProjectContentStore implements ProjectContentStorePort {
     const current = this.find(owner, revision); if (!current.ok) return current;
     const existing = this.ports.db.prepare('SELECT state FROM assets WHERE id = ?').get(attachmentId) as { state: string } | undefined;
     if (existing && !(allowStaged && existing.state === 'staging')) return reject({ code: 'CONTENT_ATTACHMENT_ALREADY_EXISTS',
-      owner, attachmentId, writeOutcome: 'not_committed', message: '附件 ID 已存在，请重新读取内容确认结果。' });
-    if (current.value.attachments.length >= NOTE_MAX_ATTACHMENTS) return reject({ code: 'CONTENT_ATTACHMENT_LIMIT', owner,
+      owner: { kind: owner.kind, id: owner.id }, attachmentId, writeOutcome: 'not_committed', message: '附件 ID 已存在，请重新读取内容确认结果。' });
+    if (current.value.attachments.length >= NOTE_MAX_ATTACHMENTS) return reject({ code: 'CONTENT_ATTACHMENT_LIMIT', owner: { kind: owner.kind, id: owner.id },
       writeOutcome: 'not_committed', message: '每篇内容最多 50 个附件。' });
     return current;
   }

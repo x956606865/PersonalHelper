@@ -1,3 +1,4 @@
+import {apiKnowledgeSchema,type ApiDefinition} from './project-knowledge-apis';
 import {queryDefaults,type QueryDefault} from './http-query-defaults';
 import type {BrowserLoginContext,BrowserLoginStatus} from './http-oauth';
 import {socketTemplateUrl,socketDraft,type SocketAction,type SocketUpdate} from './http-websocket';
@@ -84,14 +85,14 @@ const openApiParameter=z.object({
 export type OpenApiParameter=z.infer<typeof openApiParameter>;
 
 const apiReference=z.object({
-  document:z.string(),servers:z.array(z.string()),security:z.array(z.object({label:z.string(),auth:httpAuth.optional()})),
+  purpose:z.string().max(2000).optional(),document:z.string(),servers:z.array(z.string()),security:z.array(z.object({label:z.string(),auth:httpAuth.optional()})),
 });
 export type ApiReference=z.infer<typeof apiReference>;
 
 export const requestName=z.string().trim().min(1).max(120);
 const libraryEntry=z.object({id:z.uuid(),folderId:z.uuid().optional(),name:requestName});
 export const savedRequest=z.discriminatedUnion('kind',[
-  libraryEntry.extend({kind:z.literal('http').optional(),reference:apiReference.optional(),bodyDefinition:bodyDefinition.optional(),parameters:z.array(openApiParameter).optional(),openApi:z.object({
+  libraryEntry.extend({kind:z.literal('http').optional(),knowledge:apiKnowledgeSchema.optional(),reference:apiReference.optional(),bodyDefinition:bodyDefinition.optional(),parameters:z.array(openApiParameter).optional(),openApi:z.object({
     documentId:z.string(),label:z.string(),destinationId:z.uuid().optional(),method:z.enum(httpMethods),path:z.string(),fingerprint:z.string(),
   }).optional(),request:httpTemplate,auth:httpAuth.optional(),paused:pausedRows.optional(),examples:z.array(requestExample).optional()}),
   libraryEntry.extend({kind:z.literal('websocket'),auth:httpAuth.optional(),request:socketDraft.refine(draft=>socketTemplateUrl(draft.url),'请填写有效的 WebSocket 地址。')}),
@@ -119,6 +120,8 @@ export const libraryDeletion=z.object({
 });
 export type LibraryDeletion=z.infer<typeof libraryDeletion>;
 export interface HttpClient {
+  linkedApis(documentId:string):Promise<ApiDefinition[]>;
+  onKnowledgeChanged(listener:(linksOnly:boolean)=>void):()=>void;
   browserLogin(action:'status'|'start'|'cancel',context:BrowserLoginContext):Promise<BrowserLoginStatus|null>;
   importFilePath(file:File):string;
   socket(action:SocketAction):Promise<void>;
@@ -156,7 +159,7 @@ export interface HttpClient {
   renameRequest(id:string,name:string):Promise<SavedRequest>;
   moveRequest(id:string,folderId:string|null):Promise<SavedRequest>;
   list():Promise<SavedRequest[]>;
-  save(entry:SavedRequest):Promise<void>;
+  save(entry:SavedRequest,baseRoute?:import('./project-knowledge-apis').ApiRoute):Promise<void>;
   history(filter:HistoryFilter):Promise<HttpHistoryPage>;
   historyDetail(id:number):Promise<HttpHistoryDetail>;
   send(request:HttpRequest,context:SendContext,files?:File[]):Promise<HttpSendResult|null>;

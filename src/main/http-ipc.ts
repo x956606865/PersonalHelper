@@ -1,3 +1,6 @@
+import {apiRouteSchema,requestRoute,checkRouteChange} from '../contracts/project-knowledge-apis';
+import {z} from 'zod';
+import {linkedProjectApis,type KnowledgeHttpAccess} from './project-knowledge-apis';
 import {browserLoginContext} from '../contracts/http-oauth';
 import {browserSession,browserSessionKey,clearBrowserSessions,loginInBrowser} from './http-browser-login';
 import {clearClientTokens} from './http-oauth';
@@ -13,7 +16,7 @@ import {sendContext} from '../contracts/http-history';
 import {loadImportDocument} from './http-import-document';
 import {HttpDraftStore} from './http-workspace';
 import {HttpFolders} from './http-folders';
-import {httpUploads,listRequests,deleteHttpEntry,updateRequestMetadata,saveRequest,sendRequest,listEnvironments,markEnvironmentSecrets,saveEnvironment} from './http-client';
+import {httpUploads,listRequests,getSavedRequest,deleteHttpEntry,updateRequestMetadata,saveRequest,sendRequest,listEnvironments,markEnvironmentSecrets,saveEnvironment} from './http-client';
 import {HttpWebSockets} from './http-websocket';
 import {HttpHistory} from './http-history';
 import {randomUUID} from 'node:crypto';
@@ -45,7 +48,7 @@ function projectStores(root:string,id:string){
 }
 type Stores=ReturnType<typeof projectStores>;
 
-export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,args:unknown[],count:number)=>BrowserWindow,checkProject:(id:string)=>Promise<void>){
+export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,args:unknown[],count:number)=>BrowserWindow,checkProject:(id:string)=>Promise<void>,changed:(projectId:string,linksOnly?:boolean)=>void=()=>{}):KnowledgeHttpAccess{
   const opened=new Map<string,Promise<Stores>>();
   const deletions=new WeakMap<BrowserWindow,Map<string,{projectId:string;folders:HttpFolder[];entries:SavedRequest[]}>>();
   async function open(id:string){
@@ -54,18 +57,44 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
     await mkdir(root,{recursive:true,mode:0o700});
     return projectStores(root,id);
   }
+  function projectStore(id:string) {
+    taskIdSchema.parse(id);
+    let store=opened.get(id);
+    if(!store){
+      store=open(id).catch(error=>{opened.delete(id);throw error;});
+      opened.set(id,store);
+    }
+    return store;
+  }
+  // MCP updates and UI saves share one read/modify/write boundary per project's request library.
+  const queues=new Map<string,Promise<void>>();
+  async function write<T>(id:string,run:(store:Stores)=>Promise<T>|T) {
+    const store=await projectStore(id);
+    const result=(queues.get(id)??Promise.resolve()).then(()=>run(store));
+    const tail=result.then(()=>{},()=>{});
+    queues.set(id,tail);
+    try{return await result;}finally{if(queues.get(id)===tail)queues.delete(id);}
+  }
+  const libraryMutations=new Set(['save','delete-request','rename-request','move-request','create-folder','update-folder','copy-folder','delete-library-items','undo-library-deletion','save-project-policy','save-project-query']);
+  const linkNotifications=new Map<string,ReturnType<typeof setTimeout>>();
+  function notifyDocumentLinks(id:string){
+    // One refresh after a batch of imported requests has settled.
+    clearTimeout(linkNotifications.get(id));
+    linkNotifications.set(id,setTimeout(()=>{linkNotifications.delete(id);changed(id,true);},100));
+  }
   function handle(channel:string,count:number,run:(stores:Stores,window:BrowserWindow,...args:unknown[])=>unknown){
     ipcMain.handle('http:'+channel,async(event,...args)=>{
       const window=verify(event,args,count+1);
       const id=taskIdSchema.parse(args.shift());
-      let store=opened.get(id);
-      if(!store){
-        store=open(id).catch(error=>{opened.delete(id);throw error;});
-        opened.set(id,store);
+      if(libraryMutations.has(channel)){
+        const result=await write(id,store=>run(store,window,...args));
+        if(channel!=='create-folder' && channel!=='save-project-policy' && channel!=='save-project-query')notifyDocumentLinks(id);
+        return result;
       }
-      return run(await store,window,...args);
+      return run(await projectStore(id),window,...args);
     });
   }
+  handle('linked-apis',1,(store,_,id)=>linkedProjectApis(store,taskIdSchema.parse(id)));
   handle('browser-login',2,async(s,window,action,input)=>{
     const context=browserLoginContext.parse(input),key=browserSessionKey(s.id,context);
     const sender=window.webContents,pending=sender.id+':'+key;
@@ -220,9 +249,17 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
   handle('delete-request',1,(s,_,id)=>deleteHttpEntry(s.requests,id));
   handle('rename-request',2,(s,_,id,name)=>updateRequestMetadata(s.requests,id,{name:requestName.parse(name)}));
   handle('move-request',2,(s,_,id,folder)=>updateRequestMetadata(s.requests,id,{folderId:s.folders.destination(folder)}));
-  handle('save',1,(s,_,input)=>{
-    const entry=savedRequest.parse(input);
+  const guardedRequest=z.strictObject({entry:savedRequest,baseRoute:apiRouteSchema});
+  handle('save',1,async(s,_,input)=>{
+    const guarded=input && typeof input==='object' && 'baseRoute' in input?guardedRequest.parse(input):undefined;
+    const entry=guarded?.entry ?? savedRequest.parse(input);
     s.folders.destination(entry.folderId);
+    // Definition notes are maintained independently of request editor drafts and OpenAPI imports.
+    const prior=await getSavedRequest(s.requests,entry.id);
+    if(prior && prior.kind!=='websocket' && entry.kind!=='websocket'){
+      if(guarded)checkRouteChange(guarded.baseRoute,requestRoute(prior.request),requestRoute(entry.request));
+      entry.knowledge=prior.knowledge;
+    }
     return saveRequest(s.requests,entry);
   });
   const cookieEnvironment=httpEnvironment.shape.id.nullable();
@@ -290,4 +327,5 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
       s.transfers.delete(key);
     }
   });
+  return {read:projectStore,write,changed};
 }

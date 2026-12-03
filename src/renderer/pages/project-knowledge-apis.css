@@ -1,0 +1,12 @@
+.api-knowledge {display:grid;gap:18px;min-width:0;max-height:65vh;overflow:auto;padding:4px;overflow-wrap:anywhere}
+.api-knowledge > button {justify-self:start}
+.api-knowledge h3,.api-knowledge h4,.api-knowledge p,.api-knowledge ul,.api-knowledge-related h4 {margin:0}
+.api-knowledge header,.api-knowledge section,.api-knowledge-related {display:grid;gap:7px;min-width:0}
+.api-knowledge h4,.api-knowledge-related h4 {font-size:13px}
+.api-knowledge p,.api-knowledge li {white-space:pre-wrap}
+.api-knowledge ul {padding-inline-start:20px}
+.api-knowledge code,.api-knowledge-related code {font-size:12px}
+.api-knowledge pre {margin:0;padding:10px;background:var(--muted);border-radius:7px;white-space:pre-wrap}
+.api-knowledge-link {display:flex;align-items:center;gap:8px;min-width:0;padding:9px 12px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:inherit;text-align:start;overflow-wrap:anywhere;cursor:pointer}
+.api-knowledge-link:hover,.api-knowledge-link:focus-visible {background:var(--muted)}
+.api-knowledge-link small {margin-inline-start:auto;flex-shrink:0;color:var(--muted-foreground)}

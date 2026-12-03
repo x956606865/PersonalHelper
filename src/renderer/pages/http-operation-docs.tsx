@@ -1,7 +1,7 @@
 import {useMemo,useState} from 'react';
 import type {SavedRequest} from '../../contracts/http-client';
 import {obj,str} from '../../contracts/http-import/common';
-import {resolver,type Resolve} from '../../contracts/http-import/openapi-operation';
+import {resolver,storedOperation,type Resolve} from '../../contracts/http-import/openapi-operation';
 import {Dialog,Notice,useToast} from '../components/ui';
 import {useHttpProject} from './http-project-context';
 import {coloredDraft} from './http-json-colors';
@@ -35,9 +35,7 @@ export function OperationDocs({entry,close,server,busy}:{entry:Entry;close:()=>v
   const reference=entry.reference!;
   const doc=useMemo(()=>JSON.parse(reference.document),[reference.document]);
   const resolve=resolver(doc);
-  const path=Object.keys(doc.paths)[0]!,pathItem=obj(doc.paths[path]);
-  const method=Object.keys(pathItem).find(k=>/^(get|put|post|delete|options|head|patch|trace)$/i.test(k))!;
-  const op=obj(pathItem[method]),responses=obj(op.responses);
+  const {path,method,operation:op}=storedOperation(doc),responses=obj(op.responses);
   const [tab,setTab]=useState('接口'),[code,setCode]=useState(Object.keys(responses)[0]??''),[error,fail]=useState('');
   const [exporting,setExporting]=useState(false);
   const {client}=useHttpProject(),toast=useToast();

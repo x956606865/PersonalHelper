@@ -6,7 +6,9 @@ import { newProjectId, projectCategories } from '../../contracts/organization';
 import type { Project } from '../../contracts/organization';
 import type { EnvTarget } from '../../contracts/env';
 import { newMilestoneId } from '../../contracts/milestones';
-import { newProjectDocumentId } from '../../contracts/project-content';
+import { documentCategoryLabels, newProjectDocumentId, type DocumentCategory } from '../../contracts/project-content';
+import { DocumentCategoryOptions, DocumentFilters, useDocumentFilters } from '../components/project-knowledge-docs';
+import { DocumentLinkedApis } from './project-knowledge-apis';
 import type { ContentOwner, ProjectDocumentSummary } from '../../contracts/project-content';
 import { newAttachmentId } from '../../contracts/task-notes';
 import { api, errorText } from '../lib/bridge';
@@ -716,30 +718,35 @@ export async function importFiles(owner: ContentOwner, startRevision: number, to
 function Documents({ projectId, zone }: { projectId: string; zone: string }) {
   const today = todayIn(zone);
   const [query, setQuery] = useState('');
+  const filters = useDocumentFilters();
+  const category = filters.category || undefined, module = filters.module.trim() || undefined;
   const [open, setOpen] = useState<string>();
   const [creating, setCreating] = useState(false);
-  const docs = useLive(() => api.projectContent.listDocuments({ projectId, query, limit: 200 }), [(l) => api.projectContent.subscribe(l)], [projectId, query]);
+  const docs = useLive(() => api.projectContent.listDocuments({ projectId, query, scope: 'content', category, module, limit: 200 }), [(l) => api.projectContent.subscribe(l)], [projectId, query, category, module]);
   return <div className="columns">
     <section className="card-soft" style={{ flex: '1 1 280px', maxWidth: 360, minWidth: 0 }} aria-labelledby="h-doclist">
       <div className="card-head">
         <h2 id="h-doclist" className="card-title">文档<span className="count num">{docs.data?.items.length ?? ''}</span></h2>
         <button type="button" className="btn btn-sm btn-ghost btn-icon" aria-label="新建文档" onClick={() => setCreating(true)}><Icon name="plus" /></button>
       </div>
-      <label className="search full" style={{ marginBottom: 8 }}><Icon name="search" /><input className="input" aria-label="按标题搜索文档" placeholder="按标题搜索" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
+      <label className="search full" style={{ marginBottom: 8 }}><Icon name="search" /><input className="input" aria-label="搜索文档" placeholder="搜索标题或正文" maxLength={200} value={query} onChange={(e) => setQuery(e.target.value)} /></label>
+      <DocumentFilters filters={filters} />
       {docs.error && <LoadError message={errorText(docs.error)} onRetry={docs.reload} />}
       <ul className="plain-list">
         {(docs.data?.items ?? []).map((d) => <li key={d.id}><button type="button" className={`row compact${open === d.id ? ' selected' : ''}`} style={{ width: '100%', border: 0, background: open === d.id ? undefined : 'transparent' }} onClick={() => setOpen(d.id)}>
-          <span className="muted" style={{ display: 'flex' }}><Icon name="file" /></span><span className="grow ellipsis" style={{ textAlign: 'left' }}>{d.title}</span>
+          <span className="muted" style={{ display: 'flex' }}><Icon name="file" /></span><span className="row-main grow" style={{ textAlign: 'left' }}><span className="ellipsis">{d.title}</span>
+            <span className="row-meta">{documentCategoryLabels[d.category ?? 'general']}{d.module && ' · ' + d.module}</span>
+            {d.snippet && <span className="caption muted ellipsis">{d.snippet}</span>}</span>
           <span className="caption muted num">{updatedLabel(d, zone, today)}</span></button></li>)}
       </ul>
-      {docs.data && !docs.data.items.length && <p className="empty-inline">{query ? '没有标题匹配的文档' : '还没有文档，点右上角新建'}</p>}
+      {docs.data && !docs.data.items.length && <p className="empty-inline">{query || category || module ? '没有匹配的文档' : '还没有文档，点右上角新建'}</p>}
     </section>
     <div style={{ flex: '999 1 420px', minWidth: 0 }}>
       {open ? <DocumentView key={open} id={open} onDeleted={() => setOpen(undefined)} zone={zone} />
         : <div className="empty card"><Icon name="file" size={40} /><p>选一篇文档查看，或者新建一篇</p></div>}
     </div>
     {creating && <NameDialog title="新建文档" label="文档标题" confirm="创建" onClose={() => setCreating(false)}
-      onSubmit={async (title) => { const r = await api.projectContent.createDocument({ id: newProjectDocumentId(), projectId, title }); if (r.ok) setOpen(r.value.id); return r; }} />}
+      onSubmit={async (title) => { const r = await api.projectContent.createDocument({ id: newProjectDocumentId(), projectId, title, category, module }); if (r.ok) setOpen(r.value.id); return r; }} />}
   </div>;
 }
 
@@ -770,11 +777,30 @@ export function DocumentView({ id, onDeleted, zone }: { id: string; onDeleted: (
       <button type="button" className="btn btn-sm btn-danger" onClick={() => setConfirm(true)}><Icon name="trash" size={14} />删除</button>
     </div>
     <p className="caption muted num">更新于 {updated.month} 月 {updated.day} 日 {updated.toPlainTime().toString({ smallestUnit: 'minute' })} · 不保留历史版本</p>
+    <div className="document-metadata">
+      <label><span className="caption muted">分类</span><select className="input" aria-label="文档分类"
+        value={d.category ?? 'general'} disabled={pending.category}
+        onChange={e => { const category = e.target.value as DocumentCategory; void run('category', () =>
+          api.projectContent.updateDocument({ id, expectedRevision: d.revision, changes: { category } }), { onFail: doc.reload }); }}>
+        <DocumentCategoryOptions /></select></label>
+      <label><span className="caption muted">模块</span><input className="input" aria-label="所属模块"
+        key={d.module ?? ''} defaultValue={d.module ?? ''} placeholder="未指定模块" maxLength={120}
+        onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+        onBlur={e => { const field = e.currentTarget, module = field.value.trim(); if (module !== (d.module ?? '')) void run('module', () =>
+          api.projectContent.updateDocument({ id, expectedRevision: d.revision, changes: { module } }), { onFail: () => { field.value = d.module ?? ''; doc.reload(); } }); }} /></label>
+    </div>
+    <DocumentLinkedApis projectId={d.projectId} documentId={id} />
     <NotesEditor label="文档正文" previewImage={previewImage} markdown={d.markdown} attachments={d.attachments} placeholder="还没有内容，点右上角的笔开始写" startEditing={!d.markdown}
       onOpenLink={(url) => void api.projectContent.openLink({ url })}
       onOpenAttachment={(attachmentId) => void api.projectContent.revealAttachment({ owner, attachmentId })}
-      onSave={async (markdown, removeAttachmentIds) => {
-        const r = await api.projectContent.updateDocument({ id, expectedRevision: d.revision, changes: { markdown, ...(removeAttachmentIds.length ? { removeAttachmentIds } : {}) } });
+      onSave={async (markdown, removeAttachmentIds, originalMarkdown) => {
+        const localChanged = markdown !== originalMarkdown;
+        if (localChanged && d.markdown !== originalMarkdown && d.markdown !== markdown) {
+          toast('error', '正文已在其他位置更新。草稿已保留，请复制草稿后取消编辑，再打开最新正文合并。');
+          return false;
+        }
+        const r = await api.projectContent.updateDocument({ id, expectedRevision: d.revision,
+          changes: { markdown: localChanged ? markdown : d.markdown, ...(removeAttachmentIds.length ? { removeAttachmentIds } : {}) } });
         if (!r.ok) { toast('error', errorText(r.error)); doc.reload(); return false; }
         return true;
       }}

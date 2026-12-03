@@ -218,3 +218,26 @@ test('content entrypoints validate strict inputs and report missing owners', (t)
   assert.equal(code(content.getDocument({ id: id(99) })), 'DOCUMENT_NOT_FOUND');
   assert.equal(code(content.get({ kind: 'document', id: id(99) })), 'DOCUMENT_NOT_FOUND');
 });
+
+test('knowledge documents filter by project, category, module and literal multi-term substrings with stable cursors', t => {
+  const { store, content } = setup(t);
+  const projectId = id(1), otherProject = id(2);
+  take(store.createProject({ id: otherProject, name: '另一个项目' }));
+  for (const [n, owner] of [[11, projectId], [12, projectId], [13, otherProject]] as const) {
+    take(content.createDocument({ id: id(n), projectId: owner, title: '订单复盘', markdown: 'Pagination 分页时出现重复订单。',
+      category: 'bugfix', module: '订单服务' }));
+  }
+  const search = { projectId, scope: 'content', category: 'bugfix', module: '订单服务', query: 'nation 分页', limit: 1 };
+  const first = take(content.listDocuments(search));
+  assert.equal(first.items[0]?.id, id(12)); assert.match(first.items[0]!.snippet!, /分页/);
+  const next = take(content.listDocuments({ ...search, cursor: first.nextCursor }));
+  assert.equal(next.nextCursor, null); assert.equal(next.items[0]?.id, id(11));
+  assert.equal(code(content.listDocuments({ ...search, category: 'diagram', cursor: first.nextCursor })), 'VALIDATION_ERROR');
+  assert.equal(code(content.getDocument({ id: id(13), projectId })), 'DOCUMENT_NOT_FOUND');
+  assert.equal(code(content.updateDocument({ id: id(13), projectId, expectedRevision: 1, changes: { title: '另一个标题' } })), 'DOCUMENT_NOT_FOUND');
+  take(content.updateDocument({ id: id(12), projectId, expectedRevision: 1, changes: { markdown: '修复通过', category: 'design' } }));
+  assert.deepEqual(take(content.listDocuments({ ...search, limit: 20 })).items.map(item => item.id), [id(11)]);
+  assert.equal(take(content.listDocuments({ projectId, scope: 'content', query: '修复通过' })).items[0]?.id, id(12));
+  take(content.deleteDocument({ id: id(12), expectedRevision: 2 }));
+  assert.deepEqual(take(content.listDocuments({ projectId, scope: 'content', query: '修复通过' })).items, []);
+});

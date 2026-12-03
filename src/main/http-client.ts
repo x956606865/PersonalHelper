@@ -4,7 +4,8 @@ import {clientCredentialsToken} from './http-oauth';
 import {archiveValues} from '../contracts/http-archive-values';
 import {eventStreamParser} from './http-event-stream';
 import {STATUS_CODES} from 'node:http';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
+import {operationPurpose,storedOperation} from '../contracts/http-import/openapi-operation';
 import {pipeline} from 'node:stream/promises';
 import {mkdir,open,readdir,readFile,rename,rm,stat} from 'node:fs/promises';
 import {openAsBlob} from 'node:fs';
@@ -29,12 +30,28 @@ async function readEntry<T>(file:string,schema:z.ZodType<T>){
 
 function fileProblem(file:string){return '无法读取 '+join(basename(dirname(file)),basename(file))+'，请检查原文件。';}
 
-async function listEntries<T extends {name:string}>(directory:string,schema:z.ZodType<T>,problems?:string[]){
+// After legacy operations are saved again, the normalized purpose lives on the reference itself.
+const legacyPurposes=new Map<string,{digest:string;purpose:string}>();
+async function readRequest(file:string){
+  const entry=await readEntry(file,savedRequest);
+  if(!entry || entry.kind==='websocket' || !entry.reference || entry.reference.purpose!==undefined)return entry;
+  const ref=entry.reference, digest=createHash('sha256').update(ref.document).digest('hex');
+  let cached=legacyPurposes.get(file);
+  if(cached?.digest!==digest){
+    let purpose='';
+    try{purpose=operationPurpose(storedOperation(JSON.parse(ref.document)).operation);}catch{/* Older incomplete references can still be edited. */}
+    cached={digest,purpose};legacyPurposes.set(file,cached);
+  }
+  ref.purpose=cached.purpose;
+  return entry;
+}
+
+async function listEntries<T extends {name:string}>(directory:string,load:(file:string)=>Promise<T|undefined>,problems?:string[]){
   await mkdir(directory,{recursive:true,mode:0o700});
   const files=(await readdir(directory)).filter(name=>/^[a-f\d-]{36}\.json$/i.test(name));
   const entries=await Promise.all(files.map(async name=>{
     const file=join(directory,name);
-    try{return await readEntry(file,schema);}
+    try{return await load(file);}
     catch{
       if(!problems)throw new Error(fileProblem(file));
       problems.push(join(basename(directory),name));
@@ -43,8 +60,12 @@ async function listEntries<T extends {name:string}>(directory:string,schema:z.Zo
   return entries.filter(entry=>entry!==undefined).sort((a,b)=>a.name.localeCompare(b.name));
 }
 
-export const listRequests=(directory:string,problems?:string[])=>listEntries(directory,savedRequest,problems);
-export const listEnvironments=(directory:string,problems?:string[])=>listEntries(directory,httpEnvironment,problems);
+export const listRequests=(directory:string,problems?:string[])=>listEntries(directory,readRequest,problems);
+export function getSavedRequest(directory:string,id:string) {
+  const file=join(directory,z.uuid().parse(id)+'.json');
+  return readRequest(file).catch(()=>{throw new Error(fileProblem(file));});
+}
+export const listEnvironments=(directory:string,problems?:string[])=>listEntries(directory,file=>readEntry(file,httpEnvironment),problems);
 async function saveEntry<T extends {id:string}>(directory:string,input:unknown,schema:z.ZodType<T>){
   const entry=schema.parse(input);
   await mkdir(directory,{recursive:true,mode:0o700});

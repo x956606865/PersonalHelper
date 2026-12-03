@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
-import { newProjectDocumentId } from '../../contracts/project-content';
+import { documentCategoryLabels, newProjectDocumentId, type DocumentCategory } from '../../contracts/project-content';
 import type { ProjectDocumentSummary } from '../../contracts/project-content';
 import { success } from '../../contracts/result';
 import { filterBySubproject, mergeWorkspaceItems } from '../../core/project-workspace';
 import type { ResolvedWorkspace } from '../../core/project-workspace';
+import { DocumentFilters, useDocumentFilters } from '../components/project-knowledge-docs';
 import { Icon } from '../components/icon';
 import { Dialog, LoadError, Notice, Spinner } from '../components/ui';
 import { api, errorText } from '../lib/bridge';
@@ -21,6 +22,8 @@ export function WorkspaceDocs({
 }) {
   const today = todayIn(zone);
   const [query, setQuery] = useState('');
+  const filters = useDocumentFilters();
+  const category = filters.category || undefined, module = filters.module.trim() || undefined;
   const [subprojectFilter, setSubprojectFilter] = useState<string | null>(null);
   const [selectedDocId, setSelectedDocId] = useState<string>();
   const [creating, setCreating] = useState(false);
@@ -36,7 +39,7 @@ export function WorkspaceDocs({
     async () => {
       const results = await Promise.all(
         workspace.projects.map(async (p) => {
-          const r = await api.projectContent.listDocuments({ projectId: p.id, query, limit: 200 });
+          const r = await api.projectContent.listDocuments({ projectId: p.id, query, scope: 'content', category, module, limit: 200 });
           return { projectId: p.id, res: r };
         }),
       );
@@ -49,7 +52,7 @@ export function WorkspaceDocs({
       );
     },
     [(l) => api.projectContent.subscribe(l)],
-    [projectIdsKey, query],
+    [projectIdsKey, query, category, module],
   );
 
   const visibleDocs = useMemo(
@@ -92,12 +95,14 @@ export function WorkspaceDocs({
               <Icon name="search" />
               <input
                 className="input"
-                aria-label="按标题搜索文档"
-                placeholder="按标题搜索"
+                aria-label="搜索文档"
+                maxLength={200}
+                placeholder="搜索标题或正文"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
             </label>
+            <DocumentFilters filters={filters} />
             {docsState.error && <LoadError message={errorText(docsState.error)} onRetry={docsState.reload} />}
             <ul className="plain-list">
               {visibleDocs.map(({ projectId, item: d }) => (
@@ -116,15 +121,17 @@ export function WorkspaceDocs({
                             {projectNameById.get(projectId) ?? '项目'}
                           </span>
                         )}
+                        <span>{documentCategoryLabels[d.category ?? 'general']}{d.module && ' · ' + d.module}</span>
                         <span>{updatedLabel(d, zone, today)}</span>
                       </span>
+                      {d.snippet && <span className="caption muted ellipsis">{d.snippet}</span>}
                     </span>
                   </button>
                 </li>
               ))}
             </ul>
             {docsState.data && visibleDocs.length === 0 && (
-              <p className="empty-inline">{query ? '没有标题匹配的文档' : '还没有文档，点击右上角新建'}</p>
+              <p className="empty-inline">{query || category || module ? '没有匹配的文档' : '还没有文档，点击右上角新建'}</p>
             )}
           </section>
 
@@ -142,7 +149,7 @@ export function WorkspaceDocs({
 
         {creating && (
           <CreateWorkspaceDocDialog
-            workspace={workspace}
+            workspace={workspace} category={category} module={module}
             defaultProjectId={subprojectFilter ?? workspace.primaryProject.id}
             onClose={() => setCreating(false)}
             onCreated={(docId) => setSelectedDocId(docId)}
@@ -155,12 +162,14 @@ export function WorkspaceDocs({
 
 function CreateWorkspaceDocDialog({
   workspace,
-  defaultProjectId,
+  defaultProjectId, category, module,
   onClose,
   onCreated,
 }: {
   workspace: ResolvedWorkspace;
   defaultProjectId: string;
+  category?: DocumentCategory;
+  module?: string;
   onClose: () => void;
   onCreated: (docId: string) => void;
 }) {
@@ -179,7 +188,7 @@ function CreateWorkspaceDocDialog({
     const r = await api.projectContent.createDocument({
       id: newProjectDocumentId(),
       projectId,
-      title: title.trim(),
+      title: title.trim(), category, module,
     });
     setSaving(false);
     if (!r.ok) {

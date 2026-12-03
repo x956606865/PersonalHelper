@@ -1,0 +1,22 @@
+.dialog.wide:has(> .project-agent-body) {
+  max-width: 1024px;
+  overflow: hidden;
+}
+.dialog:has(> .project-agent-body) .dialog-desc { overflow-wrap: anywhere; }
+.project-agent-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  overflow: auto;
+  padding: 2px;
+  margin: -2px;
+}
+.project-agent-settings { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 18px; }
+.project-agent-scope, .project-agent-mcp { display: grid; gap: 5px; }
+.project-agent-mcp { margin-inline-start: auto; }
+.project-agent-mcp .field-row { min-height: 32px; }
+.project-agent-body .git-diff-card { min-height: 140px; height: min(54vh, 540px); }
+.project-agent-body .git-diff-scroll { min-height: 64px; }
+.project-agent-body .git-diff-header { flex-shrink: 0; }
+.project-dir > .project-agent-open { flex: none; }

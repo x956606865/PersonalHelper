@@ -1,7 +1,7 @@
 import {readBodyDefinition,type BodyDefinition} from '../http-body-definition';
 import type {OpenApiParameter} from '../http-client';
 import {formBody,queryValues} from './openapi-form';
-import {resolver,authOptions,operationDocument} from './openapi-operation';
+import {resolver,authOptions,operationDocument,operationPurpose} from './openapi-operation';
 import type {Fields,Pair} from './common';
 import {appendQuery,draft,ImportPreview,literal,obj,rows,setHeader,str} from './common';
 
@@ -147,7 +147,7 @@ export function readOpenApi(doc:Fields,documentUrl?:string){
         if(added)added.importKey=JSON.stringify(['media',mime]);
       }
       if(definitions.length)item.parameters=definitions;
-      item.reference={document:operationDocument(doc,path,url,method,op,warn),servers,security};
+      item.reference={purpose:operationPurpose(op),document:operationDocument(doc,path,url,method,op,warn),servers,security};
       item.auth=security.find(option=>option.auth)?.auth;
       for(const [id,ex] of examples){
         const added=preview.addExample(item,ex.label,()=>build(ex.key,ex.mime));

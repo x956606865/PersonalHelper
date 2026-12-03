@@ -1,3 +1,4 @@
+import {requestRoute} from '../../contracts/project-knowledge-apis';
 import {credentialVariableNames} from '../../contracts/http-archive-values';
 import {availableEnvironmentName,portableVariables} from '../../contracts/http-postman-environment';
 import type {HttpEnvironment} from '../../contracts/http-environment';
@@ -134,14 +135,14 @@ export function HttpImportDialog({projectAuth,folders,paths,folderCreated,saved,
         const keepAuth=previous && JSON.stringify(previous.auth)!==JSON.stringify(importedAuth);
         if(previous && match?.sameRequest){
           const entry={...previous,reference:item.reference,auth:keepAuth?previous.auth:item.auth,bodyDefinition:item.bodyDefinition,parameters:item.parameters};
-          await client.save(entry);saved(entry);finished.add(item.id);continue;
+          await client.save(entry,previous && requestRoute(previous.request));saved(entry);finished.add(item.id);continue;
         }
         const folderId=previous?previous.folderId:await ensurePath(item.groups);
         const inherited=folderAuthChain(folderId,new Map(known.map(f=>[f.id,f])))[0]?.auth??projectAuth;
         const auth=item.auth??(JSON.stringify(inherited)!==JSON.stringify(item.inheritedAuth)?item.inheritedAuth:undefined);
         const entry={id:previous?.id??item.id,name:item.name,folderId,request:item.request,reference:item.reference,bodyDefinition:item.bodyDefinition,parameters:item.parameters,openApi:match?{...match.source,destinationId:originalDestination}:undefined,
           examples:match?mergeExamples(previous?.examples,item.examples):item.examples,auth:keepAuth?previous.auth:auth,paused:item.paused};
-        await client.save(entry);saved(entry);finished.add(item.id);
+        await client.save(entry,previous && requestRoute(previous.request));saved(entry);finished.add(item.id);
       }
       const names=environments.map(env=>env.name);
       for(const env of preview.environments){
