@@ -1,6 +1,69 @@
-.document-filters, .document-metadata { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.document-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .document-filters { margin-block: 8px; }
 .document-filters .input { flex: 1 1 95px; min-width: 0; }
-.document-metadata label { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.document-metadata label > span { white-space: nowrap; }
-.document-metadata .input { width: auto; max-width: 12em; }
+.doc-properties-form { display: grid; gap: 16px; }
+
+/* The directory and the document each own their scroll position. */
+.rp-app .doc-page {
+  display: flex; flex-direction: column; min-height: 0; overflow: hidden; padding: 0;
+  background: light-dark(var(--muted), var(--background));
+}
+.doc-page > :is(.ws-inner,.page-inner.narrow) {
+  flex: 1; min-height: 0; width: 100%; max-width: none; margin: 0; gap: 12px;
+  padding-top: 12px;
+}
+.doc-page > .page-inner.narrow { padding-top: 20px; }
+.doc-page > .page-inner > :not(.stack) { margin-inline: clamp(16px,2.5vw,36px); }
+.doc-page > .page-inner > .stack { flex: 1; min-height: 0; }
+.doc-page .doc-split {
+  flex: 1; min-height: 0; min-width: 0; display: grid;
+  grid-template-columns: clamp(190px,23%,292px) minmax(0,1fr); gap: 12px;
+  padding-inline-start: 12px;
+  align-items: stretch; overflow: hidden;
+}
+.doc-split .doc-sidebar {
+  display: flex; flex-direction: column; min-height: 0; min-width: 0; max-width: none;
+  gap: 8px; padding: 16px 12px 12px; margin-bottom: 12px; overflow-y: auto;
+  border-radius: var(--radius-xl);
+  background: light-dark(color-mix(in srgb, var(--card) 72%, var(--muted)), var(--muted));
+}
+.doc-sidebar > :not(.doc-tree) { flex-shrink: 0; }
+.doc-directory-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: auto; padding-top: 4px; }
+.doc-directory-actions .btn { min-height: 32px; }
+.doc-sidebar .document-filters { margin: 0; gap: 4px; }
+.doc-sidebar .document-filters .input { flex: 1 1 65px; }
+.doc-tree, .doc-tree ul { margin: 0; list-style: none; padding: 0; }
+.doc-sidebar .doc-tree { flex: 1 1 auto; min-height: 40px; overflow: auto; padding: 4px 2px 24px; }
+.doc-tree ul { padding-inline-start: 12px; }
+.doc-tree button {
+  display: flex; gap: 6px; align-items: center; width: 100%; min-height: 32px;
+  text-align: left; border: 0; padding: 4px 6px; background: transparent; color: var(--foreground);
+  border-radius: 6px; font: inherit; font-size: 13px; cursor: pointer;
+}
+.doc-tree button span { min-width: 0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.doc-tree svg,.doc-tree small { flex-shrink:0; color:var(--muted-foreground); }
+.doc-tree small { margin-inline-start: auto; font-size: 11px; font-variant-numeric: tabular-nums; }
+.doc-tree button:hover { background: color-mix(in srgb,var(--foreground) 5%,transparent); }
+.doc-tree button[aria-current=page] { background:color-mix(in srgb,var(--foreground) 9%,transparent); font-weight:600; }
+.doc-tree button:focus-visible { outline: 2px solid var(--field-focus-border); outline-offset: -2px; }
+.doc-split .doc-scroll { background:var(--card); border-start-start-radius:var(--radius-xl); display:block; min-width:0; min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable; }
+.doc-sheet { width:100%; max-width:920px; margin:0 auto; padding:clamp(18px,3.5vw,50px) clamp(18px,4vw,60px) 64px;
+  display:flex; flex-direction:column; gap:12px; }
+.doc-title-row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+.doc-title-row .detail-title { flex:1 1 240px; min-width:0; font-size:clamp(22px,2vw,30px); line-height:1.35; font-weight:650; }
+.doc-sheet .rich-md-surface,.doc-sheet .rich-md-editor {
+  --prose-inset: 0px; --prose-end: 0px; background:transparent; border:0; border-radius:0; box-shadow:none;
+}
+.doc-sheet .rich-md-surface { padding:16px 0 12px; }
+.doc-search { display:flex; align-items:center; gap:4px; }
+.doc-search .search { min-width:0; flex:1; }
+.doc-edit-action:empty { display:none; }
+.doc-sidebar .document-filters { flex-direction:column; align-items:stretch; }
+.doc-sidebar .document-filters .input { flex:none; width:100%; }
+.doc-sheet .rich-md-reader,.doc-sheet .rich-md-editor .vditor-ir > .vditor-reset {
+  max-height:none; overflow:visible; scrollbar-gutter:auto;
+}
+.doc-sheet .rich-md-editor .vditor-ir,.doc-sheet .rich-md-editor .vditor-content { overflow:visible; }
+.doc-sheet .rich-md-editor:focus-within .vditor-toolbar { background:var(--muted); }
+.doc-sheet .vditor-toolbar { position:sticky; top:0; z-index:2; }
+.doc-sheet.doc-repeats-title .rich-md-reader > h1:first-child { display:none; }

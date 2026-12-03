@@ -13,8 +13,8 @@ const canImport = (row: KnowledgeImportRow) => row.status === 'new' || row.statu
 const errorText = (reason: unknown) => reason instanceof Error
   ? reason.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') : String(reason);
 
-export function ProjectDocumentImport({ projectId, client, onClose, onImported }: {
-  projectId: string; client: ProjectAgentClient; onClose: () => void; onImported: () => void;
+export function ProjectDocumentImport({ projectId, projectName, client, onClose, onImported }: {
+  projectId: string; projectName?: string; client: ProjectAgentClient; onClose: () => void; onImported: () => void;
 }) {
   const [scan, setScan] = useState(0);
   const [rows, setRows] = useState<KnowledgeImportRow[]>([]);
@@ -84,7 +84,7 @@ export function ProjectDocumentImport({ projectId, client, onClose, onImported }
     classification.current?.abort();
     onClose();
   };
-  return <Dialog wide title="导入仓库文档" description="从项目目录的 ai-wiki、aiwiki、doc 和 docs 导入 Markdown，保留原文件。" onClose={close}
+  return <Dialog wide title={projectName ? `导入仓库文档 · ${projectName}` : '导入仓库文档'} description="从项目目录的 ai-wiki、aiwiki、doc 和 docs 导入 Markdown，保留原文件。" onClose={close}
     footer={<>
       {result && <button className="btn btn-secondary" type="button" onClick={() => setScan(scan + 1)}>重新扫描</button>}
       <button className={result ? 'btn btn-primary' : 'btn btn-secondary'} data-close type="button"

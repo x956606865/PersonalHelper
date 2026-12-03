@@ -56,9 +56,11 @@ try {
   await page.getByRole('button', { name: /支付工作台/ }).click();
   await page.getByRole('tab', { name: '文档' }).click();
   await page.getByRole('region', { name: /^文档/ }).getByRole('button', { name: /退款审核设计/ }).click();
-  const module = page.getByLabel('所属模块', { exact: true });
+  await button('文档属性').click();
+  const properties=page.getByRole('dialog',{name:'文档属性'});
+  const module = properties.getByLabel('所属模块', { exact: true });
   await module.fill('账务'); await module.press('Enter');
-  await page.getByText(/更新于.*v3/).waitFor();
+  await properties.waitFor({state:'hidden'});
   await button('版本历史').click();
   const dialog = page.getByRole('dialog', { name: '文档版本历史' }), selected = dialog.getByRole('combobox', { name: '历史版本' });
   await dialog.getByText('当前 v3 → 所选 v2').waitFor();
@@ -86,7 +88,9 @@ try {
   const footer = await button('恢复为新版本').boundingBox();
   assert.ok(footer.y >= bounds.y && footer.y + footer.height <= bounds.y + bounds.height, 'restore is visible without scrolling');
   await button('恢复为新版本').click();
-  await page.getByText(/更新于.*v5/).waitFor();
+  await dialog.waitFor({state:'hidden'});
+  await button('文档属性').click();
+  await properties.getByText(/更新于.*v5/).waitFor();
   await client.close(); client = undefined;
   await quit(); await launch();
   const result = await page.evaluate(async scope => {

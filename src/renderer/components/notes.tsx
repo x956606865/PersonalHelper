@@ -11,8 +11,8 @@ const size = (bytes: number) => bytes < 1024 ? `${bytes} B` : bytes < 1024 ** 2 
  * Markdown body plus managed attachments, shared by task notes, project notes and documents.
  * The draft stays local until Save; a failed save keeps it so nothing typed is lost.
  */
-export function NotesEditor({ markdown, attachments, placeholder, onSave, onAddFiles, onOpenAttachment, onOpenLink, startEditing, label, previewImage }: {
-  markdown: string; attachments: Attachment[]; placeholder: string; startEditing?: boolean; label: string; previewImage: PreviewImage;
+export function NotesEditor({ markdown, attachments, placeholder, onSave, onAddFiles, onOpenAttachment, onOpenLink, startEditing, label, previewImage, editHost }: {
+  markdown: string; attachments: Attachment[]; placeholder: string; startEditing?: boolean; editHost?:HTMLElement|null; label: string; previewImage: PreviewImage;
   onSave: (markdown: string, removeIds: string[], originalMarkdown: string) => Promise<boolean>;
   onAddFiles: () => Promise<void>; onOpenAttachment: (id: string) => void; onOpenLink: (url: string) => void;
 }) {
@@ -43,7 +43,7 @@ export function NotesEditor({ markdown, attachments, placeholder, onSave, onAddF
         <button type="button" className="btn btn-sm btn-ghost" disabled={saving} onClick={() => { setOriginalMarkdown(null); setRemove([]); }}>取消</button>
         <span className="caption muted">{/Mac/.test(navigator.platform) ? '⌘S' : 'Ctrl+S'}</span>
       </div>
-    </> : <MarkdownReadingField markdown={markdown} placeholder={placeholder} onEdit={() => setOriginalMarkdown(markdown)}
+    </> : <MarkdownReadingField editHost={editHost} markdown={markdown} placeholder={placeholder} onEdit={() => setOriginalMarkdown(markdown)}
       previewImage={previewImage} onOpenAttachment={onOpenAttachment} onOpenLink={onOpenLink} />}
     <div className="field-row">
       {attachments.filter((a) => !remove.includes(a.id)).map((a) => <span key={a.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 2, maxWidth: '100%' }}>

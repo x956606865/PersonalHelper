@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useContext, useEffect, useMemo, useState, type ComponentProps } from 'react';
 import { parseTableReference, referenceLanguage, TableReferenceCard, TableReferenceContext } from './table-reference';
 import { Icon } from './icon';
@@ -50,12 +51,13 @@ export function RichMarkdownView({ markdown, onOpenLink, onOpenAttachment, previ
   </div>;
 }
 
-export function MarkdownReadingField({ onEdit, placeholder, ...props }: ComponentProps<typeof RichMarkdownView> & {
-  onEdit: () => void; placeholder: string;
+export function MarkdownReadingField({ onEdit, placeholder, editHost, ...props }: ComponentProps<typeof RichMarkdownView> & {
+  onEdit: () => void; placeholder: string; editHost?: HTMLElement | null;
 }) {
+  const button=<button type="button" className="btn btn-xs btn-ghost btn-icon" aria-label="编辑" title="编辑（双击正文也可以）"
+    onClick={onEdit}><Icon name="pencil" size={14}/></button>;
   return <div className="rich-md-surface" onDoubleClick={onEdit}>
     {props.markdown.trim() ? <RichMarkdownView {...props} /> : <span className="muted">{placeholder}</span>}
-    <button type="button" className="btn btn-xs btn-ghost btn-icon" aria-label="编辑" title="编辑（双击正文也可以）"
-      onClick={onEdit}><Icon name="pencil" size={14} /></button>
+    {editHost?createPortal(button,editHost):button}
   </div>;
 }

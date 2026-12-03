@@ -130,7 +130,7 @@ try {
   await page.keyboard.insertText('用户草稿用于合并');
   assert.match(await editor.innerText(), /用户草稿用于合并/);
   await externalUpdate({ markdown: '外部保存的新版正文', module: '正文并发' });
-  await page.waitForFunction(() => document.querySelector('[aria-label="所属模块"]')?.value === '正文并发');
+  await page.locator('.doc-tree').getByTitle('正文并发', {exact:true}).waitFor();
   await button('保存').click();
   await page.getByText(/正文已在其他位置更新/).waitFor();
   assert.equal(await stored(), '外部保存的新版正文');
@@ -146,7 +146,7 @@ try {
   await page.keyboard.insertText('保留元数据更新');
   assert.match(await editor.innerText(), /保留元数据更新/);
   await externalUpdate({ module: '模块已更新' });
-  await page.waitForFunction(() => document.querySelector('[aria-label="所属模块"]')?.value === '模块已更新');
+  await page.locator('.doc-tree').getByTitle('模块已更新', {exact:true}).waitFor();
   await button('保存').click();
   await reader.getByText(/保留元数据更新/).first().waitFor();
   assert.match(await stored(), /保留元数据更新/);
@@ -167,8 +167,10 @@ try {
   const times = await page.evaluate(() => window.inputFrames.sort((a,b) => a-b));
   const p95 = times[Math.floor(times.length * .95)];
   assert.ok(p95 < 70, 'slow p95 input-to-next-frame: ' + p95);
-  await editor.evaluate(el => { el.scrollTop = el.scrollHeight; });
-  assert.ok(await editor.evaluate(el => el.scrollTop > el.clientHeight));
+  const paper=page.locator('.doc-scroll');
+  await paper.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  assert.ok(await paper.evaluate(el => el.scrollTop > el.clientHeight));
+  assert.equal(await editor.evaluate(el=>el.scrollTop),0);
   await button('取消').click();
   await open('十二月');
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
