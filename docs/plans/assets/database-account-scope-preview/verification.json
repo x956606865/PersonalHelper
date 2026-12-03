@@ -44,6 +44,10 @@
   "catalogReads": 4,
   "accountStatements": [
     {
+      "sql": "SELECT n.nspname AS schema,c.relname AS name,c.oid::text AS oid,\n    array_agg(a.attname::text ORDER BY a.attnum) AS \"columnNames\"\n    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace\n    JOIN pg_index pk ON pk.indrelid=c.oid AND pk.indisprimary\n    JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>$1 AND NOT a.attisdropped\n    WHERE c.relkind=$2 AND NOT c.relispartition AND NOT c.relhassubclass\n    AND NOT EXISTS(SELECT FROM pg_trigger t WHERE t.tgrelid=c.oid AND NOT t.tgisinternal AND t.tgenabled<>$3 AND t.tgtype::int & $4 <> $5)\n    AND NOT EXISTS(SELECT FROM pg_rewrite r WHERE r.ev_class=c.oid AND r.ev_type=$6) AND n.nspname !~ $7 AND n.nspname<>$8 AND has_schema_privilege(n.oid,$9)\n      AND NOT EXISTS(SELECT FROM unnest((pk.indkey::smallint[])[$10:pk.indnkeyatts-$11]) k WHERE NOT has_column_privilege(c.oid,k,$12))\n      AND a.attnum<>ALL((pk.indkey::smallint[])[$13:pk.indnkeyatts-$14]) AND a.attgenerated=$15 AND a.attidentity=$16\n      AND has_column_privilege(c.oid,a.attnum,$17) AND has_column_privilege(c.oid,a.attnum,$18)\n      AND NOT EXISTS(SELECT FROM pg_constraint fk WHERE fk.confrelid=c.oid AND fk.contype=$19 AND fk.confupdtype IN ($20,$21,$22) AND a.attnum=ANY(fk.confkey))\n    GROUP BY n.nspname,c.relname,c.oid ORDER BY 1,2",
+      "calls": 1
+    },
+    {
       "sql": "SELECT n.nspname AS schema,c.relname AS name,c.relkind AS kind,c.oid::text AS oid,\n    has_table_privilege(c.oid,$1) AS whole,ARRAY(SELECT a.attname::text FROM pg_attribute a WHERE a.attrelid=c.oid\n      AND a.attnum>$2 AND NOT a.attisdropped AND has_column_privilege(c.oid,a.attnum,$3) ORDER BY a.attnum) AS \"columnNames\"\n    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind IN ($4,$5,$6,$7,$8)\n      AND n.nspname !~ $9 AND n.nspname<>$10 AND has_schema_privilege(n.oid,$11)\n      AND has_any_column_privilege(c.oid,$12) ORDER BY 1,2",
       "calls": 4
     },

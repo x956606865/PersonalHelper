@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import {grantTableId} from '../core/database-grant-table';
 import { resultSchema, taskIdSchema, validate } from './result';
 import type { Result } from './result';
 import {
@@ -7,6 +8,7 @@ import {
   saveTableTemplateInputSchema,
   tableCustomTemplateSummarySchema,
   tableDocumentSchema,
+  tableRowSchema,
   tableHistoryStateSchema,
   tableSummarySchema,
   updateTableMetaInputSchema,
@@ -55,7 +57,7 @@ export const tablesChannels: Record<TablesOperation, string> = {
 
 const replySchemas: Record<TablesOperation, z.ZodType<Result<unknown>>> = {
   'tables.list': resultSchema(z.array(tableSummarySchema)),
-  'tables.get': resultSchema(tableDocumentSchema),
+  'tables.get': resultSchema(z.union([tableDocumentSchema,tableDocumentSchema.extend({id:z.literal(grantTableId),rows:z.array(tableRowSchema)})])),
   'tables.create': resultSchema(tableDocumentSchema),
   'tables.updateMeta': resultSchema(tableSummarySchema),
   'tables.duplicate': resultSchema(tableDocumentSchema),

@@ -148,6 +148,7 @@ export function ProjectAgentDialog({ client, projectId, directory, onClose }: {
       </div>}
       {options.includeDatabase && status && <fieldset className="project-agent-connections" disabled={busy}>
         <legend className="field-label">本项目数据库连接</legend>
+        <small>已允许 AI 按账号范围读取的连接会自动签发 15 分钟只读授权。</small>
         <div className="project-agent-choices">
           {status.connections.map(connection => {
             const selected = options.connectionIds ?? [];

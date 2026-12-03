@@ -192,7 +192,9 @@ const database=new DatabaseHost(userData,(owner,session)=>{
   const project=await core?.request('projects.get',{id});
   if(!project?.ok || !('name' in project.value))throw new Error('无法读取数据库连接的所属项目。');
   return String(project.value.name);
-},id => projectDirectoryHost?.startingPoint(id) ?? Promise.resolve(undefined));
+},id => projectDirectoryHost?.startingPoint(id) ?? Promise.resolve(undefined),()=>{
+  for(const window of mainWindows())if(window.webContents.getURL()===trustedURL)window.webContents.send(TABLES_CHANGED_CHANNEL);
+});
 const databaseNotices=new Map<string,Notification>();
 function syncDatabaseNotices(){
   const pending=database.pendingApprovals();
@@ -1335,6 +1337,7 @@ if (!app.requestSingleInstanceLock()) {
     }
     const tablesHost = new TablesHost({
       store: new FileTablesStore(path.join(userData, 'tables')),
+      grants:database,
       writeClipboard: text => clipboard.writeText(text),
       openExternal: url => shell.openExternal(url),
       onChanged: () => { for (const window of windows.keys()) if (trusted(window)) window.webContents.send(TABLES_CHANGED_CHANNEL); },

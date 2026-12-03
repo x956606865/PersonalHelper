@@ -101,7 +101,7 @@ function ConnectionForm({initial,existing,projects,close,saved}:{initial:Databas
         </select></label>
       </fieldset>
       <label className="db-ai-account-option"><input type="checkbox" checked={!!form.aiReadonlyAccount}
-        onChange={e=>{setForm({...form,aiReadonlyAccount:e.target.checked});reset();}}/>允许 AI 申请按此账号的可读范围查询</label>
+        onChange={e=>{setForm({...form,aiReadonlyAccount:e.target.checked});reset();}}/>允许 AI 按账号范围读取（项目 MCP 免审批）</label>
       {busy && <span role="status">正在处理…</span>}{tested && <span role="status">连接测试成功</span>}{error && <Notice tone="error">{error}</Notice>}
     </div>
   </Dialog>;

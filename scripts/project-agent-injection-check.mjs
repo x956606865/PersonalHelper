@@ -161,7 +161,7 @@ async function main() {
   let app, fixture;
   try {
     await Promise.all([directory, profile, shots].map(folder => mkdir(folder, { recursive: true })));
-    await writeFile(path.join(profile, 'navigation.json'), JSON.stringify(['projects']));
+    await writeFile(path.join(profile, 'navigation.json'), JSON.stringify(['projects','database','tables']));
     if (process.argv.includes('--postgres')) fixture = await startRoutingFixture(parent);
     const env = { ...process.env, CODEX_HOME:path.join(parent,'codex') };
     delete env.ELECTRON_RUN_AS_NODE;

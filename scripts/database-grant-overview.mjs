@@ -55,7 +55,8 @@ export async function exercise(app,page,psql,local,remote){
   const search=list.getByLabel('搜索用途'),filter=button(list,'待清理');
   await row('临时验证').waitFor();
   assert.equal(await table.locator('tbody tr').count(),3);
-  await search.fill('预发布');assert.equal(await table.locator('tbody tr').count(),1);
+  await search.fill('预发布');assert.equal(await table.locator('tbody tr').count(),2);
+  await search.fill(remotePurpose);assert.equal(await table.locator('tbody tr').count(),1);
   await row(remotePurpose).getByText('MCP 申请',{exact:true}).waitFor();
   await search.fill('');await filter.click();
   assert.equal(await table.locator('tbody tr').count(),2);

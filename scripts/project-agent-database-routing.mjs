@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir,mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import {withCodexTools} from './codex-mcp-tools.mjs';
@@ -35,6 +35,11 @@ export async function startRoutingFixture(root) {
     for (const database of ['orders_qa','orders_dev']) {
       sql(database,"CREATE TABLE public.environment_marker(id integer PRIMARY KEY,label text); INSERT INTO public.environment_marker VALUES (1,'"+database+"'); GRANT SELECT,UPDATE(label) ON public.environment_marker TO reviewer;");
     }
+    sql('orders_qa',`CREATE SCHEMA sales;
+      CREATE TABLE sales.orders(order_id integer, customer_id integer, created_at timestamp, status text, currency text, net_amount numeric, tax_amount numeric, total_amount numeric);
+      CREATE TABLE sales.customers(customer_id integer, display_name text, joined_at date);
+      CREATE VIEW sales.order_totals AS SELECT order_id,total_amount FROM sales.orders;
+      GRANT USAGE ON SCHEMA sales TO reviewer; GRANT SELECT ON ALL TABLES IN SCHEMA sales TO reviewer;`);
     return {port,password,close};
   } catch (error) { await close(); throw error; }
 }
@@ -74,6 +79,10 @@ export async function verifyDatabaseRouting(page, app, directory, projectId, pro
       assert.ok(!reply.isError,reply.content[0].text);
       return JSON.parse(reply.content[0].text);
     };
+    const evidence=path.resolve('docs/plans/assets/database-project-review');
+    await mkdir(evidence,{recursive:true});
+    const button=(scope,name)=>scope.getByRole('button',{name,exact:true});
+    const dialog=name=>page.getByRole('dialog',{name,exact:true});
     const {connections} = await call('list_connections',{projectId});
     assert.deepEqual(new Set(connections.map(c=>c.connectionId)),new Set(profiles.slice(0,2).map(c=>c.id)));
     const rules=await readFile(path.join(directory,'AGENTS.md'),'utf8');
@@ -83,11 +92,27 @@ export async function verifyDatabaseRouting(page, app, directory, projectId, pro
       const matches=connections.filter(c=>c.name===route.name && c.database===db && c.connectionId===route.connectionId);
       assert.equal(matches.length,1);
       const {id}=await call('request_access',{connectionId:matches[0].connectionId,purpose:'核对 '+db+' 环境标记'});
-      assert.equal((await call('access_status',{id})).status,'pending');
+      assert.equal((await call('access_status',{id})).status,'active');
       const sql='SELECT label FROM public.environment_marker';
-      assert.equal((await mcp.callTool({name:'query_sql',arguments:{id,sql}})).isError,true);
-      await ipc({action:'approveAccount',id,minutes:15});
+      assert.equal((await ipc({action:'state'})).grants.find(g=>g.id===id).projectReadonly,true);
       assert.match(JSON.stringify(await call('query_sql',{id,sql})),new RegExp(db));
+      if(db==='orders_qa'){
+        assert.equal(await dialog('AI 数据库访问').count(),0);
+        await button(page.locator('.rail'),'数据库').click();
+        await button(page,'临时授权总览').click();
+        await button(dialog('临时授权总览'),'核对 orders_qa 环境标记').click();
+        await button(dialog('授权详情'),'查看读取范围').click();
+        const scope=dialog('账号读取范围');
+        await scope.getByRole('navigation',{name:'可读对象'}).getByRole('button',{name:'sales orders',exact:true}).click();
+        await scope.getByRole('listitem').filter({hasText:'customer_id'}).waitFor();
+        await scope.screenshot({path:path.join(evidence,'read-scope.png'),animations:'disabled'});
+        await scope.getByRole('searchbox').fill('net_amount');
+        assert.equal(await scope.getByRole('navigation').getByRole('button').count(),1);
+        await button(scope,'刷新读取范围').click();
+        await scope.getByRole('listitem').filter({hasText:'net_amount'}).waitFor();
+        await page.keyboard.press('Escape');
+        await button(dialog('授权详情'),'关闭').click();
+      }
       const {run}=await call('request_script_run',{id,cwd:directory,script:'check-environment.mjs',args:[]});
       assert.equal((await call('script_run_status',{id,run})).status,'pending');
       await ipc({action:'approveScript',id:run,revision:1});
@@ -106,7 +131,13 @@ export async function verifyDatabaseRouting(page, app, directory, projectId, pro
         await ipc({action:'writePolicy',target:endpoint.target,table,confirm:true});
         const update=await call('request_update_connection',{id,purpose:'验证逐条审批',tables:[{...table,columns:['label']}]});
         const edit={id:update.id,table,key:[{column:'id',value:1}],changes:[{column:'label',value:'reviewed'}]};
-        assert.equal((await mcp.callTool({name:'propose_update',arguments:edit})).isError,true);
+        for(const grantId of [id,update.id])assert.equal((await mcp.callTool({name:'propose_update',arguments:{...edit,id:grantId}})).isError,true);
+        const approval=dialog('AI 数据库访问');
+        await approval.locator('#db-approval-'+update.id).waitFor();
+        assert.equal(await approval.getByRole('combobox',{name:'查看连接'}).inputValue(),matches[0].connectionId);
+        assert.equal(await button(approval,'启用 MCP').count(),0);
+        assert.equal(await approval.getByRole('region',{name:'允许客户端申请的数据库'}).count(),0);
+        await approval.screenshot({path:path.join(evidence,'review-connection.png'),animations:'disabled'});
         await ipc({action:'approveUpdateScope',id:update.id,tables:update.requestedUpdates,minutes:15});
         const proposal=await call('propose_update',edit);
         assert.equal(proposal.status,'pending');
@@ -118,13 +149,38 @@ export async function verifyDatabaseRouting(page, app, directory, projectId, pro
       }
       assert.equal((await call('release_access',{id})).status,'released');
     }
+    const review=dialog('AI 数据库访问');
+    if(await review.isVisible())await button(review,'关闭').click();
+    await button(page,'临时授权总览').click();
+    const overview=dialog('临时授权总览');
+    await button(overview,'核对 orders_dev 环境标记').waitFor();
+    await overview.screenshot({path:path.join(evidence,'overview.png'),animations:'disabled'});
+    await button(overview,'关闭').click();
+    await button(page.locator('.rail'),'表格').click();
+    await page.getByRole('button',{name:/数据库临时授权/}).click();
+    const grid=page.getByRole('table',{name:'全部临时授权'});
+    await button(grid,'核对 orders_dev 环境标记').waitFor();
+    await page.screenshot({path:path.join(evidence,'tables.png'),animations:'disabled'});
+    await page.getByRole('searchbox',{name:'搜索用途'}).fill('orders_dev 环境');
+    assert.equal(await grid.locator('tbody tr').count(),1);
+    await button(grid,'核对 orders_dev 环境标记').click();
+    await dialog('授权详情').getByText('已归还',{exact:false}).first().waitFor();
+    await button(dialog('授权详情'),'关闭').click();
+    assert.deepEqual(await page.evaluate(async()=>{
+      const t=window.reiPanel.tables;
+      const item=(await t.list()).value.find(s=>s.name==='数据库临时授权');
+      const doc=(await t.get(item.id)).value;
+      const results=await Promise.all([t.updateMeta({tableId:item.id,name:'改名'}),t.remove(item.id),t.undo(item.id),
+        t.apply(item.id,{kind:'row.delete',rowId:doc.rows[0].id})]);
+      return results.map(r=>r.ok?'allowed':r.error.message);
+    }),Array(4).fill('系统表由工作台维护，只能读取。'));
     const apply=options=>page.evaluate(async({projectId,options})=>{
       const agent=window.reiPanel.projectAgent;
       const diff=await agent.preview(projectId,options);
       await agent.apply(projectId,options,diff.hash);
     },{projectId,options});
     const {id}=await call('request_access',{connectionId:profiles[0].id,purpose:'验证停用会撤销授权'});
-    await ipc({action:'approveAccount',id,minutes:15});
+    assert.equal((await call('access_status',{id})).status,'active');
     for(const [documents,manageApis,includeDatabase] of [[false,true,false],[true,false,false],[true,false,true],[false,true,true],[true,true,true],[true,true,false]]){
       const [exposed]=await Promise.all([nextList(),apply({documents,manageApis,includeDatabase})]);
       assert.equal(exposed.has('save_document'),documents);
@@ -150,6 +206,6 @@ export async function verifyDatabaseRouting(page, app, directory, projectId, pro
     const [restored]=await Promise.all([nextList(),apply({documents:false,manageApis:false,includeDatabase:true,connectionIds:profiles.slice(0,2).map(p=>p.id)})]);
     assert.ok(restored.has('request_access'));
     assert.equal((await ipc({action:'state'})).endpoint,undefined);
-    console.log('PASS PostgreSQL QA and Dev: independent approved grants and script runs, distinct database markers, both grants released.');
+    console.log('PASS PostgreSQL QA and Dev: automatic read grants, approved script runs and individually confirmed updates, distinct database markers, both grants released.');
   } finally { await mcp.close(); }
 }

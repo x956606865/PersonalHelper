@@ -1,4 +1,7 @@
-import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {AccountScopePreview} from '../components/database-scope-browser';
+import {GrantSystemTable} from '../components/grant-system-table';
+import {grantTableDocument,grantStatus as label,grantSource,canClean,roleStatus} from '../../core/database-grant-table';
+import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {McpClientSetupDialog} from '../components/mcp-client-setup';
 import type {McpClientSetupInput} from '../../contracts/mcp-client-setup';
 import {defaultMcpCredentialId,tableKey,type McpConnectionState,type AccessClientSession,type AccessSessionIdentity,type AccessAction,type ScriptRun,type ScriptRunCard,type ScriptRunAudit,type AccessAudit,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type UpdateProposal} from '../../contracts/database-access';
@@ -12,7 +15,6 @@ import {Icon} from '../components/icon';
 import {Dialog,Notice} from '../components/ui';
 
 const call=(operation:AccessAction)=>api.database!.request({kind:'agentAccess',operation});
-const label={pending:'待审批',active:'已授权',denied:'已拒绝',revoked:'已撤销',released:'已归还',expired:'已过期'};
 const date=(n:number)=>new Date(n).toLocaleString();
 type ColumnCatalog=Map<string,string[]>;
 function ScopeApproval({requested,writable,catalog,busy,extension,issuing=false,valid=true,existing=[],approve,deny}:{requested:RequestedTable[];writable:Set<string>;catalog:ColumnCatalog;busy:boolean;extension?:boolean;issuing?:boolean;valid?:boolean;existing?:ApprovedTable[];
@@ -90,60 +92,6 @@ function AccountGrantScope({grant}:{grant:AccessGrant}){
 const fieldText=(table:ApprovedTable)=>table.columns?' · '+table.columns.join('、'):'';
 const scopeText=(tables:ApprovedTable[])=>tables.map(t=>t.schema+'.'+t.name+'（'+(t.mode==='propose_update'?'读取、提议更新':'读取')+fieldText(t)+'）').join('、');
 const extensionLabels:Record<AccessExtension['status'],string>={approved:'已批准',denied:'已拒绝',closed:'已失效',pending:'待确认'};
-const grantSource=(g:AccessGrant)=>g.source==='manual'?'手动签发':'MCP 申请';
-const canClean=(g:AccessGrant)=>g.roleState==='cleanupPending' && ['revoked','released','denied','expired'].includes(g.status);
-function roleStatus(g:AccessGrant){
-  if(g.account)return '已有账号';
-  if(!g.role)return '未签发';
-  if(g.roleState==='removed')return '已清理';
-  if(canClean(g))return '待清理';
-  return g.status==='pending'?'待签发':'生效中';
-}
-
-function GrantOverview({grants,busy,open}:{grants:AccessGrant[];busy:boolean;open:(grant:AccessGrant)=>void}){
-  const [search,setSearch]=useState(''),[pendingOnly,setPendingOnly]=useState(false);
-  const term=search.trim().toLocaleLowerCase();
-  const rows=grants.filter(g=>(!pendingOnly || canClean(g)) && g.purpose.toLocaleLowerCase().includes(term));
-  return <section className="db-grant-overview">
-    <div className="db-grant-tools"><label><Icon name="search" size={16}/>
-      <input type="search" aria-label="搜索用途" placeholder="搜索用途" value={search} onChange={e=>setSearch(e.target.value)}/></label>
-      <button className="btn btn-secondary btn-sm" aria-pressed={pendingOnly} onClick={()=>setPendingOnly(!pendingOnly)}>
-        <Icon name={pendingOnly?'check':'filter'} size={14}/>待清理</button></div>
-    {rows.length?<div className="db-grant-table"><table aria-label="全部临时授权"><thead><tr>
-      <th>用途 / 来源</th><th>连接 / 库名</th><th>授权状态</th><th>角色状态</th></tr></thead>
-      <tbody>{rows.map(g=><tr key={g.id}><td><button className="db-grant-link" disabled={busy} onClick={()=>open(g)}>{g.purpose}</button><small>{grantSource(g)}</small></td>
-        <td>{g.connection}<small>{g.database}</small></td><td>{label[g.status]}</td><td>{roleStatus(g)}</td></tr>)}</tbody>
-    </table></div>:<p>{!grants.length?'尚无临时授权。':term?'没有符合条件的授权。':'没有待清理的角色。'}</p>}
-  </section>;
-}
-const relationLabels={r:'表',p:'分区表',v:'视图',m:'物化视图',f:'外部表'};
-function AccountScopePreview({target}:{target:Extract<AccessAction,{action:'previewAccountScope'}>['target']}){
-  const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
-  const [scope,setScope]=useState<Extract<AccessReply,{kind:'accountScope'}>>();
-  const request=useRef(0);
-  async function load(){
-    const version=++request.current;
-    setBusy(true);setError('');setScope(undefined);
-    try{
-      const reply=await call({action:'previewAccountScope',target});
-      if(request.current===version && reply.kind==='accountScope')setScope(reply);
-    }catch(e){if(request.current===version)setError(e instanceof Error?e.message:String(e));}
-    finally{if(request.current===version)setBusy(false);}
-  }
-  return <section className="db-account-preview" aria-label="账号读取范围">
-    <div className="db-preview-controls">
-      <button className="btn btn-ghost btn-sm" aria-expanded={open} onClick={()=>{
-        if(open)request.current++;else void load();
-        setOpen(!open);
-      }}><Icon name={open?'chevronDown':'chevronRight'} size={14}/>{open?'收起读取范围':'查看读取范围'}</button>
-      {open&&<button className="btn btn-ghost btn-sm" disabled={busy} aria-label="刷新读取范围" onClick={()=>void load()}><Icon name="refresh" size={14}/>刷新</button>}
-    </div>
-    {open&&(busy?<small role="status">正在读取权限…</small>:error?<Notice tone="error">{error}</Notice>:scope?.relations.length?
-      <div className="db-preview-list"><table aria-label="可读取的对象和字段"><thead><tr><th>对象</th><th>类型</th><th>可读字段</th></tr></thead>
-        <tbody>{scope.relations.map(r=><tr key={tableKey(r)}><td><code>{r.schema}.{r.name}</code></td><td>{relationLabels[r.kind]}</td>
-          <td><code>{r.columnNames.join('、')}</code></td></tr>)}</tbody></table></div>:<small>当前账号没有可读取的表或视图。</small>)}
-  </section>;
-}
 function GrantClient({grant}:{grant:AccessGrant}){
   if(!grant.credential)return null;
   if(grant.status==='released' && grant.ended)return <span>{grant.credential.name}主动归还 · <time dateTime={new Date(grant.ended).toISOString()}>{date(grant.ended)}</time></span>;
@@ -164,7 +112,7 @@ function GrantCard({grant,writable,catalog,busy,act,history}:{grant:AccessGrant;
     <header><strong>{grant.purpose}</strong><span className="db-access-status">{label[grant.status]}</span></header>
     <GrantTarget grant={grant}/>
     {grant.account&&<AccountGrantScope grant={grant}/>}
-    {grant.status==='pending'&&grant.account&&!grant.readGrantId&&<AccountScopePreview target={{grant:grant.id}}/>}
+    {(grant.status==='pending'||grant.status==='active')&&grant.account&&!grant.readGrantId&&<AccountScopePreview target={{grant:grant.id}}/>}
     {grant.status==='pending'&&grant.requestedUpdates?<SavedAccountWrites request updateOnly={!!grant.readGrantId} busy={busy} valid
       tables={grant.requestedUpdates.map(t=>({...t,columnNames:t.columns,reviewable:true}))}
       cancel={()=>act({action:'deny',id:grant.id})} issue={(tables,minutes)=>act({action:'approveUpdateScope',id:grant.id,tables,minutes})}/>
@@ -326,7 +274,7 @@ function CredentialForm({credential,options,busy,submit,cancel}:{credential?:{id
       <button className="btn btn-primary btn-sm" disabled={busy||(!credential&&!name.trim())}>{credential?'保存范围':'新增'}</button></div>
   </form>;
 }
-export function DatabaseAccessDialog({initial,target,manualProfile,overview=false,close}:{initial:string;overview?:boolean;manualProfile?:DatabaseProfile;target?:{id:string};close:()=>void}){
+export function DatabaseAccessDialog({initial,target,manualProfile,overview=false,detailId,close}:{detailId?:string;initial:string;overview?:boolean;manualProfile?:DatabaseProfile;target?:{id:string};close:()=>void}){
   const projects=useLive(listAllProjects,[listener=>api.projects.subscribe(listener)],[]);
   const [profiles,setProfiles]=useState<DatabaseProfile[]>([]),[selection,setSelection]=useState<string[]>();
   const [state,setState]=useState<Extract<AccessReply,{kind:'accessState'}>>(),[busy,setBusy]=useState(false);
@@ -347,11 +295,22 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
   const [purpose,setPurpose]=useState('');
   const [useAccount,setUseAccount]=useState(false),[accountMinutes,setAccountMinutes]=useState<15|60>(15);
   const [reviewAccount,setReviewAccount]=useState(false);
-  const grants=state?.grants.filter(g=>manualProfile?g.source==='manual'&&g.profileId===manualProfile.id:g.source!=='manual');
+  const overviewDoc=useMemo(()=>overview && state ? grantTableDocument(state.grants) : undefined,[overview,state?.grants]);
+  const [reviewChoice,setReviewChoice]=useState<{request:string;profile:string}>();
+  const parentId=target && (state?.updates.find(u=>u.id===target.id)?.grantId ?? state?.scripts.find(run=>run.id===target.id)?.grantId ?? target.id);
+  const requestedGrant=target && state?.grants.find(g=>g.id===parentId || g.extensions?.some(e=>e.id===target.id));
+  const openedAsManager=useRef(!target);
+  const projectRequest=!!requestedGrant?.projectId && requestedGrant.credential?.id===requestedGrant.projectId;
+  const managing=!target || (openedAsManager.current && !!requestedGrant && !projectRequest);
+  const reviewOptions=projectRequest?profiles.filter(p=>p.projectId===requestedGrant?.projectId):profiles;
+  const reviewProfile=target && (reviewChoice?.request===target.id?reviewChoice.profile:requestedGrant?.profileId);
+  const grants=state?.grants.filter(g=>manualProfile?g.source==='manual'&&g.profileId===manualProfile.id:
+    g.source!=='manual' && (!reviewProfile || g.profileId===reviewProfile));
+  const reviewGrants=managing?grants:grants?.filter(g=>g.status==='pending' || g.id===target?.id);
   const [policyKey,setPolicyKey]=useState('');
   const [changingShare,setChangingShare]=useState<{id:string;checked:boolean}>();
   const [changingRestore,setChangingRestore]=useState<boolean>();
-  const sharing=state?.endpoint?state.shared:selection??(state?.rememberMcp?state.shared:initial?[initial]:[]);
+  const sharing=state?.endpoint?state.shared:selection??(state?.rememberMcp?state.shared:initial?[initial]:profiles.length===1?[profiles[0]!.id]:[]);
   const credentialOptions=profiles.filter(p=>sharing.includes(p.id)).map(p=>({
     id:p.id,label:[projects.data?.find(project=>project.id===p.projectId)?.name,p.name,p.database].filter(Boolean).join(' · ')
   }));
@@ -407,6 +366,16 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
     }catch(e){setError(String(e).replace(/^Error: Error invoking remote method '[^']+': Error: /,''));}
     finally{setBusy(false);}
   }
+  useEffect(()=>{
+    if(!detailId)return;
+    let live=true;
+    Promise.all([call({action:'state'}),call({action:'history',id:detailId})]).then(([current,data])=>{
+      if(!live || current.kind!=='accessState' || data.kind!=='accessHistory')return;
+      const grant=current.grants.find(g=>g.id===detailId);
+      if(grant)setHistory({grant,entries:data.entries,scripts:data.scripts});
+    },err=>{if(live)setError(String(err));});
+    return ()=>{live=false;};
+  },[detailId]);
   const selectedGrant=history && (state?.grants.find(g=>g.id===history.grant.id)??history.grant);
   const byRun=new Map<string,AccessAudit[]>();
   const otherEntries:AccessAudit[]=[];
@@ -440,16 +409,19 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
   }
   if(setupCredential)return <McpClientSetupDialog projects={projects.data??[]} scope={'数据库 MCP · '+setupCredential.name} setup={setupClient} close={()=>setSetupCredential(undefined)}/>;
   return <Dialog wide title={history?(overview?'授权详情':'查询记录'):overview?'临时授权总览':draft?(reviewAccount?'创建审批更新连接':'创建临时只读连接'):manualProfile?'临时只读连接':'AI 数据库访问'} closeLabel="关闭" onClose={()=>{if(!busy)close();}}>
-    {selectedGrant&&<div className="db-access-heading"><button className="btn btn-ghost btn-sm db-access-back" onClick={()=>setHistory(undefined)}>← 返回授权列表</button>
+    {target&&!history&&requestedGrant&&<div className="db-review-target">{reviewOptions.length>1?<label>查看连接<select className="input" aria-label="查看连接" value={reviewProfile}
+      onChange={e=>setReviewChoice({request:target.id,profile:e.target.value})}>{reviewOptions.map(p=><option key={p.id} value={p.id}>{p.name} · {p.database}</option>)}</select></label>:
+      <strong>{requestedGrant.connection} · {requestedGrant.database}</strong>}</div>}
+    {selectedGrant&&<div className="db-access-heading"><button className="btn btn-ghost btn-sm db-access-back" onClick={()=>detailId?close():setHistory(undefined)}>← 返回授权列表</button>
         <strong>{selectedGrant.purpose}</strong>{selectedGrant.credential&&<small><GrantClient grant={selectedGrant}/></small>}<small>{selectedGrant.connection} · {selectedGrant.database} · {label[selectedGrant.status]}{selectedGrant.status!=='released'&&' · '+date(selectedGrant.created)}</small></div>}
     <div className="db-access-body">{notice&&<small role="status">{notice}</small>}{error&&<Notice tone="error">{error}</Notice>}
-      {overview&&state&&<div hidden={!!history}><GrantOverview grants={state.grants} busy={busy} open={g=>void act({action:'history',id:g.id},g)}/></div>}
-      {!history&&!overview&&state?.updates.filter(u=>!manualProfile || grants?.some(g=>g.id===u.grantId)).map(u=>
+      {overview&&overviewDoc&&!detailId&&<div hidden={!!history}><GrantSystemTable doc={overviewDoc} busy={busy} onOpen={id=>void act({action:'history',id},state?.grants.find(g=>g.id===id))}/></div>}
+      {!history&&!overview&&state?.updates.filter(u=>(!manualProfile && !reviewProfile) || grants?.some(g=>g.id===u.grantId)).map(u=>
         <UpdateCard key={u.id} manual={!!manualProfile} u={u} grant={state.grants.find(g=>g.id===u.grantId)!} busy={busy} act={act}/>)}
       {history?<>
         {overview&&selectedGrant&&<section className="db-access-card">
           <header><strong>{grantSource(selectedGrant)}</strong><small>{selectedGrant.destination}</small></header>
-          {selectedGrant.account?<AccountGrantScope grant={selectedGrant}/>:<><div>{selectedGrant.approved.length?'获准范围':'申请范围'} · {scopeText(selectedGrant.approved.length?selectedGrant.approved:selectedGrant.requested)}</div>
+          {selectedGrant.account?<><AccountGrantScope grant={selectedGrant}/>{selectedGrant.status==='active'&&!selectedGrant.readGrantId&&<AccountScopePreview target={{grant:selectedGrant.id}}/>}</>:<><div>{selectedGrant.approved.length?'获准范围':'申请范围'} · {scopeText(selectedGrant.approved.length?selectedGrant.approved:selectedGrant.requested)}</div>
           <small>角色 · {roleStatus(selectedGrant)} {selectedGrant.role&&<code>{selectedGrant.role}</code>}</small></>}
           {selectedGrant.roleError&&<Notice tone="error">{selectedGrant.roleError}</Notice>}
           {selectedGrant.status==='active'&&<button className="btn btn-secondary btn-sm db-access-back" disabled={busy}
@@ -542,7 +514,7 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
             :state&&<p>此连接尚未签发临时只读连接。</p>}
         </>}
       </>:<>
-        {state?.grants.flatMap(g=>(g.extensions??[]).filter(e=>e.status==='pending'&&g.status==='active').map(e=>
+        {grants?.flatMap(g=>(g.extensions??[]).filter(e=>e.status==='pending'&&g.status==='active').map(e=>
           <article key={e.id} id={'db-approval-'+e.id} tabIndex={-1} className="db-access-card">
             <header><strong>{e.requested.every(t=>t.columns && g.approved.some(a=>tableKey(a)===tableKey(t)))?'追加字段权限':'追加表权限'}</strong><span className="db-access-status">待审批</span></header>
             <GrantTarget grant={g}/><div>{g.purpose}</div>
@@ -551,7 +523,8 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
               deny={()=>void act({action:'denyExtension',id:g.id,extension:e.id})}
               approve={tables=>void act({action:'approveExtension',id:g.id,extension:e.id,tables})}/>
           </article>))}
-        {state?.scripts.slice().reverse().map(run=><ScriptCard key={run.id} run={run} grant={state.grants.find(g=>g.id===run.grantId)!} busy={busy} act={act}/>)}
+        {state?.scripts.filter(run=>(!reviewProfile || grants?.some(g=>g.id===run.grantId)) && (managing || run.id===target?.id || ['pending','running'].includes(run.status))).reverse().map(run=><ScriptCard key={run.id} run={run} grant={state.grants.find(g=>g.id===run.grantId)!} busy={busy} act={act}/>)}
+        {managing&&<>
         <section className="db-access-card" aria-label="本地 MCP">
           <header><strong>独立数据库 MCP</strong><span className="db-access-status">{state?.endpoint?'运行中':'未启用'}</span></header>
           {state?.endpoint&&<code>{state.endpoint}</code>}
@@ -600,7 +573,8 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
             {state && (state.shared.includes(p.id) || state.endpoints.some(ep=>ep.profile===p.id))&&<DatabaseWritePolicy profile={p.id} server={state.endpoints.find(s=>s.profile===p.id)} busy={busy} act={act}/>}
           </div>;})}
         </section>
-        <h3>访问申请</h3>{grants?.length?grants.map(g=><GrantCard key={g.id} grant={g} {...approvalScope(g.profileId)} busy={busy} act={act} history={()=>void act({action:'history',id:g.id},g)}/>):<p>尚未收到访问申请。</p>}
+        </>}
+        <h3>访问申请</h3>{reviewGrants?.length?reviewGrants.map(g=><GrantCard key={g.id} grant={g} {...approvalScope(g.profileId)} busy={busy} act={act} history={()=>void act({action:'history',id:g.id},g)}/>):<p>此连接没有待审核的访问申请。</p>}
       </>}
     </div>
   </Dialog>;

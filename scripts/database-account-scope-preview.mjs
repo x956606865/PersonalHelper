@@ -24,20 +24,26 @@ export async function exercise(app,page,psql,remote){
   const state=()=>page.evaluate(()=>window.reiPanel.database.request({kind:'agentAccess',operation:{action:'state'}}));
   const report={};
   async function verifyPreview(parent,shot){
-    const table=parent.getByRole('table',{name:'可读取的对象和字段'});
+    const scope=page.getByRole('dialog',{name:'账号读取范围'});
     const versions=previewCount();
-    assert.equal(await table.count(),0);
+    assert.equal(await scope.count(),0);
     await button(parent,'查看读取范围').click();
-    await table.getByRole('cell',{name:'ops.shipment_summary',exact:true}).waitFor();
-    const rows=()=>table.locator('tbody tr').evaluateAll(list=>list.map(row=>Array.from(row.cells,c=>c.textContent)));
-    assert.deepEqual(await rows(),expected);
-    await parent.screenshot({path:path.join(dir,shot+'.png')});
+    const objects=scope.getByRole('navigation',{name:'可读对象'});
+    for(const [name,kind,columns] of expected){
+      const [schema,relation]=name.split('.');
+      await button(objects,schema+' '+relation).click();
+      await scope.getByText(kind+' · '+schema,{exact:true}).waitFor();
+      assert.deepEqual(await scope.getByRole('listitem').allTextContents(),columns.split('、'));
+    }
+    await scope.screenshot({path:path.join(dir,shot+'.png')});
     admin('REVOKE SELECT ON ops.shipment_summary FROM browser');
-    await button(parent,'刷新读取范围').click();
-    await table.getByRole('cell',{name:'ops.orders',exact:true}).waitFor();
-    assert.deepEqual(await rows(),expected.slice(0,1));
+    await button(scope,'刷新读取范围').click();
+    await scope.getByRole('heading',{name:'orders',exact:true}).waitFor();
+    assert.equal(await objects.getByRole('button').count(),1);
+    assert.deepEqual(await scope.getByRole('listitem').allTextContents(),['order_no','status']);
     assert.equal(previewCount(),versions+2);
-    return {before:expected,after:await rows()};
+    await button(scope,'关闭').click();
+    return {before:expected,after:expected.slice(0,1)};
   }
   await button(page,'临时只读连接').click();
   await button(page,'创建临时连接').click();

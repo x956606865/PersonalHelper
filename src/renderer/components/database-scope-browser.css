@@ -1,0 +1,15 @@
+.scope-browser {display:flex;flex-direction:column;gap:16px;height:min(64vh,560px);min-height:0}
+.scope-tools {display:flex;align-items:center;gap:8px}.scope-tools input {flex:1;min-width:0}
+.scope-columns {display:grid;grid-template-columns:minmax(140px,36%) minmax(0,1fr);gap:16px;min-height:0;flex:1}
+.scope-columns nav,.scope-columns section {min-height:0;overflow:auto;border-radius:12px;padding:14px}
+.scope-columns nav {display:flex;flex-direction:column;align-items:stretch;gap:3px;background:var(--muted)}
+.scope-columns header small,.scope-columns nav header,.scope-columns p {font-size:12px;color:var(--muted-foreground)}
+.scope-columns nav header {padding:0 8px 7px}.scope-columns nav button {display:grid;gap:3px;text-align:left;border:0;border-radius:7px;background:transparent;color:inherit;padding:8px 10px;cursor:pointer;font:inherit;overflow-wrap:anywhere}
+.scope-columns nav button[aria-current] {background:var(--card);font-weight:600}
+.scope-columns nav button:focus-visible {outline:2px solid var(--primary)}
+.scope-columns nav small {font-size:11px;color:var(--muted-foreground)}
+.scope-columns section {border:1px solid var(--border);padding:16px 20px}
+.scope-columns h3 {margin:4px 0;overflow-wrap:anywhere}.scope-columns p {margin:4px 0 14px}
+.scope-columns ul {list-style:none;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:8px}
+.scope-columns li {padding:5px 9px;border-radius:6px;background:var(--muted);font:12px var(--font-mono);overflow-wrap:anywhere}
+.scope-columns li[data-match="true"] {background:var(--accent);font-weight:600}

@@ -91,14 +91,11 @@ try {
     try{
       while(!done && Date.now()<deadline) {
         const {grants}=await db({action:'state'});
-        for(const grant of grants.filter(g=>!previous.has(g.id) && g.status==='pending' && g.id!==approved)) {
+        for(const grant of grants.filter(g=>!previous.has(g.id))){
           assert.ok(target,'Ambiguous prompt produced an application');
-          assert.equal(grant.profileId,ids[target],'Client applied to the wrong environment');
-          assert.equal(approved,undefined,'Duplicate application');
-          const card=buttonCard(grant.id);
-          await card.getByRole('button',{name:'批准使用账号',exact:true}).waitFor();
-          await card.screenshot({path:path.join(evidence,target+'-approval.png')});
-          await card.getByRole('button',{name:'批准使用账号',exact:true}).click();
+          assert.equal(grant.profileId,ids[target]);
+          assert.equal(grant.projectReadonly,true);
+          assert.ok(!approved || approved===grant.id,'Duplicate application');
           approved=grant.id;
         }
         await delay(350);
@@ -117,7 +114,8 @@ try {
     const calls=events.filter(e=>e.type==='item.completed'&&e.item?.type==='mcp_tool_call').map(e=>e.item.tool);
     const grants=(await db({action:'state'})).grants.filter(g=>!previous.has(g.id));
     if(target){
-      assert.ok(approved,'Expected a database approval, tools: '+calls.join(','));
+      approved??=grants[0]?.id;
+      assert.ok(approved && grants[0]?.projectReadonly,'Expected an automatic read grant, tools: '+calls.join(','));
       assert.ok(answer.includes(markers[target]),'Answer did not contain the database marker');
       assert.equal(grants.length,1);assert.equal(grants[0].status,'released');
       const {entries}=await db({action:'history',id:approved});

@@ -1,0 +1,24 @@
+.grant-system {min-width:0;display:flex;flex-direction:column;gap:12px}
+.grant-system-tools,.grant-system footer,.grant-system footer div {display:flex;align-items:center;gap:8px}
+.grant-system-tools label {display:flex;align-items:center;gap:8px;flex:1;min-width:0;border:1px solid var(--border);border-radius:9px;padding:7px 10px;color:var(--muted-foreground)}
+.grant-system-tools label:focus-within {outline:2px solid var(--primary);outline-offset:1px}
+.grant-system-tools input {background:transparent;border:0;outline:none;color:var(--foreground);font:inherit;width:100%}
+.grant-system-scroll {overflow:auto;min-height:0;border:1px solid var(--border);border-radius:10px}
+.grant-system table {width:100%;min-width:540px;table-layout:fixed;text-align:left;border-collapse:separate;border-spacing:0;font-size:13px}
+.grant-system th,.grant-system td {padding:11px 14px;vertical-align:middle}
+.grant-system th {position:sticky;top:0;z-index:1;background:var(--muted);font-weight:500;color:var(--muted-foreground);font-size:12px}
+.grant-system td {border-top:1px solid var(--border)}
+.grant-system tr:hover td,.grant-system tr:focus-within td {background:var(--accent)}
+.grant-system tbody tr {cursor:pointer}
+.grant-system .grant-purpose {width:47%}.grant-system .grant-db {width:23%}
+.grant-system td small,.grant-system td>span:not(.grant-status),.grant-open {display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.grant-system td small,.grant-system footer {font-size:12px;color:var(--muted-foreground)}
+.grant-system td small {margin-top:4px}
+.grant-open {border:0;background:transparent;color:inherit;font:inherit;font-weight:550;padding:2px 0;max-width:100%;text-align:left;cursor:pointer}
+.grant-open:focus-visible {outline:2px solid var(--primary);outline-offset:2px;border-radius:3px}
+.grant-status {display:inline-block;border-radius:6px;background:var(--muted);padding:3px 7px;white-space:nowrap}
+.grant-status[data-active="true"] {background:var(--accent);color:var(--primary)}
+.grant-system footer {justify-content:space-between}.grant-empty {padding:24px;text-align:center;color:var(--muted-foreground)}
+.tbl-system-page {display:flex;flex-direction:column;gap:18px;padding:22px;min-width:0;min-height:0}
+.tbl-system-page .grant-system {min-height:0}
+.dialog.wide:has(.grant-system),.dialog.wide:has(> .scope-browser) {width:min(960px,100%);max-width:960px}

@@ -106,9 +106,11 @@ export class DatabaseAccess {
   private endpoints(){return [...this.mcp.values(),...this.manual.values()];}
   private grantEndpoint(id:string){return this.manual.get(id)??[...this.mcp.values()].find(ep=>ep.leases.has(id));}
   private store:AccessStore;
-  constructor(private file:string,private open:(owner:number,profile:string,session:string)=>Promise<AccessTarget>,private changed:(requestOwner?:number,requestId?:string)=>void,private metadata:(id:string)=>Promise<SharedDatabase>,private projectDirectory?:(id:string)=>Promise<string|undefined>){
-    this.store=new AccessStore(file);
+  constructor(private file:string,private open:(owner:number,profile:string,session:string)=>Promise<AccessTarget>,private changed:(requestOwner?:number,requestId?:string)=>void,private metadata:(id:string)=>Promise<SharedDatabase>,private projectDirectory?:(id:string)=>Promise<string|undefined>, grantsChanged?:()=>void){
+    this.store=new AccessStore(file,grantsChanged);
   }
+  grantTableRows(){return this.store.list();}
+  grantTableStats(){return this.store.grantTableStats();}
   pendingApprovals(){
     return this.endpoints().flatMap(ep=>{
       if(!ep.target)return [];
@@ -210,9 +212,16 @@ export class DatabaseAccess {
     const grant:AccessGrant={id:randomUUID(),credential,account,purpose,requested,requestedUpdates,readGrantId,approved:[],connection:metadata.name,
       projectId:metadata.projectId,projectName:metadata.projectName,
       profileId:target.profileId,destination:target.destination,database:target.database,created:Date.now(),status:'pending'};
-    this.store.save(grant);
     const lease:Lease={grant,clients:new Set(),sessions:new Map(),timer:setTimeout(()=>void this.end(ep,lease,'expired'),pendingApprovalMs)};
-    ep.leases.set(grant.id,lease);this.changed(ep.owner,grant.id);return grant;
+    ep.leases.set(grant.id,lease);
+    if(ep.scope && account && account===target.account && !requestedUpdates && !requested.length){
+      grant.projectReadonly=true;
+      this.approveAccount(ep,lease,15);
+    }else{
+      this.store.save(grant);
+      this.changed(ep.owner,grant.id);
+    }
+    return grant;
   }
   private async validateUpdateScope(target:AccessTarget,tables:(AccessTable & {oid?:string;columns:string[]})[]){
     if(!target.config.user)throw new Error('找不到此连接的数据库账号。');
@@ -1040,7 +1049,7 @@ export class DatabaseAccess {
       };
       if('grant' in op.target){
         const ep=this.grantEndpoint(op.target.grant),grant=ep?.leases.get(op.target.grant)?.grant;
-        if(!ep?.target || ep.owner!==owner || grant?.status!=='pending' || (!grant.account || grant.account!==(grant.requestedUpdates?ep.target.config.user:ep.target.account)))
+        if(!ep?.target || ep.owner!==owner || !grant || !['pending','active'].includes(grant.status) || (!grant.account || grant.account!==(grant.requestedUpdates?ep.target.config.user:ep.target.account)))
           throw new Error('此账号申请已结束或不在当前窗口。');
         return preview(ep.target);
       }

@@ -1,3 +1,5 @@
+import {grantTableDocument,grantTableId,grantTableSummary} from '../core/database-grant-table';
+import type {DatabaseHost} from './database';
 import { success } from '../contracts/result';
 import type { Result } from '../contracts/result';
 import type {
@@ -22,18 +24,21 @@ function safeHttpUrl(raw: string): string | null {
 }
 
 export class TablesHost {
+  private readonly grants?:Pick<DatabaseHost,'grantTableStats'|'grantTableRows'>;
   private readonly store: TablesStore;
   private readonly writeClipboard: (text: string) => void;
   private readonly openExternal: (url: string) => Promise<void>;
   private readonly onChanged: () => void;
 
   constructor(deps: {
+    grants?:Pick<DatabaseHost,'grantTableStats'|'grantTableRows'>;
     store: TablesStore;
     writeClipboard?: (text: string) => void;
     openExternal: (url: string) => Promise<void>;
     onChanged: () => void;
   }) {
     this.store = deps.store;
+    this.grants=deps.grants;
     this.writeClipboard = deps.writeClipboard ?? (() => {});
     this.openExternal = deps.openExternal;
     this.onChanged = deps.onChanged;
@@ -43,9 +48,18 @@ export class TablesHost {
     const validated = validateTablesInput(operation, input);
     if (!validated.ok) return validated;
 
+    if (typeof validated.value==='object' && validated.value!==null && 'tableId' in validated.value && validated.value.tableId===grantTableId && this.grants){
+      if(operation==='tables.get')return success(grantTableDocument(this.grants.grantTableRows()));
+      if(operation==='tables.history')return success({canUndo:false,canRedo:false});
+      return {ok:false,error:{code:'VALIDATION_ERROR',writeOutcome:'not_committed',message:'系统表由工作台维护，只能读取。',issues:[]}};
+    }
     switch (operation) {
-      case 'tables.list':
-        return success(await this.store.list());
+      case 'tables.list': {
+        const list=await this.store.list();
+        if(!this.grants)return success(list);
+        const {count,updated}=this.grants.grantTableStats();
+        return success([...list,grantTableSummary(count,updated)]);
+      }
       case 'tables.get': {
         const { tableId } = validated.value as { tableId: string };
         return this.store.get(tableId);

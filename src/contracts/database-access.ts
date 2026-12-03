@@ -23,6 +23,7 @@ export interface AccessGrant {
   credential?:McpCredential;
   projectId?:string;projectName?:string;
   source?:'manual';
+  projectReadonly?:boolean;
   requestedUpdates?:SavedUpdateTable[];
   readGrantId?:string;
   account?:string;

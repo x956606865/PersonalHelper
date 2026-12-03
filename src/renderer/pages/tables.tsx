@@ -1,3 +1,6 @@
+import {grantTableId} from '../../core/database-grant-table';
+import {GrantSystemTable} from '../components/grant-system-table';
+import {DatabaseAccessDialog} from './database-access';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { newTableEntityId, tableIcons } from '../../contracts/tables';
 import type {
@@ -100,6 +103,7 @@ export function TablesPage({
   onCloseTable?: () => void;
 }) {
   const tablesClient = api.tables!;
+  const [grantDetail,setGrantDetail]=useState<string>();
   const [sidebarOpen, setSidebarOpen] = useState(readSidebarOpen);
   const [sidebarFilter, setSidebarFilter] = useState('');
   const [selectedTableId, setSelectedTableId] = useState<string | undefined>(requestedTableId);
@@ -235,6 +239,7 @@ export function TablesPage({
 
   const projection = useMemo(() => {
     if (!doc || !activeView) return null;
+    if(doc.id===grantTableId)return null;
     return projectTableView(doc, activeView, searchQuery);
   }, [doc, activeView, searchQuery]);
 
@@ -424,7 +429,7 @@ export function TablesPage({
 
   // TABLE-R15: Global ⌘Z / ⇧⌘Z table undo/redo when focus is outside native text inputs.
   useEffect(() => {
-    if (!effectiveTableId) return;
+    if (!effectiveTableId || effectiveTableId===grantTableId) return;
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       if (e.isComposing) return;
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== 'z') return;
@@ -641,7 +646,13 @@ export function TablesPage({
         )}
 
         {docState.error && <LoadError message={errorText(docState.error)} onRetry={docState.reload} />}
-        {doc && activeView && projection && (
+        {doc?.id===grantTableId && effectiveTableId===grantTableId && <section className="tbl-system-page">
+          <header className="tbl-title-group">{!onCloseTable&&!sidebarOpen&&<button className="btn btn-ghost btn-icon" aria-label="展开表格目录" onClick={()=>toggleSidebar(true)}><Icon name="menu" size={16}/></button>}
+            <span className="tbl-doc-icon"><Icon name="listChecks" size={20}/></span><h1 className="tbl-doc-title">{doc.name}</h1><span className="badge">只读</span></header>
+          <GrantSystemTable doc={doc} onOpen={setGrantDetail}/>
+          {grantDetail&&<DatabaseAccessDialog initial="" overview detailId={grantDetail} close={()=>setGrantDetail(undefined)}/>}
+        </section>}
+        {doc && doc.id!==grantTableId && effectiveTableId!==grantTableId && activeView && projection && (
           <>
             <header className="tbl-head">
               <div className="tbl-head-top">

@@ -7,7 +7,7 @@ import type {AccessAudit,AccessGrant,AccessResult,ScriptRun,ScriptRunAudit} from
 
 export class AccessStore {
   private connection?:Database.Database;
-  constructor(private file:string){}
+  constructor(private file:string,private grantsChanged?:()=>void){}
   private get db(){
     if(!this.connection){
       closeSync(openSync(this.file,'a',0o600));chmodSync(this.file,0o600);
@@ -91,8 +91,14 @@ export class AccessStore {
   policy(target:string,relation:string,confirm:boolean){
     this.db.prepare(confirm?'INSERT OR IGNORE INTO write_policies VALUES (?,?)':'DELETE FROM write_policies WHERE target=? AND relation=?').run(target,relation);
   }
+  grantTableStats(){
+    const count=this.db.prepare<[],{n:number}>('SELECT count(*) AS n FROM grants').get()!.n;
+    const latest=this.db.prepare<[],{updated:number}>("SELECT coalesce(json_extract(record,'$.ended'),json_extract(record,'$.decided'),json_extract(record,'$.created')) AS updated FROM grants ORDER BY rowid DESC LIMIT 1").get();
+    return {count,updated:latest?.updated??0};
+  }
   save(grant:AccessGrant){
     this.db.prepare('INSERT OR REPLACE INTO grants VALUES (?,?)').run(grant.id,JSON.stringify(grant));
+    this.grantsChanged?.();
   }
   saveScript({stdout:_stdout,stderr:_stderr,...audit}:ScriptRun){
     this.db.prepare(`INSERT INTO script_runs(id,grant_id,record) VALUES (?,?,?)

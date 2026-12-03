@@ -146,9 +146,9 @@ async function save(name,host,p,ssh){
   }
   await dialog.getByRole('button',{name:'测试连接'}).click();
   await dialog.getByText('连接测试成功').waitFor();
-  if(projectFixtures || multiMcp || (accountPreview || manualAccount) && ssh)await dialog.getByLabel('允许 AI 申请按此账号的可读范围查询').check();
+  if(projectFixtures || multiMcp || (accountPreview || manualAccount) && ssh)await dialog.getByLabel('允许 AI 按账号范围读取（项目 MCP 免审批）').check();
   if(savedAccount && !ssh){
-    const opt=dialog.getByLabel('允许 AI 申请按此账号的可读范围查询');
+    const opt=dialog.getByLabel('允许 AI 按账号范围读取（项目 MCP 免审批）');
     assert.equal(await opt.isChecked(),false);await opt.check();
     const dir=path.resolve(process.env.REI_ACCOUNT_SHOTS??'docs/plans/assets/database-saved-account');await mkdir(dir,{recursive:true});
     await dialog.screenshot({path:path.join(dir,'setting.png')});
