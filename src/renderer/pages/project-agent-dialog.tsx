@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GitFileDiff } from '../../contracts/git';
 import type { ProjectAgentClient, ProjectAgentOptions, ProjectAgentPreview, ProjectAgentStatus } from '../../contracts/project-agent';
+import type { McpClientSetupInput } from '../../contracts/mcp-client-setup';
+import { McpClientSetupDialog } from '../components/mcp-client-setup';
 import { Dialog, Notice, Spinner, useToast } from '../components/ui';
 import { GitDiffView, type DiffLayoutMode } from './git-diff-view';
 import { ProjectAgentCredentialScope } from './project-agent-credential-scope';
@@ -25,6 +27,8 @@ export function ProjectAgentDialog({ client, projectId, directory, onClose }: {
   client: ProjectAgentClient; projectId: string; directory: string | null; onClose: () => void;
 }) {
   const toast = useToast();
+  const [setupOpen,setSetupOpen] = useState(false);
+  const setupClient = useCallback((input:McpClientSetupInput)=>client.setupClient(projectId,input),[client,projectId]);
   const [status, setStatus] = useState<ProjectAgentStatus>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -45,6 +49,7 @@ export function ProjectAgentDialog({ client, projectId, directory, onClose }: {
     const unsubscribe = api.database?.onAccessChanged(refresh);
     return () => { generation++; unsubscribe?.(); };
   }, [client, projectId, reload]);
+  useEffect(() => api.projectGroups?.subscribe(() => setReload(value => value + 1)), []);
   useEffect(() => {
     let live = true;
     setResult(undefined);
@@ -82,25 +87,27 @@ export function ProjectAgentDialog({ client, projectId, directory, onClose }: {
     });
   }
   const close = () => { if (!busy) onClose(); };
+  if (setupOpen) return <McpClientSetupDialog scope="项目 MCP" setup={setupClient} close={()=>setSetupOpen(false)}/>;
   return <Dialog wide title={directory ? "注入项目 Agent" : "项目 Agent"} description={preview?.filePath ?? directory ?? "绑定可用的项目目录后，即可预览并写入 AGENTS.md。"}
     onClose={close} footer={<>
       <button type="button" className="btn btn-secondary" data-close disabled={busy} onClick={close}>取消</button>
-      <button type="button" className="btn btn-primary" disabled={busy || !preview || preview.before === preview.after}
+      <button type="button" className="btn btn-primary" disabled={busy || !preview || (preview.before === preview.after && status?.manageApis === (options.manageApis !== false))}
         onClick={confirm}>确认写入</button>
     </>}>
     <div className={directory ? "project-agent-body is-bound" : "project-agent-body"}>
       <div className="project-agent-settings">
         <div className="project-agent-scope">
           <label className="field-label" htmlFor="agent-rules-scope">注入内容</label>
-          <select id="agent-rules-scope" className="select" value={options.includeDatabase ? 'database' : 'project'}
+          <select id="agent-rules-scope" className="select" value={options.includeDatabase ? 'database' : options.manageApis === false ? 'documents' : 'project'}
             disabled={busy || !directory || !status} onChange={e => {
               firstPreview.current = false;
               const includeDatabase = e.target.value === 'database';
               setError('');
               const available = status?.connections ?? [];
               const ids = available.length === 1 ? [available[0]!.id] : [];
-              setOptions({ includeDatabase, ...(includeDatabase && available.length > 0 && { connectionIds: ids }) });
+              setOptions({ includeDatabase, ...(e.target.value === 'documents' && {manageApis:false}), ...(includeDatabase && available.length > 0 && { connectionIds: ids }) });
             }}>
+            <option value="documents">本项目文档</option>
             <option value="project">项目文档与接口管理</option>
             <option value="database">项目文档、接口与数据库连接</option>
           </select>
@@ -108,6 +115,7 @@ export function ProjectAgentDialog({ client, projectId, directory, onClose }: {
         <div className="project-agent-mcp">
           <span className="field-label">项目 MCP</span>
           <div className="field-row">
+            {status?.enabled && <button type="button" className="btn btn-sm btn-secondary" disabled={busy} onClick={()=>setSetupOpen(true)}>连接 AI 客户端</button>}
             {status?.enabled && <button type="button" className="btn btn-sm btn-secondary" disabled={busy}
               onClick={() => void run(async () => { await client.copyConfig(projectId); toast('success', '已复制项目 MCP 配置'); })}>复制 MCP 配置</button>}
             <button type="button" className="btn btn-sm btn-secondary" disabled={busy || !status}
@@ -117,6 +125,10 @@ export function ProjectAgentDialog({ client, projectId, directory, onClose }: {
           </div>
         </div>
       </div>
+      {Boolean(status?.sharedSources.length) && <div className="project-agent-shared">
+        <span className="field-label">可只读的共享接口</span>
+        {status?.sharedSources.map(source => <span key={source.projectId}>{source.name} · {source.folders?.join('、') || (source.folders ? '暂无有效目录' : '全部接口')}</span>)}
+      </div>}
       {options.includeDatabase && status && <fieldset className="project-agent-connections" disabled={busy}>
         <legend className="field-label">本项目数据库连接</legend>
         <div className="project-agent-choices">

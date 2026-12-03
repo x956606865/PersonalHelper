@@ -19,7 +19,7 @@ function revision(def:ApiDefinition,version:number) {
   // Keep the original revision usable when an existing request receives its first baseline.
   return createHash('sha256').update(JSON.stringify(version===1?def:[version,def])).digest('hex');
 }
-function foldersById(store:KnowledgeHttpStore) {return new Map(store.folders.list().map(folder=>[folder.id,folder]));}
+export function foldersById(store:KnowledgeHttpStore) {return new Map(store.folders.list().map(folder=>[folder.id,folder]));}
 
 export async function linkedProjectApis(store:KnowledgeHttpStore,documentId:string) {
   const folders=foldersById(store);
@@ -27,12 +27,21 @@ export async function linkedProjectApis(store:KnowledgeHttpStore,documentId:stri
     ? [apiDefinition(entry,folders)] : []);
 }
 
-async function search(store:KnowledgeHttpStore,input:z.infer<typeof apiSearchInput>) {
+export function sharedFolderVisible(folderId:string|undefined, folders:ReadonlyMap<string,HttpFolder>, allowed:ReadonlySet<string>|null) {
+  if (allowed === null) return true;
+  for (let folder = folderId ? folders.get(folderId) : undefined; folder; folder = folder.parentId ? folders.get(folder.parentId) : undefined) {
+    if (allowed.has(folder.id)) return true;
+  }
+  return false;
+}
+
+export async function searchProjectApis(store:KnowledgeHttpStore,input:z.infer<typeof apiSearchInput>, allowed:ReadonlySet<string>|null = null) {
   const {query='',method,path,documentId,offset,limit}=input, words=query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const folders=foldersById(store);
   const unreadable:string[]=[];
   const hits=(await listRequests(store.requests,unreadable)).flatMap(entry=>{
     if(entry.kind==='websocket' || method && method!==entry.request.method || documentId && !entry.knowledge?.documentIds.includes(documentId))return [];
+    if (!sharedFolderVisible(entry.folderId,folders,allowed)) return [];
     const def=apiDefinition(entry,folders);
     if(path && path!==def.path)return [];
     const title=[def.name,def.method,def.path].join(' ').toLocaleLowerCase();
@@ -44,7 +53,7 @@ async function search(store:KnowledgeHttpStore,input:z.infer<typeof apiSearchInp
   return {unreadableCount:unreadable.length,items:hits.slice(offset,offset+limit).map(hit=>hit.summary),total:hits.length,nextOffset:offset+limit<hits.length?offset+limit:null};
 }
 
-async function linkedDocument(projectId:string,id:string,load:ApiDependencies['getDocument']) {
+export async function linkedDocument(projectId:string,id:string,load:ApiDependencies['getDocument']) {
   const result=await load({id,projectId});
   if(!result.ok) {
     if(result.error.code==='DOCUMENT_NOT_FOUND')return null;
@@ -144,7 +153,7 @@ export function registerKnowledgeApis(server:McpServer, projectId:string, deps:A
   server.registerTool('search_project_apis',{
     description:'Search this project’s HTTP definitions by method, exact route, keywords or linked document. Return summaries before reading a specific interface.',
     inputSchema:apiSearchInput,
-  },async input=>result(await search(await deps.http.read(projectId),input)));
+  },async input=>result(await searchProjectApis(await deps.http.read(projectId),input)));
   server.registerTool('get_project_api',{
     description:'Read the current API purpose, route, constraints, synthetic examples, and change/fix document excerpts. Read linked documents for full history.',
     inputSchema:z.strictObject({id:z.uuid()}),

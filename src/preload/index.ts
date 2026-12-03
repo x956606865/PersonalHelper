@@ -326,6 +326,10 @@ const bridge: Extract<ReiPanelBridge, { mode: 'tasks' }> = {
   localTools: createLocalToolsClient({ invoke: (operation, input) => ipcRenderer.invoke(localToolsChannels[operation], input) }),
   didaImport: createDidaImportClient({ invoke: (operation, input) => ipcRenderer.invoke(didaImportChannels[operation], input) }),
   projectAgent: {
+    previewImport: id => ipcRenderer.invoke('project-agent:preview-import',id),
+    applyImport: (id, entries) => ipcRenderer.invoke('project-agent:apply-import',id,entries),
+    suggestImport: (id, rows) => ipcRenderer.invoke('project-agent:suggest-import',id,rows),
+    setupClient: (id, input) => ipcRenderer.invoke('project-agent:setup-client',id,input),
     status: id => ipcRenderer.invoke('project-agent:status',id),
     enable: id => ipcRenderer.invoke('project-agent:enable',id),
     disable: id => ipcRenderer.invoke('project-agent:disable',id),

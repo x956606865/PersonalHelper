@@ -21,6 +21,8 @@ test('preview is read-only and repeated confirmation leaves the same managed blo
   assert.equal(await readFile(first.filePath, 'utf8'), first.after);
   assert.match(first.after, /rei-project-70bf4d17640e/);
   assert.doesNotMatch(first.after, /rei-database/);
+  assert.match(first.after, /双写项目资料.*INDEX\.md.*工作台/);
+  assert.match(first.after, /sourcePath.*get_document 和 save_document/);
   const second = await previewProjectAgentFile(context);
   assert.equal(second.exists, true);
   assert.equal(second.before, second.after);

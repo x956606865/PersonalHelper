@@ -58,13 +58,34 @@ const hiddenTabsSchema = z
   .max(hideableWorkspaceTabs.length)
   .refine((tabs) => new Set(tabs).size === tabs.length, '隐藏模块不能重复。');
 
+const projectApiShareSchema = z.strictObject({
+  sourceProjectId: taskIdSchema,
+  consumerProjectId: taskIdSchema,
+  folderIds: z.array(z.uuid()).min(1, '请选择至少一个接口目录。')
+    .refine(ids => new Set(ids).size === ids.length, '接口目录不能重复。').nullable(),
+}).refine(share => share.sourceProjectId !== share.consumerProjectId, '请选择两个不同的项目。');
+export type ProjectApiShare = z.infer<typeof projectApiShareSchema>;
+
+const sharesSchema = z.array(projectApiShareSchema).refine(shares =>
+  new Set(shares.map(s => s.sourceProjectId + ':' + s.consumerProjectId)).size === shares.length, '同一方向的共享不能重复。');
+
+export function memberApiShares(shares: ProjectApiShare[], members: string[]) {
+  return shares.filter(s => members.includes(s.sourceProjectId) && members.includes(s.consumerProjectId));
+}
+
 const groupBaseFields = {
   id: taskIdSchema,
   name: projectGroupNameSchema,
   projectIds: memberIdsSchema,
   primaryProjectId: taskIdSchema,
   hiddenTabs: hiddenTabsSchema.default([]),
+  apiShares: sharesSchema.optional(),
 };
+
+function validateShareMembers(value: {projectIds: string[]; apiShares?: ProjectApiShare[]}) {
+  return !value.apiShares || memberApiShares(value.apiShares, value.projectIds).length === value.apiShares.length;
+}
+const shareMemberIssue = { message: '接口共享双方必须是当前组的成员。', path: ['apiShares'] };
 
 function validatePrimaryMember<T extends { projectIds: string[]; primaryProjectId: string }>(value: T): boolean {
   return value.projectIds.includes(value.primaryProjectId);
@@ -76,17 +97,17 @@ export const projectGroupSchema = z
     ...groupBaseFields,
     updatedAt: instantSchema,
   })
+  .refine(validateShareMembers, shareMemberIssue)
   .refine(validatePrimaryMember, { message: '默认主项目必须属于组内成员项目。', path: ['primaryProjectId'] });
 export type ProjectGroup = z.infer<typeof projectGroupSchema>;
 
 export const createProjectGroupSchema = z
   .strictObject(groupBaseFields)
+  .refine(validateShareMembers, shareMemberIssue)
   .refine(validatePrimaryMember, { message: '默认主项目必须属于组内成员项目。', path: ['primaryProjectId'] });
 export type CreateProjectGroupInput = z.input<typeof createProjectGroupSchema>;
 
-export const updateProjectGroupSchema = z
-  .strictObject(groupBaseFields)
-  .refine(validatePrimaryMember, { message: '默认主项目必须属于组内成员项目。', path: ['primaryProjectId'] });
+export const updateProjectGroupSchema = createProjectGroupSchema;
 export type UpdateProjectGroupInput = z.input<typeof updateProjectGroupSchema>;
 
 export const deleteProjectGroupSchema = z.strictObject({

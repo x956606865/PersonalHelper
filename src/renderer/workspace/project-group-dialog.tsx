@@ -6,7 +6,9 @@ import type {
   CreateProjectGroupInput,
   HideableWorkspaceTab,
   ProjectGroup,
+  ProjectApiShare,
 } from '../../contracts/project-groups';
+import { ProjectApiShares } from './project-api-shares';
 import { Icon } from '../components/icon';
 import { Dialog, Notice, Spinner } from '../components/ui';
 import { HIDEABLE_TAB_OPTIONS } from './workspace-meta';
@@ -40,6 +42,8 @@ export function ProjectGroupDialog({
   const [hiddenTabs, setHiddenTabs] = useState<HideableWorkspaceTab[]>(() =>
     initial ? [...initial.hiddenTabs] : [],
   );
+  const [section, setSection] = useState<'members'|'sharing'>('members');
+  const [shares, setShares] = useState<ProjectApiShare[]>(initial?.apiShares ?? []);
   const [saving, setSaving] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [error, setError] = useState('');
@@ -52,6 +56,9 @@ export function ProjectGroupDialog({
 
   function toggleMember(projectId: string) {
     setError('');
+    if (selectedIds.includes(projectId)) {
+      setShares(previous => previous.filter(s => s.sourceProjectId !== projectId && s.consumerProjectId !== projectId));
+    }
     setSelectedIds((prev) => {
       if (prev.includes(projectId)) {
         const next = prev.filter((id) => id !== projectId);
@@ -83,12 +90,20 @@ export function ProjectGroupDialog({
     if (saving) return;
     const trimmed = name.trim();
     if (!trimmed) {
+      setSection('members');
       setError('请输入项目组名称，例如“商城系统”。');
       return;
     }
     if (selectedIds.length === 0) {
+      setSection('members');
       setError('请至少勾选一个成员项目。');
       return;
+    }
+    if (shares.some(s => s.folderIds?.length === 0)) {
+      setSection('sharing'); setError('请为每项共享选择至少一个目录，或选择全部接口。'); return;
+    }
+    if (new Set(shares.map(s => s.sourceProjectId + ':' + s.consumerProjectId)).size !== shares.length) {
+      setSection('sharing'); setError('同一对项目的同方向共享只能设置一次。'); return;
     }
     const resolvedPrimary = selectedIds.includes(primaryId) ? primaryId : selectedIds[0]!;
     setSaving(true);
@@ -99,6 +114,7 @@ export function ProjectGroupDialog({
       projectIds: selectedIds,
       primaryProjectId: resolvedPrimary,
       hiddenTabs,
+      ...(JSON.stringify(shares) !== JSON.stringify(initial?.apiShares ?? []) && {apiShares:shares}),
     });
     setSaving(false);
     if (ok) onClose();
@@ -116,7 +132,7 @@ export function ProjectGroupDialog({
     <Dialog
       wide
       title={initial ? '编辑项目组' : '新建项目组'}
-      description="将前端、后端等多个关联项目组合为一个工作空间。标记为「主项目」的子项目默认承接新建的共用任务、文档、接口与数据库连接。"
+      description={section === 'sharing' ? '使用方可通过自己的项目 MCP 读取共享接口及其关联文档和图例。' : '主项目默认承接组内新建的任务、文档、接口与数据库连接。'}
       onClose={() => {
         if (!saving) onClose();
       }}
@@ -165,7 +181,14 @@ export function ProjectGroupDialog({
         </>
       }
     >
+      <div className="ws-group-sections" role="group" aria-label="项目组设置">
+        <button type="button" className="chip" aria-pressed={section === 'members'} onClick={() => setSection('members')}>成员与模块</button>
+        <button type="button" className="chip" aria-pressed={section === 'sharing'} onClick={() => setSection('sharing')}>接口共享</button>
+      </div>
       <div className="ws-group-form">
+        {section === 'sharing' ? <ProjectApiShares shares={shares}
+          members={selectedIds.map(id => ({id,name:byId.get(id)?.name ?? '未知项目'}))}
+          onChange={next => { setError(''); setShares(next); }}/> : <>
         <div className="field">
           <label className="field-label" htmlFor="ws-group-name">
             项目组名称
@@ -280,6 +303,7 @@ export function ProjectGroupDialog({
           </div>
         </div>
 
+        </>}
         {error && <Notice tone="error">{error}</Notice>}
       </div>
     </Dialog>

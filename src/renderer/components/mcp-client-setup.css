@@ -1,0 +1,7 @@
+.mcp-client-setup { display: grid; gap: 16px; min-width: 0; }
+.mcp-client-setup > label { display: grid; gap: 6px; }
+.mcp-client-setup dl { display: grid; gap: 4px; margin: 0; }
+.mcp-client-setup dt { color: var(--muted-foreground); font-size: 12px; }
+.mcp-client-setup dd { margin: 0; overflow-wrap: anywhere; font-family: var(--font-mono, monospace); font-size: 13px; }
+.mcp-client-setup dd + dt { margin-top: 9px; }
+.mcp-client-setup p { margin: 0; overflow-wrap: anywhere; }

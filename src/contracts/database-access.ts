@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {mcpClientSetupInput, type McpClientSetupPreview} from './mcp-client-setup';
 
 const identifier=z.string().min(1).max(256).refine(s=>!s.includes('\0'));
 export const accessTable=z.object({schema:identifier,name:identifier}).strict();
@@ -63,6 +64,7 @@ export const accessActions=z.discriminatedUnion('action',[
   z.object({action:z.literal('rememberMcp'),enabled:z.boolean(),profiles:z.array(z.uuid())}),
   z.object({action:z.literal('stop')}),
   z.object({action:z.literal('copyProjectRules'),credentialId:z.uuid()}),
+  z.object({action:z.literal('setupClient'),credentialId:z.uuid(),projectId:z.uuid(),setup:mcpClientSetupInput}),
   z.object({action:z.literal('copyConfig'),credentialId:z.uuid().optional()}),
   z.object({action:z.literal('createCredential'),name:z.string().trim().min(1).max(80).regex(/^[^\p{Cc}]+$/u),profiles:credentialProfiles.optional()}),
   z.object({action:z.literal('setCredentialProfiles'),credentialId:z.uuid(),profiles:credentialProfiles}),
@@ -102,6 +104,7 @@ export interface McpConnectionState {
   policies:{table:AccessTable;columns?:string[];confirm:boolean}[];
 }
 export type AccessReply=
+  | {kind:'clientSetup';preview:McpClientSetupPreview}
   | {kind:'accessState';credentials:(McpCredential & {enabled:boolean;profiles:string[]|null})[];rememberMcp:boolean;restoreError?:string;shared:string[];endpoints:McpConnectionState[];endpoint?:string;connection?:string;database?:string;target?:string;updateNotice?:{message:string;failed:boolean};policies:McpConnectionState['policies'];scripts:ScriptRunCard[];updates:UpdateProposal[];grants:AccessGrant[]}
   | {kind:'accountScope';relations:{schema:string;name:string;kind:'r'|'p'|'v'|'m'|'f';columnNames:string[]}[]}
   | {kind:'readonlyCatalog';account?:string;accountUpdateTables:{schema:string;name:string;oid:string;columnNames:string[];reviewable:boolean}[];identity:string;connection:string;database:string;destination:string;tables:{schema:string;name:string;oid:string;columnNames:string[];reviewable?:boolean;canUpdate?:boolean}[]}

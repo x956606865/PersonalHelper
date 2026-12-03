@@ -131,3 +131,26 @@ test('ProjectGroupsHost + Client wire roundtrip matches Mock behavior and broadc
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('group shares survive legacy edits, validate direction and scope, and are revoked when a member leaves', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'rei-group-shares-'));
+  t.after(() => rm(dir, {recursive:true, force:true}));
+  const file = path.join(dir,'project-groups.json');
+  const input = {id:G1, name:'交易项目组', projectIds:[P1,P2], primaryProjectId:P1};
+  await writeFile(file, JSON.stringify({version:1,groups:[{...input,hiddenTabs:[],updatedAt:new Date().toISOString()}]}));
+  const store = new FileProjectGroupsStore(file);
+  assert.deepEqual((await store.list())[0]?.apiShares ?? [], []);
+  const share = {sourceProjectId:P1, consumerProjectId:P2, folderIds:[P3]};
+  const persisted = await store.update({...input, apiShares:[share]});
+  assert.equal(persisted.ok, true);
+  assert.deepEqual((await new FileProjectGroupsStore(file).list())[0]?.apiShares,[share]);
+  for (const apiShares of [[{...share,consumerProjectId:P1}],[{...share,sourceProjectId:P3}],
+    [{...share,folderIds:[]}],[share,share]]) {
+    assert.equal((await store.update({...input,apiShares})).ok,false);
+  }
+  await store.update({...input, name:'交易服务'});
+  assert.deepEqual((await store.list())[0]?.apiShares,[share]);
+  await store.update({...input, projectIds:[P1]});
+  await store.update(input);
+  assert.deepEqual((await store.list())[0]?.apiShares,[]);
+});

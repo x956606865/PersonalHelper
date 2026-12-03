@@ -9,6 +9,7 @@ import { newMilestoneId } from '../../contracts/milestones';
 import { documentCategoryLabels, newProjectDocumentId, type DocumentCategory } from '../../contracts/project-content';
 import { DocumentCategoryOptions, DocumentFilters, useDocumentFilters } from '../components/project-knowledge-docs';
 import { DocumentVersionHistory } from './document-version-history';
+import { ProjectDocumentImport } from './project-document-import';
 import { DocumentLinkedApis } from './project-knowledge-apis';
 import type { ContentOwner, ProjectDocument, ProjectDocumentSummary } from '../../contracts/project-content';
 import { newAttachmentId } from '../../contracts/task-notes';
@@ -723,12 +724,17 @@ function Documents({ projectId, zone }: { projectId: string; zone: string }) {
   const category = filters.category || undefined, module = filters.module.trim() || undefined;
   const [open, setOpen] = useState<string>();
   const [creating, setCreating] = useState(false);
+  const [importing, setImporting] = useState(false);
   const docs = useLive(() => api.projectContent.listDocuments({ projectId, query, scope: 'content', category, module, limit: 200 }), [(l) => api.projectContent.subscribe(l)], [projectId, query, category, module]);
   return <div className="columns">
     <section className="card-soft" style={{ flex: '1 1 280px', maxWidth: 360, minWidth: 0 }} aria-labelledby="h-doclist">
       <div className="card-head">
         <h2 id="h-doclist" className="card-title">文档<span className="count num">{docs.data?.items.length ?? ''}</span></h2>
-        <button type="button" className="btn btn-sm btn-ghost btn-icon" aria-label="新建文档" onClick={() => setCreating(true)}><Icon name="plus" /></button>
+        <div className="field-row">
+          {api.projectAgent && <button type="button" className="btn btn-sm btn-secondary" onClick={() => setImporting(true)}>
+            <Icon name="folderInput" size={14} />导入仓库文档</button>}
+          <button type="button" className="btn btn-sm btn-ghost btn-icon" aria-label="新建文档" onClick={() => setCreating(true)}><Icon name="plus" /></button>
+        </div>
       </div>
       <label className="search full" style={{ marginBottom: 8 }}><Icon name="search" /><input className="input" aria-label="搜索文档" placeholder="搜索标题或正文" maxLength={200} value={query} onChange={(e) => setQuery(e.target.value)} /></label>
       <DocumentFilters filters={filters} />
@@ -746,6 +752,7 @@ function Documents({ projectId, zone }: { projectId: string; zone: string }) {
       {open ? <DocumentView key={open} id={open} onDeleted={() => setOpen(undefined)} zone={zone} />
         : <div className="empty card"><Icon name="file" size={40} /><p>选一篇文档查看，或者新建一篇</p></div>}
     </div>
+    {importing && api.projectAgent && <ProjectDocumentImport projectId={projectId} client={api.projectAgent} onImported={docs.reload} onClose={() => setImporting(false)} />}
     {creating && <NameDialog title="新建文档" label="文档标题" confirm="创建" onClose={() => setCreating(false)}
       onSubmit={async (title) => { const r = await api.projectContent.createDocument({ id: newProjectDocumentId(), projectId, title, category, module }); if (r.ok) setOpen(r.value.id); return r; }} />}
   </div>;

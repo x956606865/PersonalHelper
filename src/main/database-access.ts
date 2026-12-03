@@ -1,3 +1,5 @@
+import {dirname} from 'node:path';
+import {setupMcpClient} from './mcp-client-setup';
 import {databaseProjectRules} from './database-project-rules';
 import {randomUUID} from 'node:crypto';
 import {once} from 'node:events';
@@ -101,7 +103,7 @@ export class DatabaseAccess {
   private endpoints(){return [...this.mcp.values(),...this.manual.values()];}
   private grantEndpoint(id:string){return this.manual.get(id)??[...this.mcp.values()].find(ep=>ep.leases.has(id));}
   private store:AccessStore;
-  constructor(file:string,private open:(owner:number,profile:string,session:string)=>Promise<AccessTarget>,private changed:(requestOwner?:number,requestId?:string)=>void,private metadata:(id:string)=>Promise<SharedDatabase>){
+  constructor(private file:string,private open:(owner:number,profile:string,session:string)=>Promise<AccessTarget>,private changed:(requestOwner?:number,requestId?:string)=>void,private metadata:(id:string)=>Promise<SharedDatabase>,private projectDirectory?:(id:string)=>Promise<string|undefined>){
     this.store=new AccessStore(file);
   }
   pendingApprovals(){
@@ -1042,14 +1044,20 @@ export class DatabaseAccess {
       this.restoreError=undefined;this.changed();
     }
     if(op.action==='start')await this.start(owner,op.profiles);
-    if(op.action==='stop'||op.action==='copyProjectRules'||op.action==='copyConfig'||op.action==='createCredential'||op.action==='setCredentialProfiles'||op.action==='disableCredential'||op.action==='shareDatabase'||op.action==='unshareDatabase'||op.action==='loadPolicies'){
+    if(op.action==='stop'||op.action==='copyProjectRules'||op.action==='copyConfig'||op.action==='setupClient'||op.action==='createCredential'||op.action==='setCredentialProfiles'||op.action==='disableCredential'||op.action==='shareDatabase'||op.action==='unshareDatabase'||op.action==='loadPolicies'){
       const gateway=this.gateway;
       if(!gateway?.listener || gateway.owner!==owner)throw new Error('请在启用本地 MCP 的窗口中操作。');
       if(op.action==='stop'){this.rememberRunning(gateway,false);await this.stopGateway();}
       if(op.action==='copyProjectRules')clipboard.writeText(databaseProjectRules);
-      if(op.action==='copyConfig'){
+      if(op.action==='copyConfig'||op.action==='setupClient'){
         const {url}=gateway.listener,token=this.store.credentialToken(op.credentialId??defaultMcpCredentialId);
-        clipboard.writeText(JSON.stringify({mcpServers:{'rei-database':{type:'http',url,headers:{Authorization:'Bearer '+token}}}},null,2));
+        const config=JSON.stringify({mcpServers:{'rei-database':{type:'http',url,headers:{Authorization:'Bearer '+token}}}},null,2);
+        if(op.action==='setupClient'){
+          const directory=await this.projectDirectory?.(op.projectId);
+          if(!directory)throw new Error('请先为所选项目绑定仓库目录。');
+          return {kind:'clientSetup',preview:await setupMcpClient(config,op.setup,{directory,userData:dirname(this.file)})};
+        }
+        clipboard.writeText(config);
       }
       if(op.action==='createCredential'||op.action==='setCredentialProfiles'){
         const profiles=op.profiles?Array.from(new Set(op.profiles)):null;

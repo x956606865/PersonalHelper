@@ -1,3 +1,4 @@
+import { importClassificationPrompt, type ClassificationRow } from './project-knowledge-classification';
 import type { RemoteShell } from './terminal-remote-shell';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
@@ -257,7 +258,7 @@ export class AiSettingsHost {
     return key;
   }
 
-  async request(action: AiAction, onText: (delta: AiDelta) => void, remote?:RemoteShell,paneTools?:Pick<import('./ai-repair-tools').CommandSession,'readPane'|'readJobs'|'hostReadings'|'historyReaders'>, logSnapshot?:ReturnType<import('./terminal-docker').PaneDocker['logEvidence']>, loadCommitContext?: () => Promise<GitCommitAiContext>): Promise<AiReply> {
+  async request(action: AiAction | {kind:'classifyDocuments'; requestId:string; rows:ClassificationRow[]}, onText: (delta: AiDelta) => void, remote?:RemoteShell,paneTools?:Pick<import('./ai-repair-tools').CommandSession,'readPane'|'readJobs'|'hostReadings'|'historyReaders'>, logSnapshot?:ReturnType<import('./terminal-docker').PaneDocker['logEvidence']>, loadCommitContext?: () => Promise<GitCommitAiContext>): Promise<AiReply> {
     if (action.kind === 'listCapabilityModels' || action.kind === 'listProviderModels') {
       const state = await this.load();
       let catalog:{models:string[]; imageModels:string[]};
@@ -320,7 +321,8 @@ export class AiSettingsHost {
     this.busy = true;
     const login = action.kind === 'signIn' ? new AbortController() : undefined;
     this.login = login;
-    const generating = action.kind === 'askServiceJournal' || action.kind === 'askPm2Log' || action.kind === 'askDockerLog' || action.kind === 'generateSample' || action.kind === 'generateCommitMessage' || action.kind === 'askBlock' || action.kind === 'repairBlock' || action.kind === 'draftCommand';
+    const automaticModel = action.kind === 'generateCommitMessage' || action.kind === 'classifyDocuments';
+    const generating = action.kind === 'askServiceJournal' || action.kind === 'askPm2Log' || action.kind === 'askDockerLog' || action.kind === 'generateSample' || automaticModel || action.kind === 'askBlock' || action.kind === 'repairBlock' || action.kind === 'draftCommand';
     const controller = generating ? new AbortController() : undefined;
     if (generating && controller) this.sample = { id: action.requestId, controller };
     try {
@@ -376,9 +378,11 @@ export class AiSettingsHost {
         case 'askBlock':
         case 'generateSample':
         case 'generateCommitMessage':
+        case 'classifyDocuments':
         case 'testProvider':
         case 'testChat': {
           let prompt: Parameters<typeof streamGeneration>[6];
+          if (action.kind === 'classifyDocuments') prompt = importClassificationPrompt(action.rows);
           if (action.kind === 'generateCommitMessage') {
             if (!loadCommitContext) throw new Error('无法读取仓库暂存区上下文。');
             const commitContext = await loadCommitContext();
@@ -417,7 +421,7 @@ export class AiSettingsHost {
           let base: string;
           let key: string | undefined;
           let presetModel: string | undefined;
-          if (action.kind === 'generateCommitMessage' && !chat) {
+          if (automaticModel && !chat) {
             const autoAccount =
               (data.activeClientId ? data.accounts.find(a => a.clientId === data.activeClientId && a.credentials) : undefined) ??
               data.accounts.find(a => a.credentials);
@@ -439,25 +443,25 @@ export class AiSettingsHost {
           } else if (manual.provider) {
             base = manual.provider.baseUrl;
             key = await this.manualKey(state, manual.provider);
-          } else if (action.kind === 'generateCommitMessage' && manual.decision) {
+          } else if (automaticModel && manual.decision) {
             base = manual.decision.provider === 'TypeSafe' ? 'https://api.typesafe.ai/v1' : 'https://api.openai.com/v1';
             key = manual.decision.key;
             presetModel = manual.decision.model;
           } else {
-            throw new Error(action.kind === 'generateCommitMessage' ? '请先在「设置 → AI 服务」登录账号或配置 API 密钥。' : '请先保存服务商。');
+            throw new Error(automaticModel ? '请先在「设置 → AI 服务」登录账号或配置 API 密钥。' : '请先保存服务商。');
           }
           if (!generating) return { settings: summary(state), ...await testModels(base, key, chat) };
-          const signal = action.kind === 'generateSample' || action.kind === 'generateCommitMessage'
-            ? AbortSignal.any([controller!.signal, AbortSignal.timeout(action.kind === 'generateCommitMessage' ? 45000 : 90000)])
+          const signal = action.kind === 'generateSample' || automaticModel
+            ? AbortSignal.any([controller!.signal, AbortSignal.timeout(automaticModel ? 45000 : 90000)])
             : controller!.signal;
           let evidence: Pick<AiReply, 'clarification' | 'accessedPaths' | 'projectFragments' | 'searches' | 'repairLog' | 'blockReads' | 'citations'> = {};
           try {
             const explicitModel = 'model' in action && action.model ? action.model : presetModel;
-            const catalog = explicitModel ? undefined : await testModels(base, key, chat, action.kind === 'generateCommitMessage' ? 'commit' : 'catalog');
+            const catalog = explicitModel ? undefined : await testModels(base, key, chat, automaticModel ? 'commit' : 'catalog');
             const model = explicitModel ?? catalog?.models[0];
             if (!model) throw new Error('当前服务没有可用模型。');
             const commitEffort: import('../contracts/ai').ReasoningEffort | undefined =
-              action.kind === 'generateCommitMessage'
+              automaticModel
                 ? catalog?.modelChoices.find(c => c.id === model)?.efforts.find(e => e === 'minimal' || e === 'low')
                 : undefined;
             signal.throwIfAborted();
@@ -474,7 +478,7 @@ export class AiSettingsHost {
               },
             } : undefined;
             const saved = manual.search;
-            const search = action.kind === 'generateCommitMessage' ? undefined : saved && prompt && {provider:saved.provider, key:async () => {
+            const search = automaticModel ? undefined : saved && prompt && {provider:saved.provider, key:async () => {
               const value = await this.manualKey(state,saved);
               if (!value) throw new Error('请在 AI 服务设置中填写搜索密钥。');
               return value;
@@ -482,7 +486,7 @@ export class AiSettingsHost {
             const effectiveEffort =
               action.kind === 'generateSample'
                 ? undefined
-                : action.kind === 'generateCommitMessage'
+                : automaticModel
                   ? commitEffort
                   : action.effort;
             evidence = await streamGeneration(model, base, chat, key, signal, text => onText({ requestId: action.requestId, text }), prompt, effectiveEffort, remote ? undefined : search, session,remote);

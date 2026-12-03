@@ -1,4 +1,6 @@
-import {useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {McpClientSetupDialog} from '../components/mcp-client-setup';
+import type {McpClientSetupInput} from '../../contracts/mcp-client-setup';
 import {defaultMcpCredentialId,tableKey,type McpConnectionState,type AccessClientSession,type AccessSessionIdentity,type AccessAction,type ScriptRun,type ScriptRunCard,type ScriptRunAudit,type AccessAudit,type AccessGrant,type AccessExtension,type ApprovedTable,type RequestedTable,type AccessReply,type AccessResult,type UpdateProposal} from '../../contracts/database-access';
 import type {DatabaseProfile} from '../../contracts/database';
 import {quoteShellArgument} from '../../contracts/terminal-shell-argument';
@@ -329,6 +331,14 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
   const [profiles,setProfiles]=useState<DatabaseProfile[]>([]),[selection,setSelection]=useState<string[]>();
   const [state,setState]=useState<Extract<AccessReply,{kind:'accessState'}>>(),[busy,setBusy]=useState(false);
   const [error,setError]=useState(''),[copied,setCopied]=useState<string>();
+  const [setupCredential,setSetupCredential]=useState<{id:string;name:string}>();
+  const setupClient=useCallback(async(setup:McpClientSetupInput,projectId?:string)=>{
+    if(!projectId)throw new Error('请选择目标项目。');
+    if(!setupCredential)throw new Error('请选择客户端凭据。');
+    const reply=await call({action:'setupClient',credentialId:setupCredential.id,projectId,setup});
+    if(reply.kind!=='clientSetup')throw new Error('未能读取客户端配置。');
+    return reply.preview;
+  },[setupCredential]);
   const [editingCredential,setEditingCredential]=useState<string>(),[confirmDisable,setConfirmDisable]=useState<string>();
   const [history,setHistory]=useState<{grant:AccessGrant;entries:AccessAudit[];scripts:ScriptRunAudit[]}>(),[result,setResult]=useState<{id:number;data:AccessResult}>();
   const [notice,setNotice]=useState('');
@@ -428,6 +438,7 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
             <tbody>{result.data.rows.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j}>{v??'NULL'}</td>)}</tr>)}</tbody></table></div>}
         </article>;
   }
+  if(setupCredential)return <McpClientSetupDialog projects={projects.data??[]} scope={'数据库 MCP · '+setupCredential.name} setup={setupClient} close={()=>setSetupCredential(undefined)}/>;
   return <Dialog wide title={history?(overview?'授权详情':'查询记录'):overview?'临时授权总览':draft?(reviewAccount?'创建审批更新连接':'创建临时只读连接'):manualProfile?'临时只读连接':'AI 数据库访问'} closeLabel="关闭" onClose={()=>{if(!busy)close();}}>
     {selectedGrant&&<div className="db-access-heading"><button className="btn btn-ghost btn-sm db-access-back" onClick={()=>setHistory(undefined)}>← 返回授权列表</button>
         <strong>{selectedGrant.purpose}</strong>{selectedGrant.credential&&<small><GrantClient grant={selectedGrant}/></small>}<small>{selectedGrant.connection} · {selectedGrant.database} · {label[selectedGrant.status]}{selectedGrant.status!=='released'&&' · '+date(selectedGrant.created)}</small></div>}
@@ -555,6 +566,7 @@ export function DatabaseAccessDialog({initial,target,manualProfile,overview=fals
             {editingCredential==='new'&&<CredentialForm options={credentialOptions} busy={busy} submit={act} cancel={()=>setEditingCredential(undefined)}/>}
             {state.credentials.map(c=><div className="db-mcp-credential" key={c.id} role="group" aria-label={c.name}>
               <div className="db-mcp-credential-row"><div className="db-credential-summary"><strong>{c.name}</strong>{c.enabled&&<small>{c.profiles===null?'沿用共享列表':'已指定 '+credentialOptions.filter(p=>c.profiles?.includes(p.id)).length+' 个数据库'}</small>}</div>{c.enabled?<div className="db-access-actions">
+                <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>setSetupCredential(c)}>连接 AI 客户端</button>
                 <button className="btn btn-secondary btn-sm" disabled={busy} onClick={()=>void act({action:'copyConfig',credentialId:c.id})}>{copied===c.id?'已复制配置':c.id===defaultMcpCredentialId?'复制客户端配置':'复制配置'}</button>
                 <button className="btn btn-secondary btn-sm" disabled={busy} title="复制可粘贴到 AGENTS.md 的 Markdown" onClick={()=>void act({action:'copyProjectRules',credentialId:c.id})}>{copied==='rules-'+c.id?'已复制规则':'复制项目规则'}</button>
                 <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>{setConfirmDisable(undefined);setEditingCredential(c.id);}}>设置范围</button>

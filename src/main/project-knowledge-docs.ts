@@ -13,6 +13,20 @@ import { attachmentNameSchema, markdownSchema } from '../contracts/task-notes';
 import { resolvedAttachmentSchema } from '../contracts/task-notes-wire';
 import { detectAttachmentMediaType } from '../core/attachment-content';
 
+import { knowledgeSourcePathSchema } from '../contracts/project-knowledge-import';
+import { knowledgeDocumentId } from './project-knowledge-import';
+
+const documentKey = { id: taskIdSchema.optional(), sourcePath: knowledgeSourcePathSchema.optional() };
+function resolveDocumentId(projectId: string, key: {id?: string; sourcePath?: string}) {
+  if (key.sourcePath === undefined) {
+    if (key.id) return key.id;
+    throw new Error('请提供文档 ID 或来源路径 sourcePath。');
+  }
+  const id = knowledgeDocumentId(projectId, key.sourcePath);
+  if (key.id && key.id !== id) throw new Error('文档 ID 与来源路径不一致。');
+  return id;
+}
+
 type DocumentOperation = 'projectContent.listDocuments' | 'projectContent.getDocument' | 'projectContent.updateDocument' |
   'projectContent.createDocument' | 'projectContent.importFile' | 'projectContent.resolveFile';
 type DocumentInvoke = (operation: DocumentOperation, input: unknown) => Promise<Result<unknown>>;
@@ -27,7 +41,18 @@ function writeReceipt(doc: ProjectDocument) {
     module: doc.module ?? '', revision: doc.revision };
 }
 
-export function registerKnowledgeDocs(server: McpServer, projectId: string, invoke: DocumentInvoke) {
+export async function readDocumentImage(projectId:string, id:string, attachmentId:string,
+  invoke:(operation:'projectContent.resolveFile',input:unknown)=>Promise<Result<unknown>>) {
+  const file = resolvedAttachmentSchema.parse(valueOf(await invoke('projectContent.resolveFile', { owner: { kind: 'document', id, projectId }, attachmentId })));
+  if (!['image/png', 'image/jpeg'].includes(file.attachment.mediaType) || file.attachment.byteLength > MAX_IMAGE_BYTES) {
+    throw new Error('仅支持 2 MiB 以内的 PNG 或 JPEG 图片。');
+  }
+  const bytes = await readFile(file.path).catch(() => { throw new Error('文档图片副本不可用。'); });
+  return { content: [{ type: 'image' as const, data: bytes.toString('base64'), mimeType: file.attachment.mediaType }] };
+}
+
+export function registerKnowledgeDocs(server: McpServer, projectId: string, invoke: DocumentInvoke,
+  recordMirror?: (sourcePath: string, markdown: string) => Promise<void>) {
   const get = (id: string) => invoke('projectContent.getDocument', { projectId, id });
   server.registerTool('search_documents', {
     description: 'Search this project by title, Markdown body and module. Use space-separated substring keywords, category and/or exact module. Omit query to browse. Returns summaries with snippets and a pagination cursor.',
@@ -40,43 +65,44 @@ export function registerKnowledgeDocs(server: McpServer, projectId: string, invo
   });
 
   server.registerTool('get_document', {
-    description: 'Read the current project document, including its Markdown, revision and attachment metadata. Use revision for subsequent writes.',
-    inputSchema: z.strictObject({ id: taskIdSchema }),
-  }, async ({ id }) => {
+    description: 'Read the current project document, by ID or by its repository-relative sourcePath under ai-wiki/, aiwiki/, doc/ or docs/, including Markdown, revision and attachments. Use revision for subsequent writes.',
+    inputSchema: z.strictObject(documentKey),
+  }, async key => {
+    const id = resolveDocumentId(projectId, key);
     const doc = projectDocumentSchema.parse(valueOf(await get(id)));
     return reply({ ...doc, category: doc.category ?? 'general' });
   });
 
   server.registerTool('save_document', {
-    description: 'Write a categorized Markdown document in this project. Search first. Create with a stable lowercase UUID v4 and expectedRevision 0. Update with the revision from get_document. Reuse the same ID and content on retry. Diagrams may use fenced Mermaid source or attachment image Markdown. If module is omitted, preserve its current value.',
-    inputSchema: z.strictObject({ id: taskIdSchema, expectedRevision: z.number().int().nonnegative(), title: organizationNameSchema,
+    description: 'Write a categorized Markdown document in this project. Search first. For repository documents provide sourcePath instead of a UUID to update the same document as the importer. For other documents use a stable lowercase UUID v4. Create with expectedRevision 0. Update with the revision from get_document. Reuse the same ID and content on retry. Diagrams may use fenced Mermaid source or attachment image Markdown. If module is omitted, preserve its current value.',
+    inputSchema: z.strictObject({ ...documentKey, expectedRevision: z.number().int().nonnegative(), title: organizationNameSchema,
       markdown: markdownSchema, category: documentCategorySchema, module: documentModuleSchema.optional() }),
-  }, async ({ id, expectedRevision, ...fields }) => {
+  }, async ({ id: explicitId, sourcePath, expectedRevision, ...fields }) => {
+    const id = resolveDocumentId(projectId, {id:explicitId, sourcePath});
+    const savedReply = async (doc: ProjectDocument) => {
+      if (sourcePath) await recordMirror?.(sourcePath, doc.markdown);
+      return reply(writeReceipt(doc));
+    };
     const lookup = await get(id);
     if (!lookup.ok && lookup.error.code !== 'DOCUMENT_NOT_FOUND') valueOf(lookup);
     if (!lookup.ok && expectedRevision === 0) {
       const created = await invoke('projectContent.createDocument', { source: 'mcp', projectId, id, ...fields });
-      if (created.ok) return reply(writeReceipt(projectDocumentSchema.parse(created.value)));
+      if (created.ok) return savedReply(projectDocumentSchema.parse(created.value));
       if (created.error.code !== 'DOCUMENT_ALREADY_EXISTS') valueOf(created);
     }
     const doc = projectDocumentSchema.parse(valueOf(lookup.ok ? lookup : await get(id)));
     if (doc.title === fields.title && doc.markdown === fields.markdown && (doc.category ?? 'general') === fields.category &&
-        (fields.module === undefined || (doc.module ?? '') === fields.module)) return reply(writeReceipt(doc));
+        (fields.module === undefined || (doc.module ?? '') === fields.module)) return savedReply(doc);
     if (expectedRevision !== doc.revision) throw new Error('DOCUMENT_CONFLICT 请重新读取文档并合并改动。');
     const saved = contentWriteSchema.parse(valueOf(await invoke('projectContent.updateDocument', { source: 'mcp', id, projectId, expectedRevision, changes: fields })));
-    return reply(writeReceipt(projectDocumentSchema.parse(saved.content)));
+    return savedReply(projectDocumentSchema.parse(saved.content));
   });
 
   server.registerTool('get_document_image', {
     description: 'Read a PNG or JPEG diagram attached to this project document (up to 2 MiB). Returns the image itself.',
     inputSchema: z.strictObject({ id: taskIdSchema, attachmentId: taskIdSchema }),
   }, async ({ id, attachmentId }) => {
-    const file = resolvedAttachmentSchema.parse(valueOf(await invoke('projectContent.resolveFile', { owner: { kind: 'document', id, projectId }, attachmentId })));
-    if (!['image/png', 'image/jpeg'].includes(file.attachment.mediaType) || file.attachment.byteLength > MAX_IMAGE_BYTES) {
-      throw new Error('仅支持 2 MiB 以内的 PNG 或 JPEG 图片。');
-    }
-    const bytes = await readFile(file.path).catch(() => { throw new Error('文档图片副本不可用。'); });
-    return { content: [{ type: 'image' as const, data: bytes.toString('base64'), mimeType: file.attachment.mediaType }] };
+    return readDocumentImage(projectId,id,attachmentId,invoke);
   });
 
   server.registerTool('attach_document_image', {

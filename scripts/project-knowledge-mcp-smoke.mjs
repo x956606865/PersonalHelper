@@ -124,6 +124,36 @@ try {
   assert.equal((await call(b,'search_documents',{})).items.length,0);
   await call(b,'get_document',{id:bug.id},true);
   await call(b,'save_document',{...bug,expectedRevision:updated.revision,markdown:'不同项目'},true);
+  const repository = path.join(profile,'dual-write-repo');
+  const sourcePath = 'ai-wiki/fix/分页.md';
+  const sourceFile = path.join(repository,sourcePath);
+  await mkdir(path.dirname(sourceFile),{recursive:true});
+  await writeFile(sourceFile,'# 分页\r\n与仓库同步的正文');
+  await app.evaluate(({dialog},directory)=>{
+    dialog.showOpenDialog=async()=>({canceled:false,filePaths:[directory]});
+  },repository);
+  await page.evaluate(async projectId=>{
+    const api=window.reiPanel;
+    const current=await api.projects.get({id:projectId});
+    const chosen=await api.projectDirectory.choose({projectId});
+    const bound=await api.projectDirectory.set({id:projectId,expectedRevision:current.value.revision,selectionId:chosen.value.selectionId});
+    if(!bound.ok) throw Error(bound.error.message);
+  },alpha);
+  const mirror = {sourcePath,title:'分页源文件',markdown:'# 分页\n与仓库同步的正文',category:'bugfix',expectedRevision:0};
+  const firstMirror = await call(a,'save_document',mirror);
+  assert.equal((await call(a,'get_document',{sourcePath})).id,firstMirror.id);
+  assert.equal((await call(a,'save_document',mirror)).revision,firstMirror.revision);
+  await writeFile(sourceFile,'只在仓库修订的正文');
+  const scan = await page.evaluate(id => window.reiPanel.projectAgent.previewImport(id),alpha);
+  const target = scan.rows.find(row=>row.path===sourcePath);
+  assert.equal(target.status,'update');
+  assert.equal(target.id,firstMirror.id);
+  const imported = await page.evaluate(({projectId,entry})=>window.reiPanel.projectAgent.applyImport(projectId,[entry]),
+    {projectId:alpha,entry:{path:sourcePath,token:target.token}});
+  assert.equal(imported.updated,1);
+  assert.equal((await call(a,'get_document',{sourcePath})).markdown,'只在仓库修订的正文');
+  await call(a,'save_document',{...mirror,id:bug.id},true);
+  await call(b,'get_document',{sourcePath},true);
   const saved = await call(a,'save_project_api',endpoint);
   assert.equal((await call(a,'save_project_api',endpoint)).changed,false);
   const current = await call(a,'get_project_api',{id:endpoint.id});

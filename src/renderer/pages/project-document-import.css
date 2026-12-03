@@ -1,0 +1,24 @@
+.dialog.wide:has(> .knowledge-import) { max-width: 820px; overflow: hidden; }
+.knowledge-import { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow: auto; padding: 3px; }
+.knowledge-import-tools, .knowledge-import-list-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.knowledge-import-tools .search { flex: 1 1 220px; min-width: 0; }
+.knowledge-import-tools .input { width: 100%; }
+.knowledge-import-list-head { margin-top: 8px; padding: 4px 10px; font-size: 13px; }
+.knowledge-import-list-head label { display: flex; align-items: center; gap: 10px; }
+.knowledge-import-list { display: grid; gap: 4px; min-height: 0; overflow: auto; list-style: none; margin: 0; padding: 3px; }
+.knowledge-import-row { padding: 10px; display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(80px, auto) auto; align-items: center; gap: 12px; border-radius: var(--radius-lg); font-size: 13px; }
+.knowledge-import-row.selected { background: var(--muted); }
+.knowledge-import-row:has(input:enabled) { cursor: pointer; }
+.knowledge-import input[type=checkbox] { accent-color: var(--primary); margin: 0; }
+.knowledge-import input[type=checkbox]:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.knowledge-import-file { display: grid; gap: 3px; min-width: 0; }
+.knowledge-import-file strong { font-weight: 550; overflow-wrap: anywhere; }
+.knowledge-import-file small, .knowledge-import-meta { color: var(--muted-foreground); overflow-wrap: anywhere; }
+.knowledge-import-meta { font-size: 12px; max-width: 13em; }
+.knowledge-import-receipt { display: grid; gap: 12px; padding: 14px; background: var(--muted); border-radius: var(--radius-lg); }
+.knowledge-import-receipt li { display: grid; gap: 3px; overflow-wrap: anywhere; margin-bottom: 8px; }
+@media (max-width: 650px) {
+  .knowledge-import-row { grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px; row-gap: 4px; }
+  .knowledge-import-row .badge { grid-column: 3; grid-row: 1; }
+  .knowledge-import-meta { grid-column: 2 / -1; max-width: none; }
+}

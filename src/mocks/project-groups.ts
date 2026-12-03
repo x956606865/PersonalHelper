@@ -1,5 +1,6 @@
 import {
   createProjectGroupSchema,
+  memberApiShares,
   deleteProjectGroupSchema,
   PROJECT_GROUP_LIMITS,
   reorderProjectGroupsSchema,
@@ -48,6 +49,7 @@ export function createMockProjectGroups(initial: readonly ProjectGroup[] = []): 
         projectIds: [...data.projectIds],
         primaryProjectId: data.primaryProjectId,
         hiddenTabs: [...data.hiddenTabs],
+        apiShares: data.apiShares ?? [],
         updatedAt: new Date().toISOString(),
       };
       groups = [...groups, created];
@@ -71,6 +73,7 @@ export function createMockProjectGroups(initial: readonly ProjectGroup[] = []): 
         projectIds: [...data.projectIds],
         primaryProjectId: data.primaryProjectId,
         hiddenTabs: [...data.hiddenTabs],
+        apiShares: data.apiShares ?? memberApiShares(groups[index]!.apiShares ?? [], data.projectIds),
         updatedAt: new Date().toISOString(),
       };
       groups = groups.map((g, idx) => (idx === index ? updated : g));

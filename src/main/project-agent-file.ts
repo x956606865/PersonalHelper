@@ -3,13 +3,15 @@ import { constants } from 'node:fs';
 import { access, chmod, link, lstat, open, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { databaseProjectRules } from './database-project-rules';
-import { projectAgentServerName, type ProjectAgentConnection, type ProjectAgentPreview } from '../contracts/project-agent';
+import { projectAgentServerName, type ProjectAgentConnection, type ProjectAgentPreview, type SharedApiSource } from '../contracts/project-agent';
 
 export interface ProjectAgentFileContext {
   directory: string;
   projectId: string;
   projectName: string;
   includeDatabase: boolean;
+  manageApis?: boolean;
+  sharedSources?: SharedApiSource[];
   connections?: ProjectAgentConnection[];
 }
 
@@ -26,11 +28,21 @@ function agentBlock(context: ProjectAgentFileContext, eol: string) {
     '',
     '当前项目 ' + JSON.stringify(context.projectName) + '，项目 ID 为 ' + context.projectId + '。使用已配置的项目 MCP ' + server + '。',
     '',
-    '1. 开发前用 search_documents、search_project_apis 查当前模块、路由和关键词。通过 get_document、get_project_api 阅读现行设计、接口约束和已知问题。',
-    '2. 确定新需求、设计或图例后，用 save_document 按类别和模块记入项目文档，同一主题沿用文档 ID 和最新版本。Mermaid 图保留源码。PNG/JPEG 用 attach_document_image 上传，把返回的 Markdown 写入文档，用 get_document_image 查看图像。',
-    '3. 新增接口或改变对外行为时，用 save_project_api 维护对应业务目录下的接口定义、用途、参数及兼容性约束。每次独立的接口变更或修复都新建一篇变更记录。同一次改动的重试或补充复用原文档，把它关联到所有受影响的接口，更新关联时保留已有记录。',
-    '4. 修复缺陷后记录现象、原因、修复和验证方式，并绑定相关接口。交付时列出已成功写入的文档与接口 ID。遇到版本冲突，重读后合并。MCP 不可用时说明待同步内容。',
+    context.manageApis === false ? '1. 本项目只维护文档。用 search_documents 和 get_document 查阅本项目资料。' : '1. 开发前用 search_documents、search_project_apis 查当前模块、路由和关键词。通过 get_document、get_project_api 阅读现行设计、接口约束和已知问题。',
+    '2. 双写项目资料。仓库已有 ai-wiki、aiwiki、doc 或 docs 约定时，先按原有目录、命名和模板创建或更新 Markdown，按仓库约定同步维护 INDEX.md，再把同一主题的完整内容写入工作台。没有现成目录约定时可直接使用工作台。',
+    '对仓库文档用相对仓库根的 sourcePath 调用 get_document 和 save_document，沿用同一文档 ID，更新前读取最新版本。发现工作台有独立修改时先核对并合并两侧内容。交付时同时给出仓库路径和工作台文档 ID，一侧失败就列出待补写的一侧。',
+    '3. 确定新需求、设计或图例后，用 save_document 按类别和模块记入项目文档，同一主题沿用文档 ID 和最新版本。Mermaid 图保留源码。PNG/JPEG 用 attach_document_image 上传，把返回的 Markdown 写入文档，用 get_document_image 查看图像。',
+    context.manageApis === false ? '4. 在本项目文档记录联调问题及验证方式，交付时列出已写入的本项目文档 ID。' : '4. 新增接口或改变对外行为时，用 save_project_api 维护对应业务目录下的接口定义、用途、参数及兼容性约束。每次独立的接口变更或修复都新建一篇变更记录。同一次改动的重试或补充复用原文档，把它关联到所有受影响的接口，更新关联时保留已有记录。',
+    ...(context.manageApis === false ? [] : ['5. 修复缺陷后记录现象、原因、修复和验证方式，并绑定相关接口。交付时列出已成功写入的文档与接口 ID。遇到版本冲突，重读后合并。MCP 不可用时说明待同步内容。']),
   ];
+  if (context.sharedSources?.length) {
+    lines.push('', '### 只读共享接口', '',
+      '以下项目授权本仓库读取接口及其关联资料。开发前用 list_shared_api_sources 确认实时授权。');
+    for (const source of context.sharedSources) {
+      lines.push('- ' + JSON.stringify({sourceProjectId:source.projectId, name:source.name, folders:source.folders ?? '全部接口'}));
+    }
+    lines.push('用 search_shared_apis 查找接口，get_shared_api 查用途和约束。用 get_shared_api_document 阅读接口关联的完整变更或修复记录，图例用 get_shared_api_image。联调记录写回本仓库及本项目文档。共享方维护接口变更，数据库访问须另行授权。');
+  }
   if (context.includeDatabase) {
     lines.push('', ...databaseProjectRules.trimEnd().split('\n'), '',
       '调用 rei-database 的 list_connections，按项目过滤 ' + JSON.stringify({ projectId: context.projectId }) + '。');

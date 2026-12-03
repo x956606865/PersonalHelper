@@ -37,3 +37,5 @@
 .project-agent-credential-picker { display: grid; gap: 4px; }
 .project-agent-credential-result { flex: 1 1 200px; display: grid; gap: 3px; overflow-wrap: anywhere; max-height: 100px; overflow: auto; }
 .project-agent-credential-result strong { font-weight: 600; }
+
+.project-agent-shared { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: 13px; overflow-wrap: anywhere; }

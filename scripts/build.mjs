@@ -44,6 +44,7 @@ await Promise.all([
     loader: { '.jpg': 'file', '.png': 'dataurl', '.svg': 'dataurl' }, assetNames: 'felt',
     define: { 'process.env.NODE_ENV': '"production"' },
   }),
+  mkdir('dist/main',{recursive:true}).then(()=>copyFile('src/main/mcp-repository-bridge.cjs','dist/main/mcp-repository-bridge.cjs')),
   copyFile('src/web/index.html', 'dist/web/index.html'),
   // These packages are embedded in the MCP and SQL bundles, including in dist-only updates.
   ...['@xmldom/xmldom/LICENSE','parse5/LICENSE','entities/LICENSE','@hono/node-server/LICENSE','ajv/LICENSE','ajv-formats/LICENSE','content-type/LICENSE',
@@ -51,6 +52,8 @@ await Promise.all([
     'moo/LICENSE','nearley/LICENSE.txt','zod/LICENSE','zod-to-json-schema/LICENSE'].map(file=>
     copyFile('node_modules/'+file,'dist/third-party/'+path.dirname(file).replace(/^@/,'').replace('/','-')+'-LICENSE')),
   copyFile('node_modules/@modelcontextprotocol/sdk/LICENSE', 'dist/third-party/mcp-sdk-LICENSE'),
+  copyFile('node_modules/smol-toml/LICENSE', 'dist/third-party/smol-toml-LICENSE'),
+  copyFile('node_modules/jsonc-parser/LICENSE.md', 'dist/third-party/jsonc-parser-LICENSE'),
   copyFile('node_modules/diff/LICENSE', 'dist/third-party/diff-LICENSE'),
   copyFile('build/licenses/pg-gateway-LICENSE', 'dist/third-party/pg-gateway-LICENSE'),
   copyFile('build/licenses/pgsql-ast-parser-LICENSE', 'dist/third-party/pgsql-ast-parser-LICENSE'),

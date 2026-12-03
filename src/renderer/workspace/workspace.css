@@ -679,3 +679,24 @@
   font-size: 11px;
   color: var(--muted-foreground);
 }
+
+.dialog.wide:has(> .ws-group-form) { display: flex; flex-direction: column; overflow: hidden; }
+.ws-group-sections { display: flex; gap: 6px; margin: 0 0 14px; }
+.ws-group-sections .chip[aria-pressed=true] { background: var(--accent); font-weight: 600; }
+.ws-group-form { min-height: 0; }
+.ws-share-settings { display: grid; gap: 12px; padding: 2px; }
+.ws-share-head { display: flex; justify-content: flex-end; }
+.ws-share-rule { display: grid; gap: 12px; padding: 14px; margin: 0; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.ws-share-fields { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; align-items: end; gap: 10px; }
+.ws-share-rule .field { font-size: 12px; min-width: 0; }
+.ws-share-rule .select { width: 100%; }
+.ws-share-scope { max-width: 300px; }
+.ws-share-folders { display: grid; gap: 4px; max-height: 160px; overflow: auto; padding: 3px; }
+.ws-share-folders label { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--radius-md); overflow-wrap: anywhere; }
+.ws-share-folders label:has(input:checked) { background: var(--muted); }
+.ws-share-folders input { accent-color: var(--primary); }
+.ws-group-sections button:focus-visible, .ws-share-rule :is(button,input,select):focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+@media (max-width: 620px) {
+  .ws-share-fields { grid-template-columns: 1fr 1fr; }
+  .ws-share-fields .btn { grid-column: 1/-1; justify-self: end; }
+}

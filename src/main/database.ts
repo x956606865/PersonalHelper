@@ -47,7 +47,7 @@ export class DatabaseHost {
   private access:DatabaseAccess;
   constructor(private root:string,private disconnected:(owner:number,session:string)=>void,
     private authorizeSshFiles:(owner:number,host:SshHost)=>Promise<void>,
-    private storeSshKeys:(owner:number,host:SshHost)=>Promise<SshHost>, accessChanged:(owner?:number,requestId?:string)=>void, projectName:(id:string)=>Promise<string>) {
+    private storeSshKeys:(owner:number,host:SshHost)=>Promise<SshHost>, accessChanged:(owner?:number,requestId?:string)=>void, projectName:(id:string)=>Promise<string>, projectDirectory?:(id:string)=>Promise<string|undefined>) {
     this.access=new DatabaseAccess(join(root,'database-agent-access.sqlite'),async(owner,id,session)=>{
       const profile=await this.load(id);if(!profile)throw new Error('连接已删除。');
       await this.open(owner,session,async()=>({profile,password:await this.password(profile)}),true);
@@ -59,7 +59,7 @@ export class DatabaseHost {
       const profile=await this.load(id);if(!profile)throw new Error('数据库连接已删除。');
       return {connectionId:id,name:profile.name,database:profile.database,projectId:profile.projectId,
         projectName:profile.projectId?await projectName(profile.projectId):undefined,access:profile.aiReadonlyAccount?'account':'scoped'};
-    });
+    },projectDirectory);
     this.directory=join(root,'database-connections');
     this.history=new DatabaseHistory(join(root,'database-history.sqlite'));
     this.passwords=new SshPasswords(join(root,'ssh-credentials'));

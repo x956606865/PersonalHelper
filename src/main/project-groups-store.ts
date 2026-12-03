@@ -1,5 +1,6 @@
 import {
   createProjectGroupSchema,
+  memberApiShares,
   deleteProjectGroupSchema,
   PROJECT_GROUP_LIMITS,
   projectGroupsFileSchema,
@@ -65,6 +66,7 @@ export class FileProjectGroupsStore implements ProjectGroupsStore {
         projectIds: [...data.projectIds],
         primaryProjectId: data.primaryProjectId,
         hiddenTabs: [...data.hiddenTabs],
+        apiShares: data.apiShares ?? [],
         updatedAt: new Date().toISOString(),
       };
       const next = [...current, created];
@@ -91,6 +93,7 @@ export class FileProjectGroupsStore implements ProjectGroupsStore {
         projectIds: [...data.projectIds],
         primaryProjectId: data.primaryProjectId,
         hiddenTabs: [...data.hiddenTabs],
+        apiShares: data.apiShares ?? memberApiShares(current[index]!.apiShares ?? [], data.projectIds),
         updatedAt: new Date().toISOString(),
       };
       const next = current.slice();

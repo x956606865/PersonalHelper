@@ -1,3 +1,4 @@
+import {classifyImport} from './project-knowledge-classification';
 import {registerRss, type RssHost} from './rss';
 import {registerHttpIpc} from './http-ipc';
 import {registerProjectAgent} from './project-agent-ipc';
@@ -191,7 +192,7 @@ const database=new DatabaseHost(userData,(owner,session)=>{
   const project=await core?.request('projects.get',{id});
   if(!project?.ok || !('name' in project.value))throw new Error('无法读取数据库连接的所属项目。');
   return String(project.value.name);
-});
+},id => projectDirectoryHost?.startingPoint(id) ?? Promise.resolve(undefined));
 const databaseNotices=new Map<string,Notification>();
 function syncDatabaseNotices(){
   const pending=database.pendingApprovals();
@@ -763,7 +764,11 @@ if (!app.requestSingleInstanceLock()) {
     }
     // PROJECT-R32: dialogs opened from a project start at its home directory when it still exists.
     const startAt = (projectId: string | undefined) => projectDirectoryHost!.startingPoint(projectId);
+    const groupStore = new FileProjectGroupsStore(path.join(userData, 'project-groups.json'));
     projectAgent = registerProjectAgent(userData,{
+      inboundShares: async id => (await groupStore.list()).flatMap(group => (group.apiShares ?? []).filter(
+        share => share.consumerProjectId === id && group.projectIds.includes(id) && group.projectIds.includes(share.sourceProjectId))),
+      suggestImport: input => classifyImport(aiSettings,input),
       request:(op,input)=>core!.request(op,input), directory:startAt, http:knowledgeHttp,
       verify:(event,args,count)=>{
         const window=verifySender(event,args,count);
@@ -1333,7 +1338,7 @@ if (!app.requestSingleInstanceLock()) {
       });
     }
     const projectGroupsHost = new ProjectGroupsHost({
-      store: new FileProjectGroupsStore(path.join(userData, 'project-groups.json')),
+      store: groupStore,
       broadcast: (channel, payload) => {
         for (const window of windows.keys()) if (trusted(window)) window.webContents.send(channel, payload);
       },

@@ -42,6 +42,8 @@ export async function verifyAgentFileDialog(page, { directory, projectId, connec
   await dialog.waitFor({ state: 'hidden' });
   const created = await readFile(file, 'utf8');
   assert.ok(created.includes('save_document'));
+  assert.match(created, /双写项目资料.*INDEX\.md.*工作台/);
+  assert.ok(created.includes('sourcePath'));
   assert.ok(!created.includes('rei-database'));
   const accessScope = operation => page.evaluate(op => window.reiPanel.database.request({kind:'agentAccess', operation:op}),operation);
   await accessScope({action:'start',profiles:connections.map(c => c.id)});
@@ -128,6 +130,39 @@ export async function verifyAgentFileDialog(page, { directory, projectId, connec
   await accessScope({action:'stop'});
 }
 
+async function verifySharedRules(page, directory, consumer, source) {
+  await page.evaluate(async ({consumer,source}) => {
+    const folder = await window.reiPanel.httpForProject(source).createFolder(null,'订单查询');
+    const result = await window.reiPanel.projectGroups.create({id:crypto.randomUUID(),name:'商城交付',
+      primaryProjectId:source,projectIds:[source,consumer],apiShares:[{sourceProjectId:source,
+        consumerProjectId:consumer,folderIds:[folder.id]}]});
+    if (!result.ok) throw Error(result.error.message);
+  },{source,consumer});
+  const open = page.getByRole('button',{name:'注入项目 Agent',exact:true});
+  await open.click();
+  const dialog = page.getByRole('dialog',{name:'注入项目 Agent'});
+  const selector = dialog.getByRole('combobox',{name:'注入内容'});
+  await selector.selectOption('documents');
+  await dialog.getByText('库存服务 · 订单查询',{exact:true}).waitFor();
+  const diff = dialog.getByRole('region',{name:'代码差异 AGENTS.md'});
+  await diff.getByText(/search_shared_apis/).first().waitFor();
+  await selector.focus();
+  const evidence = path.resolve('docs/plans/assets/project-group-sharing');
+  await mkdir(evidence,{recursive:true});
+  await dialog.screenshot({path:path.join(evidence,'frontend-rules.png'),animations:'disabled'});
+  await dialog.getByRole('button',{name:'确认写入'}).click();
+  await dialog.waitFor({state:'hidden'});
+  const rules = await readFile(path.join(directory,'AGENTS.md'),'utf8');
+  assert.match(rules,/get_shared_api_document/);
+  assert.ok(rules.includes(source));
+  assert.doesNotMatch(rules,/save_project_api|request_script_run/);
+  await open.click();
+  await page.waitForFunction(() => document.querySelector('#agent-rules-scope')?.value === 'documents');
+  await dialog.getByText('当前项目规则已是最新。').waitFor();
+  assert.ok(await dialog.getByRole('button',{name:'确认写入'}).isDisabled());
+  await dialog.getByRole('button',{name:'取消'}).click();
+}
+
 async function main() {
   const parent = await mkdtemp(path.join(tmpdir(), 'rei-agent-file-'));
   const directory = path.join(parent, '订单服务');
@@ -186,7 +221,15 @@ async function main() {
     assert.ok(validClientConfig);
     await assert.rejects(page.evaluate(({projectId,id}) => window.reiPanel.projectAgent.preview(projectId,{includeDatabase:true,connectionIds:[id]}),
       {projectId,id:connections[3].id}),/重新选择/);
-    if (fixture) await verifyDatabaseRouting(page,app,directory,projectId,connections);
+    await verifySharedRules(page,directory,projectId,connections[3].projectId);
+    if (fixture) {
+      await page.evaluate(async ({projectId,connectionIds}) => {
+        const agent = window.reiPanel.projectAgent, options = {includeDatabase:true,connectionIds};
+        const preview = await agent.preview(projectId,options);
+        await agent.apply(projectId,options,preview.hash);
+      },{projectId,connectionIds:connections.slice(0,2).map(connection=>connection.id)});
+      await verifyDatabaseRouting(page,app,directory,projectId,connections);
+    }
     assert.deepEqual(errors, []);
     console.log('PASS project AGENTS.md injection, MCP controls, scope selection, stale preview and narrow/wide layouts:', shots);
   } finally {

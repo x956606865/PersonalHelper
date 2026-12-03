@@ -16,13 +16,14 @@ export class ProjectAgentMcp {
   private address = '';
   private changes: Promise<unknown> = Promise.resolve();
 
-  constructor(private file: string, private register: (server: McpServer, projectId: string) => void) {}
+  constructor(private file: string, private register: (server: McpServer, projectId: string, manageApis: boolean) => Promise<void> | void) {}
 
   private db() {
     if (!this.store) {
       closeSync(openSync(this.file, 'a', 0o600));
       this.store = new Database(this.file);
       this.store.exec(`CREATE TABLE IF NOT EXISTS credentials(project_id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, secret BLOB NOT NULL);
+        CREATE TABLE IF NOT EXISTS document_only(project_id TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS endpoint(id INTEGER PRIMARY KEY CHECK(id=1), port INTEGER NOT NULL);`);
     }
     return this.store;
@@ -51,7 +52,7 @@ export class ProjectAgentMcp {
       const transport = new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
       res.once('close', () => { void mcp.close().catch(() => {}); });
       try {
-        this.register(mcp, grant.project_id);
+        await this.register(mcp, grant.project_id, this.managesApis(grant.project_id));
         await mcp.connect(transport);
         await transport.handleRequest(req, res);
       } catch {
@@ -76,6 +77,14 @@ export class ProjectAgentMcp {
     return this.change(async () => {
       if (existsSync(this.file) && this.db().prepare('SELECT 1 FROM credentials LIMIT 1').get()) await this.listen();
     });
+  }
+  managesApis(projectId: string) {
+    return !existsSync(this.file) || !this.db().prepare('SELECT 1 FROM document_only WHERE project_id=?').get(projectId);
+  }
+  setApiManagement(projectId: string, enabled: boolean) {
+    if (enabled === this.managesApis(projectId)) return;
+    this.db().prepare(enabled ? 'DELETE FROM document_only WHERE project_id=?' :
+      'INSERT OR IGNORE INTO document_only(project_id) VALUES(?)').run(projectId);
   }
   enabled(projectId: string) {
     return Boolean(this.http && this.db().prepare('SELECT 1 FROM credentials WHERE project_id=?').get(projectId));
