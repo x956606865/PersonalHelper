@@ -30,7 +30,7 @@ export async function verifyLayout(page){
     const empty=panel.getByText('当前 Schema 没有可读表。');
     aligned(await textStart(empty),await left(empty)+16);
     if(width===960)await shot('empty-narrow');
-    await schema.selectOption('ops');await button('Service checks').click();
+    await schema.selectOption('ops');await button('Service checks').dblclick();
     await button('数据').click();await button('筛选').click();
     await panel.getByLabel('筛选值').fill('42');await button('应用').click();
     await page.getByText('第 1–1 行').waitFor();
@@ -68,7 +68,7 @@ export async function verifyLayout(page){
     if(width===960)await shot('stats-narrow');
     await button('编辑连接').click();await dialog.getByRole('combobox',{name:/^SSH 主机/}).waitFor();await fits(dialog);
     await dialog.getByRole('button',{name:'取消'}).click();
-    await button('表浏览').click();await button('Service checks').click();
+    await button('表浏览').click();await button('Service checks').dblclick();
     await fits(page.locator('.db-page'));
     console.log('PASS: '+width+'px database layout, status insets, table gutters, DDL spacing, SQL and connection dialogs');
   }

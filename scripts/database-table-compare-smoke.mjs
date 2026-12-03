@@ -12,7 +12,7 @@ export async function verifyComparison(page,psql,local,remote){
   const shots=path.resolve('docs/plans/assets/database-postgres/table-compare');
   await mkdir(shots,{recursive:true});
   const button=name=>page.getByRole('button',{name,exact:true});
-  await button('本机开发库').click();await button('deployments').click();
+  await button('本机开发库').click();await button('deployments').dblclick();
   await button('DDL 与索引').click();await button('对比表结构').click();
   const dialog=page.getByRole('dialog',{name:'对比表结构'});
   const left=dialog.getByRole('region',{name:'当前连接',exact:true});

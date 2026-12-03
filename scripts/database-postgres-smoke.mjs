@@ -163,9 +163,9 @@ async function preview(label,marker){
   const area=page.getByRole('region',{name:'当前数据库连接'});
   await area.getByRole('heading',{name:label,exact:true}).waitFor();await area.getByText(database,{exact:true}).waitFor();
   await area.getByRole('button',{name:'表浏览',exact:true}).click();
-  await area.getByRole('button',{name:'Service checks',exact:true}).click();
+  await area.getByRole('button',{name:'Service checks',exact:true}).dblclick();
   const rows=area.getByRole('table',{name:'数据预览'}).locator('tbody tr');
-  await rows.first().getByText(marker,{exact:true}).waitFor();assert.equal(await rows.count(),50);
+  await rows.first().getByText(marker,{exact:true}).waitFor();assert.equal(await rows.count(),10);
   assert.ok((await rows.locator('td:nth-child(2)').allTextContents()).every(v=>v===marker));
   assert.equal(await rows.first().locator('td').nth(2).innerText(),'NULL');
 }
@@ -224,7 +224,7 @@ try{
   await save(remoteName,'db-internal','5432',true);await preview(remoteName,'REMOTE');
   await page.getByRole('button',{name:'下一页'}).click();
   const rows=()=>page.getByRole('table',{name:'数据预览'}).locator('tbody tr');
-  await rows().first().getByText('51',{exact:true}).waitFor();assert.equal(await rows().count(),3);
+  await rows().first().getByText('11',{exact:true}).waitFor();assert.equal(await rows().count(),10);
   if(projectBinding)await projectBinding.rebind(page,()=>psql(remote,"SELECT pid FROM pg_stat_activity WHERE application_name='reiPanel database browser' ORDER BY pid"));
   await page.locator('.db-page').screenshot({path:path.join(shots,'remote.png')});
   await page.getByRole('button',{name:'列结构',exact:true}).click();
@@ -381,7 +381,7 @@ try{
   if(metadata)await (await import('./database-schema-smoke.mjs')).verifyOffline(page);
   await page.locator('.db-page').screenshot({path:path.join(shots,'disconnect.png')});
   await switchTo(localName,localProject);await preview(localName,'LOCAL');
-  await page.getByRole('button',{name:'下一页'}).click();await rows().first().getByText('51',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'下一页'}).click();await rows().first().getByText('11',{exact:true}).waitFor();
   await page.locator('.db-page').screenshot({path:path.join(shots,'local.png')});
   if(statementStats){
     const unloaded=container('unloaded',['-p','127.0.0.1::5432','-e','POSTGRES_PASSWORD='+randomUUID(),'-e','POSTGRES_DB='+database,'postgres:17-alpine']);

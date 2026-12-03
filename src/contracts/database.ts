@@ -31,7 +31,7 @@ export const dbRequest=z.discriminatedUnion('kind',[
   z.object({kind:z.enum(['save','test']),profile:databaseProfile,password:secret}),
   z.object({kind:z.literal('open'),id:z.uuid(),session:z.uuid()}),
   z.object({kind:z.literal('close'),session:z.uuid()}),
-  z.object({kind:z.literal('sql'),...sqlRun,limit:z.union([z.literal(50),z.literal(100),z.literal(500)])}),
+  z.object({kind:z.literal('sql'),...sqlRun,limit:z.union([z.literal(10),z.literal(50),z.literal(100),z.literal(500)])}),
   z.object({kind:z.literal('explain'),...sqlRun,values:z.array(filterValue).optional()}),
   z.object({kind:z.literal('sqlHistory'),session:z.uuid(),search:z.string().max(1024),from:z.number().int().optional(),
     until:z.number().int().optional(),page:z.number().int().nonnegative()}),
@@ -47,7 +47,7 @@ export const dbRequest=z.discriminatedUnion('kind',[
   z.object({kind:z.literal('table'),session:z.uuid(),schema:text,table:text,page:z.number().int().min(0).max(10000000),filter:tableFilter.optional(),sort:tableSort.optional()}),
 ]);
 export type DbRequest=z.infer<typeof dbRequest>;
-export const dbPageSize=50;
+export const dbPageSize=10;
 export const databaseSessionPasswordRequired='连接已保存，请输入数据库密码以重新连接。';
 export interface DbColumn {name:string;type:string;nullable:boolean;primary:boolean}
 const foreignKey=z.object({name:z.string(),schema:z.string(),table:z.string(),

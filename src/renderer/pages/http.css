@@ -663,7 +663,7 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-env-editor>header {margin-bottom:26px}
 .http-env-editor>header>.http-env-badge {width:30px;height:30px}
 .http-env-editor .input.http-env-name {flex:1;min-width:0;font-size:16px;font-weight:600;border-color:transparent;background:transparent}
-.http-env-editor .input.http-env-name:hover {border-color:var(--border)}
+.http-env-editor .input.http-env-name:hover:not(:focus) {border-color:var(--border)}
 .http-env-actions {gap:2px}
 .http-env-section {display:grid;gap:9px;margin:0 0 22px}
 .http-env-table {border:1px solid var(--border);border-radius:8px;overflow:hidden}
@@ -671,7 +671,7 @@ textarea.http-paste-input {min-height:94px;display:block}
 .http-env-row:last-child {border-bottom:0}
 .http-env-row input[type=checkbox] {justify-self:center;accent-color:var(--primary)}
 .http-env-row .input {height:30px;min-width:0;width:100%;background:transparent;border-color:transparent;box-shadow:none}
-.http-env-row .input:hover {border-color:var(--border)}
+.http-env-row .input:hover:not(:focus) {border-color:var(--border)}
 .http-env-row .input:focus,.http-env-editor .input.http-env-name:focus {border-color:var(--field-focus-border)}
 .http-env-labels {background:var(--http-surface);padding-block:8px;color:var(--muted-foreground);font-size:12px}
 .http-env-labels>span {padding-left:9px}

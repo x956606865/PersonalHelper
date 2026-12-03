@@ -567,6 +567,7 @@ describe('Tables UI components: multi-level hierarchy, board, drawer, CSP, and n
     const overText = '字'.repeat(4020);
     const html = renderToStaticMarkup(
       <LongTextEditorDialog
+        onOpenLink={() => {}}
         request={{
           rowId: newTableEntityId(),
           target: newTableEntityId(),

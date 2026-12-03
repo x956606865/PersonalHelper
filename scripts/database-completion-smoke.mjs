@@ -57,7 +57,7 @@ export async function verifyCompletion(page,psql,local,remote){
 
   psql(remote,'ALTER TABLE ops.deployments ADD COLUMN "release tag" text');
   await open('远端预发布库');await button('表浏览').click();await button('刷新 Schema 结构').click();
-  await button('deployments').click();await button('列结构').click();
+  await button('deployments').dblclick();await button('列结构').click();
   await page.getByRole('table',{name:'列结构'}).getByRole('cell',{name:'release tag',exact:true}).waitFor();
   await button('SQL 查询').click();await editor.fill(tableDraft+'deployments'+condition+'re');
   await option('release tag').waitFor();await editor.press('l');await editor.press('Tab');

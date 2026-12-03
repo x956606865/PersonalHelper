@@ -32,7 +32,7 @@ export async function rebind(page,backendPids){
   await dialog.screenshot({path:path.join(assets,'edit.png')});
   await dialog.getByRole('button',{name:'保存连接'}).click();
   await page.locator('.db-identity').getByText('库存平台',{exact:true}).waitFor();
-  await page.getByRole('table',{name:'数据预览'}).locator('tbody tr').first().getByText('51',{exact:true}).waitFor();
+  await page.getByRole('table',{name:'数据预览'}).locator('tbody tr').first().getByText('11',{exact:true}).waitFor();
   assert.equal(backendPids(),before);
   await page.locator('.db-browser').screenshot({path:path.join(assets,'connection.png')});
   console.log('PASS: reassigned SSH connection on page two, retained PostgreSQL backend PID',before);

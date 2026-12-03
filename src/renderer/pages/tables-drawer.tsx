@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
 import type { TableColumn, TableCommand, TableDocument, TableRow } from '../../contracts/tables';
 import { evaluateFormulaForRow } from '../../core/tables-formula';
-import { Icon } from '../components/icon';
+import { Icon, type IconName } from '../components/icon';
 import { Dialog } from '../components/ui';
 import { RichMarkdownEditor, type MarkdownEditorHandle } from '../components/rich-markdown-editor';
-import { MarkdownReadingField } from '../components/rich-markdown-view';
+import { MarkdownReadingField, RichMarkdownView } from '../components/rich-markdown-view';
 import { dismissTableSurface } from './tables-motion';
 import { CellDisplay, CellInlineEditor } from './tables-cell';
 
@@ -20,7 +19,6 @@ export interface LongTextModalRequest {
 export function TablesDrawer({
   doc,
   row,
-  databaseRecord,
   editingFieldId,
   onEditField,
   onClose,
@@ -32,7 +30,6 @@ export function TablesDrawer({
 }: {
   doc: TableDocument;
   row: TableRow;
-  databaseRecord?: ReactNode;
   editingFieldId?: string;
   onEditField: (id?: string) => void;
   onClose: () => void;
@@ -49,7 +46,7 @@ export function TablesDrawer({
   const dismiss = () => dismissTableSurface(panel.current, onClose);
   const [titleDraft, setTitleDraft] = useState(row.title);
   const [noteDraft, setNoteDraft] = useState(row.note);
-  const [noteMode, setNoteMode] = useState<'edit' | 'preview'>(() => (row.note.trim() ? 'preview' : 'edit'));
+  const [noteMode, setNoteMode] = useState<'edit' | 'preview'>('preview');
   const [newSubTitle, setNewSubTitle] = useState('');
 
   useEffect(() => {
@@ -158,10 +155,7 @@ export function TablesDrawer({
           />
         </div>
 
-        {databaseRecord}
-
         <section className="tbl-drawer-section" aria-label="字段属性">
-          <h3 className="tbl-drawer-section-title">字段属性</h3>
           <div className="tbl-drawer-fields">
             {doc.columns.map((col) => (
               <DrawerFieldRow
@@ -222,52 +216,22 @@ export function TablesDrawer({
 
         <section className="tbl-drawer-section" aria-label="备注笔记">
           <div className="tbl-drawer-sec-head">
-            <h3 className="tbl-drawer-section-title">详细备注（Markdown）</h3>
-            <div className="field-row">
-              {onOpenLongText && (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-xs subtle"
-                  data-hint="展开宽屏阅读与撰写窗口"
-                  onClick={() => {
-                    commitNote(noteDraft);
-                    onOpenLongText({
-                      rowId: row.id,
-                      target: 'note',
-                      fieldLabel: '详细备注（Markdown）',
-                      rowTitle: row.title,
-                      initialValue: noteDraft,
-                    });
-                  }}
-                >
-                  <Icon name="resize" size={12} />
-                  <span>沉浸编辑</span>
-                </button>
-              )}
-              <div className="segmented tbl-mini-seg" role="group" aria-label="备注显示模式">
-                <button
-                  type="button"
-                  aria-pressed={noteMode === 'edit'}
-                  onClick={() => setNoteMode('edit')}
-                >
-                  编辑
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={noteMode === 'preview'}
-                  onClick={() => {
-                    commitNote(noteDraft);
-                    setNoteMode('preview');
-                  }}
-                >
-                  预览
-                </button>
-              </div>
+            <h3 className="tbl-drawer-section-title">详细备注</h3>
+            <div className="tbl-note-tools">
+              <button type="button" className="btn btn-ghost btn-icon btn-sm" title="预览" aria-label="预览备注"
+                aria-pressed={noteMode==='preview'} onClick={()=>{commitNote(noteDraft);setNoteMode('preview');}}>
+                <Icon name="eye" size={16}/>
+              </button>
+              {onOpenLongText && <button type="button" className="btn btn-ghost btn-icon btn-sm" title="沉浸编辑" aria-label="沉浸编辑"
+                onClick={()=>{commitNote(noteDraft);onOpenLongText({rowId:row.id,target:'note',fieldLabel:'详细备注',rowTitle:row.title,initialValue:noteDraft});}}>
+                <Icon name="resize" size={16}/>
+              </button>}
             </div>
           </div>
 
           {noteMode === 'edit' ? (
             <textarea
+              autoFocus
               className="textarea tbl-note-textarea"
               aria-label="行备注编辑"
               placeholder="补充参数对比、选型理由或记录摘要（支持标题、列表等 Markdown 语法）…"
@@ -275,19 +239,27 @@ export function TablesDrawer({
               onChange={(e) => setNoteDraft(e.target.value)}
               onBlur={() => commitNote(noteDraft)}
             />
-          ) : noteDraft.trim() ? (
-            <div className="tbl-note-preview" onClick={() => setNoteMode('edit')}>
-              {renderSimpleMarkdown(noteDraft)}
-            </div>
-          ) : (
-            <button type="button" className="tbl-note-empty" onClick={() => setNoteMode('edit')}>
-              点击添加备注说明…
-            </button>
-          )}
+          ) : <NotePreview value={noteDraft} edit={()=>setNoteMode('edit')} onOpenLink={onOpenLink}/>}
+
         </section>
       </div>
     </aside>
   );
+}
+
+function NotePreview({value,edit,onOpenLink}:{value:string;edit:()=>void;onOpenLink:(url:string)=>void}){
+  return <div className="tbl-note-preview" tabIndex={0} role="group" aria-label="备注预览" title="双击或按 Enter 编辑"
+    onDoubleClick={e=>{if(!(e.target as Element).closest('a,button,input,select'))edit();}}
+    onKeyDown={e=>{if(e.target===e.currentTarget&&e.key==='Enter'){e.preventDefault();edit();}}}>
+    {value.trim()?<RichMarkdownView markdown={value} onOpenLink={onOpenLink}/>:<span className="muted">双击添加备注…</span>}
+  </div>;
+}
+
+const propertyIcons:Record<TableColumn['type'],IconName>={
+  text:'type',number:'hash',url:'link',checkbox:'square',select:'chevronDown',multiSelect:'listChecks',date:'calendar',rating:'star',formula:'formula'
+};
+function PropertyName({column}:{column:TableColumn}){
+  return <span className="tbl-drawer-field-name" title={column.name}><Icon name={propertyIcons[column.type]} size={14}/><span className="ellipsis">{column.name}</span></span>;
 }
 
 function DrawerFieldRow({
@@ -314,7 +286,7 @@ function DrawerFieldRow({
     const markdown = typeof value === 'string' ? value : '';
     return (
       <div className="tbl-drawer-markdown" role="group" aria-label={column.name}>
-        <span className="tbl-drawer-field-name">{column.name}</span>
+        <PropertyName column={column}/>
         {editing ? (
           <TextFieldEditor markdown={markdown} label={column.name} onCancel={onStopEdit}
             onSave={next => {
@@ -341,9 +313,9 @@ function DrawerFieldRow({
 
   return (
     <div className="tbl-drawer-field">
-      <span className="tbl-drawer-field-name ellipsis" title={column.name}>{column.name}</span>
+      <PropertyName column={column}/>
       <div
-        className="tbl-drawer-field-val"
+        className="tbl-drawer-field-val" data-editing={editing || undefined}
         onClick={() => {
           if (!editing && column.type !== 'checkbox' && column.type !== 'rating') onStartEdit();
         }}
@@ -358,7 +330,7 @@ function DrawerFieldRow({
             onDone={onStopEdit}
           />
         ) : (
-          <CellDisplay
+          <CellDisplay emptyLabel="空白"
             column={column}
             value={displayValue}
             onToggleCheckbox={(next) =>
@@ -415,9 +387,11 @@ function TextFieldEditor({ markdown, label, onSave, onCancel }: {
 export function LongTextEditorDialog({
   request,
   onSave,
+  onOpenLink,
   onClose,
 }: {
   request: LongTextModalRequest;
+  onOpenLink:(url:string)=>void;
   onSave: (nextValue: string) => boolean | void;
   onClose: () => void;
 }) {
@@ -469,22 +443,9 @@ export function LongTextEditorDialog({
           <span className={`caption num${overLimitCount > 0 ? ' danger-text' : ' muted'}`}>
             {charCount.toLocaleString('en-US')} / {maxLength.toLocaleString('en-US')} 字符 · {paragraphCount} 段落
           </span>
-          <div className="segmented tbl-mini-seg" role="group" aria-label="长文显示模式">
-            <button
-              type="button"
-              aria-pressed={mode === 'edit'}
-              onClick={() => setMode('edit')}
-            >
-              编辑
-            </button>
-            <button
-              type="button"
-              aria-pressed={mode === 'preview'}
-              onClick={() => setMode('preview')}
-            >
-              阅读预览
-            </button>
-          </div>
+          <button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label="阅读预览" title="阅读预览" aria-pressed={mode==='preview'} onClick={()=>setMode('preview')}>
+            <Icon name="eye" size={16}/>
+          </button>
         </div>
 
         {limitMessage && (
@@ -515,55 +476,9 @@ export function LongTextEditorDialog({
             }}
           />
         ) : (
-          <div className="tbl-longtext-preview" onClick={() => setMode('edit')}>
-            {draft.trim() ? (
-              renderSimpleMarkdown(draft)
-            ) : (
-              <span className="muted">暂无内容，点击切换回编辑模式…</span>
-            )}
-          </div>
+          <div className="tbl-longtext-preview"><NotePreview value={draft} edit={()=>setMode('edit')} onOpenLink={onOpenLink}/></div>
         )}
       </div>
     </Dialog>
   );
-}
-
-function renderSimpleMarkdown(md: string): ReactNode[] {
-  const lines = md.split(/\r?\n/);
-  const blocks: ReactNode[] = [];
-  let listItems: string[] = [];
-
-  const flushList = (keyPrefix: number) => {
-    if (listItems.length === 0) return;
-    blocks.push(
-      <ul key={`ul-${keyPrefix}`} className="tbl-md-list">
-        {listItems.map((item, idx) => <li key={idx}>{item}</li>)}
-      </ul>,
-    );
-    listItems = [];
-  };
-
-  lines.forEach((line, idx) => {
-    const trimmed = line.trim();
-    if (!trimmed) {
-      flushList(idx);
-      return;
-    }
-    if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
-      listItems.push(trimmed.slice(2));
-      return;
-    }
-    flushList(idx);
-    if (trimmed.startsWith('### ')) {
-      blocks.push(<h5 key={idx} className="tbl-md-h">{trimmed.slice(4)}</h5>);
-    } else if (trimmed.startsWith('## ')) {
-      blocks.push(<h4 key={idx} className="tbl-md-h">{trimmed.slice(3)}</h4>);
-    } else if (trimmed.startsWith('# ')) {
-      blocks.push(<h4 key={idx} className="tbl-md-h">{trimmed.slice(2)}</h4>);
-    } else {
-      blocks.push(<p key={idx} className="tbl-md-p">{trimmed}</p>);
-    }
-  });
-  flushList(lines.length);
-  return blocks;
 }

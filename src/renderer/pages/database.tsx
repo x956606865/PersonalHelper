@@ -1,5 +1,5 @@
 import {DatabaseAccessDialog} from './database-access';
-import {useEffect,useState,useRef} from 'react';
+import {useCallback,useEffect,useState,useRef} from 'react';
 import {databaseProfile,databaseSessionPasswordRequired,dbPageSize,type DatabaseProfile,type DbReply,type SchemaSnapshot,type TableDefinition,type TableFilter,type TableSort} from '../../contracts/database';
 import {parseDatabaseUrl} from '../../contracts/database-url';
 import {sshLabel} from '../../contracts/ssh';
@@ -201,26 +201,43 @@ function TableBrowser({session,schema,definition,profile,compare}:{session:strin
 
 type DatabaseView='tables'|'sql'|'activity'|'stats'|'space';
 function ConnectionBrowser({profile,profiles,project,edit,view,setView}:{profile:DatabaseProfile;profiles:DatabaseProfile[];project?:Project;edit:()=>void;view:DatabaseView;setView:(value:DatabaseView)=>void}){
-  const [attempt,setAttempt]=useState(0),[session,setSession]=useState(''),[catalog,setCatalog]=useState<Catalog>();
+  const [session]=useState(()=>crypto.randomUUID()),[catalog,setCatalog]=useState<Catalog>();
+  const opening=useRef<Promise<void> | undefined>(undefined);
+  const [connecting,setConnecting]=useState(false);
   const [schema,setSchema]=useState(''),[table,setTable]=useState(''),[error,setError]=useState('');
   const [comparison,setComparison]=useState<{table:TableDefinition;updated:number}>();
   const [snapshot,setSnapshot]=useState<SchemaSnapshot>(),[schemaError,setSchemaError]=useState('');
   const [reload,setReload]=useState(0),manualRefresh=useRef(false);
   const schemaKey='reipanel.database.lastSchema.'+fieldKey(profile,'','');
   const {id,schema:defaultSchema}=profile,usesSsh=!!profile.ssh;
-  useEffect(()=>{
-    const token=crypto.randomUUID();let live=true,ended=false;
-    setSession(token);setComparison(undefined);setSnapshot(undefined);setError('');setCatalog(undefined);setTable('');
-    const off=db!.onDisconnect(disconnected=>{if(disconnected===token){ended=true;setCatalog(undefined);setError(usesSsh?'SSH 隧道或远端数据库连接已断开。':'数据库连接已断开。');}});
-    db!.request({kind:'open',id,session:token}).then(r=>{
-      if(!live || ended || r.kind!=='catalog')return;
+  const connect=useCallback(()=>{
+    if(opening.current)return opening.current;
+    setConnecting(true);setError('');
+    const pending=db!.request({kind:'open',id,session}).then(r=>{
+      if(opening.current!==pending || r.kind!=='catalog')throw new Error('连接已关闭。');
       const previous=localStorage.getItem(schemaKey);
       const first=r.tables.find(t=>t.schema==='public') ?? r.tables[0];
-      const selected=previous && r.schemas.includes(previous)?previous:defaultSchema && r.schemas.includes(defaultSchema)?defaultSchema:first?.schema ?? r.schemas[0] ?? '';
-      setCatalog(r);setSchema(selected);
-    },e=>{if(live)setError(message(e));});
-    return ()=>{live=false;off();void db!.request({kind:'close',session:token}).catch(()=>{});};
-  },[attempt,id,defaultSchema,usesSsh,schemaKey]);
+      setSchema(previous && r.schemas.includes(previous)?previous:defaultSchema && r.schemas.includes(defaultSchema)?defaultSchema:first?.schema ?? r.schemas[0] ?? '');
+      setCatalog(r);setConnecting(false);
+    }).catch(e=>{
+      if(opening.current===pending){opening.current=undefined;setConnecting(false);setError(message(e));}
+      throw e;
+    });
+    opening.current=pending;
+    return pending;
+  },[session,id,schemaKey,defaultSchema]);
+  useEffect(()=>{
+    const off=db!.onDisconnect(disconnected=>{
+      if(disconnected!==session)return;
+      opening.current=undefined;setConnecting(false);setCatalog(undefined);setSnapshot(undefined);setTable('');
+      setError(usesSsh?'SSH 隧道或远端数据库连接已断开。':'数据库连接已断开。');
+    });
+    return ()=>{off();if(opening.current){opening.current=undefined;void db!.request({kind:'close',session}).catch(()=>{});}};
+  },[session,usesSsh]);
+  useEffect(()=>{
+    if(view!=='sql')void connect().catch(()=>{});
+    setTable('');
+  },[view,connect]);
   const online=!!catalog;
   useEffect(()=>{
     if(!online || !schema || view!=='tables' || comparison)return;
@@ -231,7 +248,7 @@ function ConnectionBrowser({profile,profiles,project,edit,view,setView}:{profile
         if(!live)return;
         if(r.kind==='schema'){
           version=r.snapshot.version;setSnapshot(r.snapshot);
-          setTable(old=>r.snapshot.tables.some(t=>t.name===old)?old:r.snapshot.tables[0]?.name ?? '');
+          setTable(old=>r.snapshot.tables.some(t=>t.name===old)?old:'');
         }
         setSchemaError('');
       }catch(e){if(live)setSchemaError(message(e));}
@@ -244,31 +261,32 @@ function ConnectionBrowser({profile,profiles,project,edit,view,setView}:{profile
   const current=snapshot?.schema===schema?snapshot:undefined;
   const definition=current?.tables.find(t=>t.name===table);
   async function disconnect(){
-    try {await db!.request({kind:'close',session});setCatalog(undefined);setError(profile.ssh?'已断开此 SSH 隧道。':'已断开此数据库连接。');}
+    try {await db!.request({kind:'close',session});opening.current=undefined;setSnapshot(undefined);setTable('');setCatalog(undefined);setError(profile.ssh?'已断开此 SSH 隧道。':'已断开此数据库连接。');}
     catch(e){setError(message(e));setCatalog(undefined);}
   }
   return <section className="db-browser" aria-label="当前数据库连接">
     <div className="db-identity"><div><h2>{profile.name}</h2><code>{profile.database}</code>{project && <span className="db-project"><Icon name="folder" size={14}/>{project.name}</span>}</div>
-      <span className="db-state" data-state={error?'off':catalog?'on':'wait'}>{error?'已断连':catalog?'已连接':'连接中'}</span>
+      <span className="db-state" data-state={error?'off':catalog?'on':connecting?'wait':'idle'}>{error?'已断连':catalog?'已连接':connecting?'连接中':'未连接'}</span>
+      {!catalog&&!connecting&&!error&&<button className="btn btn-ghost btn-sm" onClick={()=>void connect().catch(()=>{})}>连接数据库</button>}
       {catalog && <button className="btn btn-ghost btn-sm" onClick={()=>void disconnect()}>断开连接</button>}
       <button className="btn btn-ghost btn-icon" aria-label="编辑连接" onClick={edit}><Icon name="pencil" size={16}/></button></div>
     <div className="db-endpoint">{profile.ssh?'SSH · '+sshLabel(profile.ssh)+' → ':'直连 · '}{profile.host}:{profile.port}</div>
-    {error ? <><div className="db-offline"><p role="alert">{error}</p>{error===databaseSessionPasswordRequired
-      ? <button className="btn btn-secondary" onClick={edit}>输入密码</button>
-      : <button className="btn btn-secondary" onClick={()=>setAttempt(n=>n+1)}>重新连接</button>}</div><OfflineDefinitions profile={profile}/></>
-      : !catalog ? <p role="status">正在打开数据库…</p> : <><div className="db-tabs" aria-label="数据库视图">
+    <div className="db-tabs" aria-label="数据库视图">
       <button aria-pressed={view==='tables'} onClick={()=>setView('tables')}>表浏览</button>
       <button aria-pressed={view==='sql'} onClick={()=>setView('sql')}>SQL 查询</button>
       <button aria-pressed={view==='activity'} onClick={()=>setView('activity')}>活动与锁等待</button>
       <button aria-pressed={view==='stats'} onClick={()=>setView('stats')}>SQL 耗时排行</button>
       <button aria-pressed={view==='space'} onClick={()=>setView('space')}>空间占用</button></div>
-      {view==='space'?<SpacePanel key={session} session={session}/>:view==='stats'?<StatementStatsPanel key={session} session={session} profile={profile}/>:view==='activity'?<ActivityPanel key={session} session={session}/>:view==='sql'?<SqlTabs key={session} session={session} profile={profile} schemas={catalog.schemas} snapshot={current}/>:<div className="db-work">
+    {error && <><div className="db-offline"><p role="alert">{error}</p>{error===databaseSessionPasswordRequired
+      ? <button className="btn btn-secondary" onClick={edit}>输入密码</button>
+      : <button className="btn btn-secondary" onClick={()=>void connect().catch(()=>{})}>重新连接</button>}</div><OfflineDefinitions profile={profile}/></>}
+      {view==='sql'?<SqlTabs session={session} connect={connect} profile={profile} schemas={catalog?.schemas??[]} snapshot={current}/>:!catalog?(connecting && <p role="status">正在打开数据库…</p>):view==='space'?<SpacePanel key={session} session={session}/>:view==='stats'?<StatementStatsPanel key={session} session={session} profile={profile}/>:view==='activity'?<ActivityPanel key={session} session={session}/>:<div className="db-work">
       <aside className="db-objects"><label>Schema<select aria-label="Schema" className="input" value={schema} onChange={e=>{const next=e.target.value;localStorage.setItem(schemaKey,next);setSchemaError('');setSchema(next);setSnapshot(undefined);setTable('');setReload(0);}}>
         {catalog.schemas.map(name=><option key={name}>{name}</option>)}</select></label>
         <div className="db-table-list-head"><h3>表</h3><button aria-label="刷新 Schema 结构" title="刷新 Schema 结构" onClick={()=>{manualRefresh.current=true;setReload(n=>n+1);}}><Icon name="refresh" size={14}/></button></div>
         {current?.tables.map(t=><button key={t.name} aria-pressed={t.name===table}
-          onClick={()=>setTable(t.name)}><Icon name="grid" size={14}/>{t.name}</button>)}</aside>
-      {schemaError?<Notice tone="error">{schemaError}</Notice>:definition?<TableBrowser key={JSON.stringify([session,schema,table])} session={session} schema={schema} definition={definition} profile={profile} compare={profiles.length>1 && current?()=>setComparison({table:definition,updated:current.updated}):undefined}/>:<p>{current || !schema?'当前 Schema 没有可读表。':'正在读取结构…'}</p>}</div>}</>}
+          title={'双击打开 '+t.name} onDoubleClick={()=>setTable(t.name)} onClick={event=>{if(event.detail===0)setTable(t.name);}}><Icon name="grid" size={14}/>{t.name}</button>)}</aside>
+      {schemaError?<Notice tone="error">{schemaError}</Notice>:definition?<TableBrowser key={JSON.stringify([session,schema,table])} session={session} schema={schema} definition={definition} profile={profile} compare={profiles.length>1 && current?()=>setComparison({table:definition,updated:current.updated}):undefined}/>:<p>{current?.tables.length?'双击左侧表名查看数据。':current || !schema?'当前 Schema 没有可读表。':'正在读取结构…'}</p>}</div>}
     {online && comparison && <TableCompare profile={profile} profiles={profiles} session={session} schema={schema}
       table={comparison.table} updated={comparison.updated} close={()=>setComparison(undefined)}/>}
   </section>;
@@ -284,7 +302,7 @@ export interface DatabaseWorkspaceScope {
 export function DatabasePage({openAccess,workspaceScope}:{openAccess:(profile:string)=>void;workspaceScope?:DatabaseWorkspaceScope}){
   const projects=useLive(listAllProjects,[listener=>api.projects.subscribe(listener)],[]);
   const lastSqlConnection='reipanel.database.lastSqlConnection';
-  const [view,setView]=useState<DatabaseView>('tables');
+  const [view,setView]=useState<DatabaseView>('sql');
   const [credentialRevision,setCredentialRevision]=useState(0);
   const [manual,setManual]=useState<DatabaseProfile|'overview'>();
   const [profiles,setProfiles]=useState<DatabaseProfile[]>([]),[selected,setSelected]=useState(''),[editing,setEditing]=useState<DatabaseProfile>();
@@ -294,7 +312,7 @@ export function DatabasePage({openAccess,workspaceScope}:{openAccess:(profile:st
     catch{setError('旧版 SQL 草稿或常用 SQL 未全部迁移，本机仍保留原记录。');}
     const previous=localStorage.getItem(lastSqlConnection);
     const restored=r.profiles.find(p=>p.id===previous);
-    setProfiles(r.profiles);setSelected(restored?.id??r.profiles[0]?.id??'');setView(restored?'sql':'tables');setLoaded(true);}},
+    setProfiles(r.profiles);setSelected(restored?.id??r.profiles[0]?.id??'');setLoaded(true);}},
     e=>{if(live)setError(message(e));});return ()=>{live=false;};},[]);
   const scopedMemberIds = workspaceScope ? new Set(workspaceScope.projects.map(p => p.id)) : null;
   const visibleProfiles = scopedMemberIds ? profiles.filter(p => Boolean(p.projectId && scopedMemberIds.has(p.projectId))) : profiles;

@@ -571,7 +571,7 @@
   background: var(--card);
 }
 
-.tbl-row:hover .tbl-td {
+.tbl-row:hover .tbl-td:not(.is-editing, .is-focused) {
   background: color-mix(in oklch, var(--muted) 65%, var(--card));
 }
 
@@ -1330,7 +1330,7 @@
   outline: none;
 }
 
-.tbl-drawer-title-input:hover {
+.tbl-drawer-title-input:hover:not(:focus) {
   background: var(--muted);
 }
 
@@ -1365,6 +1365,11 @@
   color: var(--muted-foreground);
 }
 
+.tbl-drawer-section[aria-label="字段属性"] {border:0;padding-top:0}
+.tbl-note-tools {display:flex; align-items:center; gap:4px}
+.tbl-drawer-field-name svg {flex:none}
+.tbl-drawer-field-val[data-editing] {padding:0;cursor:default}
+.tbl-drawer-field-val .tbl-inline-input {height:32px; border-color:var(--field-focus-border); background:var(--card)}
 .tbl-drawer-fields {
   display: flex;
   flex-direction: column;
@@ -1373,13 +1378,14 @@
 
 .tbl-drawer-field {
   display: grid;
-  grid-template-columns: 108px minmax(0, 1fr);
+  grid-template-columns: minmax(82px, 37%) minmax(0, 1fr);
   align-items: center;
   gap: 10px;
   min-height: 32px;
 }
 
 .tbl-drawer-field-name {
+  display:flex; align-items:center; gap:8px; min-width:0;
   font-size: 12.5px;
   color: var(--muted-foreground);
 }
@@ -1411,7 +1417,7 @@
 .tbl-drawer-markdown .rich-md-editor[aria-busy=true] { min-height: calc(min(22vh, 180px) + 42px); }
 .tbl-text-field-actions { display: flex; justify-content: flex-end; gap: 6px; }
 
-.tbl-drawer-field-val:hover {
+.tbl-drawer-field-val:hover:not([data-editing], :focus-within) {
   background: var(--muted);
 }
 
@@ -1472,41 +1478,14 @@
 }
 
 .tbl-note-preview {
-  padding: 12px 14px;
-  border-radius: var(--radius-lg);
-  background: var(--muted);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  font-size: 13px;
-  line-height: 1.6;
+  padding: 8px;
+  min-height: 44px;
+  border-radius: var(--radius-sm);
   cursor: text;
   user-select: text;
 }
-
-.tbl-md-h {
-  font-size: 14px;
-  font-weight: 650;
-}
-
-.tbl-md-p {
-  margin: 0;
-}
-
-.tbl-md-list {
-  margin: 0;
-  padding-left: 18px;
-}
-
-.tbl-note-empty {
-  padding: 14px;
-  border: 1px dashed var(--border);
-  border-radius: var(--radius-lg);
-  background: transparent;
-  color: var(--muted-foreground);
-  text-align: left;
-  font-size: 13px;
-}
+.tbl-note-preview:focus-visible {outline:2px solid var(--field-focus-border)}
+.tbl-note-preview .rich-md-reader {min-height:0;max-height:none;overflow:visible}
 
 /* Dialog Forms & Column Manager */
 .tbl-form-stack {

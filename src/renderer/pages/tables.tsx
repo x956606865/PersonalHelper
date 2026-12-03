@@ -34,7 +34,6 @@ import { dismissTableSurface } from './tables-motion';
 import { TablesBoard } from './tables-board';
 import { TableViewContextMenu } from './tables-context-menu';
 import type { ViewContextMenuState } from './tables-context-menu';
-import { TableDatabaseRecord } from './tables-database-record';
 import { LongTextEditorDialog, TablesDrawer } from './tables-drawer';
 import type { LongTextModalRequest } from './tables-drawer';
 import { applyRowCheckToggle, TablesBatchBar, TablesGrid } from './tables-grid';
@@ -913,10 +912,6 @@ export function TablesPage({
                   doc={doc}
                   key={drawerRow.id}
                   row={drawerRow}
-                  databaseRecord={api.database && <TableDatabaseRecord client={api.database} link={drawerRow.databaseRecord}
-                    projects={workspaceScope?.projects} onChange={record => dispatchCommand({
-                      kind: 'row.setDatabaseRecord', rowId: drawerRow.id, record,
-                    })}/>}
                   editingFieldId={drawer?.fieldId}
                   onEditField={(fieldId) => setDrawer({ rowId: drawerRow.id, fieldId })}
                   onClose={closeDrawer}
@@ -953,7 +948,7 @@ export function TablesPage({
       })()}
 
       {longTextModal && (
-        <LongTextEditorDialog
+        <LongTextEditorDialog onOpenLink={url=>void tablesClient.openLink(url)}
           request={longTextModal}
           onClose={() => setLongTextModal(null)}
           onSave={(nextValue) => {

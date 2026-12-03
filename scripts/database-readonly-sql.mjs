@@ -61,7 +61,7 @@ export async function verifySql(page,psql,local,remote){
   await run('CREATE TABLE ops.editor_check (id integer UNIQUE DEFERRABLE INITIALLY DEFERRED)');
   await page.getByText('CREATE 已执行',{exact:true}).waitFor();
   await run('INSERT INTO ops.editor_check SELECT n FROM generate_series(1,121) n RETURNING id');
-  await page.getByText('仅显示前 100 行',{exact:true}).waitFor();
+  await page.getByText('仅显示前 10 行',{exact:true}).waitFor();
   assert.equal(psql(remote,'SELECT count(*) FROM ops.editor_check'),'121');
   await run('INSERT INTO ops.editor_check VALUES (1)');
   await page.getByRole('alert').filter({hasText:/duplicate key/i}).waitFor();

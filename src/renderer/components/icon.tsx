@@ -1,5 +1,7 @@
 // Lucide icon geometry (ISC licence), inlined so the sandboxed renderer needs no extra package.
 const paths = {
+  hash:<path d="M5 9h15M4 15h15M11 3 7 21M17 3l-4 18"/>,
+  formula:<path d="M17 4c-2-1-4 0-5 3l-3 12c-.5 2-2 2-4 1m2-10h10"/>,
   rss:<><path d="M4 5a15 15 0 0 1 15 15M4 11a9 9 0 0 1 9 9"/><circle cx="5" cy="19" r="1" fill="currentColor"/></>,
   star:<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>,
   menu:<path d="M4 6h16M4 12h16M4 18h16"/>,

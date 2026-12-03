@@ -40,7 +40,7 @@ export async function startRoutingFixture(root) {
       CREATE TABLE sales.customers(customer_id integer, display_name text, joined_at date);
       CREATE VIEW sales.order_totals AS SELECT order_id,total_amount FROM sales.orders;
       GRANT USAGE ON SCHEMA sales TO reviewer; GRANT SELECT ON ALL TABLES IN SCHEMA sales TO reviewer;`);
-    return {port,password,close};
+    return {port,password,sql,close};
   } catch (error) { await close(); throw error; }
 }
 

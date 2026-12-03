@@ -16,7 +16,7 @@ export async function verifyLive(page,psql,local,remote){
       INSERT INTO ops.deployments(details) VALUES ('{"env":"${marker}","attempt":9223372036854775807}');`);
   }
   // No UI action until the externally created table appears.
-  await button(page,'deployments').click({timeout:30000});
+  await button(page,'deployments').dblclick({timeout:30000});
   await page.getByRole('cell',{name:'是',exact:true}).waitFor();
   await page.locator('.db-json summary').click();assert.match(await page.locator('.db-json pre').innerText(),/"env": "remote"/);
   await button(page,'列结构').click();await page.getByLabel('healthy 显示方式').selectOption('text');
@@ -30,7 +30,7 @@ export async function verifyLive(page,psql,local,remote){
   assert.match(await ddl(page).innerText(),/region text DEFAULT/);
   assert.doesNotMatch(await ddl(page).innerText(),/deployments_remote_idx/);
   await page.locator('.db-page').screenshot({path:path.join(shots,'remote.png')});
-  await button(page,'本机开发库').click();await button(page,'deployments').click();await button(page,'DDL 与索引').click();
+  await button(page,'本机开发库').click();await button(page,'deployments').dblclick();await button(page,'DDL 与索引').click();
   assert.match(await ddl(page).innerText(),/deployments_local_idx/);
   assert.doesNotMatch(await ddl(page).innerText(),/region text/);
   psql(local,'ALTER TABLE ops.deployments ADD COLUMN local_note text');
@@ -39,7 +39,7 @@ export async function verifyLive(page,psql,local,remote){
   console.log('PASS: CREATE TABLE, ALTER TABLE, DROP/CREATE INDEX from a second session; manual refresh, local/SSH isolation, JSON expansion and field overrides');
 }
 export async function verifyRestart(page){
-  await button(page,'deployments').click();
+  await button(page,'deployments').dblclick();
   await page.getByRole('cell',{name:'true',exact:true}).waitFor();
   await page.locator('.db-json summary').click();await page.locator('.db-json pre').waitFor();
   assert.match(await page.locator('.db-json pre').innerText(),/9223372036854775807/);

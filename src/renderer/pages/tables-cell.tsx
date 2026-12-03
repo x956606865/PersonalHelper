@@ -63,6 +63,7 @@ export function CellDisplay({
   column,
   value,
   rollupText,
+  emptyLabel = '—',
   onToggleCheckbox,
   onSetRating,
   onOpenLink,
@@ -70,6 +71,7 @@ export function CellDisplay({
   column: TableColumn;
   value: CellValue | undefined;
   rollupText?: string;
+  emptyLabel?: string;
   onToggleCheckbox: (next: boolean) => void;
   onSetRating?: (next: number | null) => void;
   onOpenLink: (url: string) => void;
@@ -154,7 +156,7 @@ export function CellDisplay({
       return (
         <div className="tbl-cell-inline tbl-cell-num">
           <span className="tbl-cell-placeholder">
-            {column.type === 'formula' && !column.formula?.trim() ? '未设公式' : '—'}
+            {column.type === 'formula' && !column.formula?.trim() ? '未设公式' : emptyLabel}
           </span>
         </div>
       );
@@ -179,7 +181,7 @@ export function CellDisplay({
     return (
       <div className="tbl-cell-inline tbl-cell-num">
         <span className="tbl-cell-placeholder">
-          {column.type === 'formula' && !column.formula?.trim() ? '未设公式' : '—'}
+          {column.type === 'formula' && !column.formula?.trim() ? '未设公式' : emptyLabel}
         </span>
       </div>
     );
@@ -189,14 +191,14 @@ export function CellDisplay({
     if (rollupText) {
       return <span className="tbl-rollup-chip num" title="子项自动汇总">{rollupText}</span>;
     }
-    return <span className="tbl-cell-placeholder">—</span>;
+    return <span className="tbl-cell-placeholder">{emptyLabel}</span>;
   }
 
   if (column.type === 'select' && typeof value === 'string') {
     const opt = resolveOptionMap(column.options).get(value);
     return (
       <div className="tbl-cell-inline">
-        {opt ? <TagPill label={opt.label} color={opt.color} /> : <span className="tbl-cell-placeholder">—</span>}
+        {opt ? <TagPill label={opt.label} color={opt.color} /> : <span className="tbl-cell-placeholder">{emptyLabel}</span>}
         {rollupText && <span className="tbl-rollup-sub num">{rollupText}</span>}
       </div>
     );
