@@ -38,7 +38,7 @@ const run = (runId: number, serviceId: number, sessionId = session, actionId: st
 test('service definitions are project scoped, ordered, revision guarded and announce committed changes', (t) => {
   const { store, events } = setup(t);
   const created = take(store.services.create(service(10)));
-  assert.deepEqual(created, { id: id(10), projectId: id(1), name: '服务 10', kind: 'foreground', startCommand: 'npm run dev', stopCommand: null,
+  assert.deepEqual(created, { id: id(10), projectId: id(1), name: '服务 10', autoStart: false, kind: 'foreground', startCommand: 'npm run dev', stopCommand: null,
     statusCommand: null, directory: '/tmp/project', ports: [3000], environment: { variables: [], path: [] }, actions: [{ id: id(60), name: '构建', command: 'npm run build' }], position: 0, revision: 1 });
   take(store.services.create(service(11)));
   take(store.services.create(service(12, id(2))));

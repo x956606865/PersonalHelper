@@ -191,3 +191,24 @@ test('Mock and real host give the same results for the same definition and proce
   assert.deepEqual(await scenario(mock.createClient()), expected);
   assert.deepEqual(await scenario(real.client(1)), expected);
 });
+
+test('startup skips archived projects and indeterminate checks without interrupting other services', async t => {
+  const { store, client, host, project } = setup(t, { checkPort: async port => port === 5002 ? 'unknown' : 'listening' });
+  const api = client(1);
+  const archived = take(store.createProject({ id: id(50), name: '历史环境' }));
+  const base = { projectId: id(1), directory: project, name: '本地服务', autoStart: true,
+    startCommand: 'exit 99', stopCommand: null, ports: [], actions: [] };
+  take(store.services.create({ ...base, id: id(51), projectId: archived.id }));
+  take(store.setProjectArchived({ id: archived.id, expectedRevision: archived.revision, archived: true }));
+  take(store.services.create({ ...base, id: id(52), ports: [5002] }));
+  take(store.services.create({ ...base, id: id(53), ports: [5001, 5002] }));
+  take(store.services.create({ ...base, id: id(54), kind: 'background', statusCommand: 'exit 127', stopCommand: 'true' }));
+  assert.deepEqual(take(store.services.listAutoStart()).map(s => s.id), [id(52), id(53), id(54)]);
+  await host.initialize();
+  await host.startConfiguredServices();
+  const states = take(await api.getRuntime({ projectId: id(1) }));
+  assert.deepEqual(states.map(rt => rt.run.state), ['idle', 'idle', 'idle']);
+  assert.deepEqual(states.map(rt => rt.startupMessage), [
+    '无法确认服务状态，已跳过启动。', '启动检查发现端口已在监听，已跳过启动。', '无法确认服务状态，已跳过启动。',
+  ]);
+});

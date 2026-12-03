@@ -81,7 +81,7 @@ test('Mock models archive, action concurrency and per-run synthetic logs without
 });
 
 test('Mock orphans block starts and deletion until stopped or released', async () => {
-  const service = { id: id(1), projectId: id(2), name: 'API', kind: 'foreground' as const, statusCommand: null, environment: { variables: [], path: [] }, startCommand: 'npm run dev', stopCommand: null, directory: '/mock/project',
+  const service = { id: id(1), projectId: id(2), name: 'API', autoStart: false, kind: 'foreground' as const, statusCommand: null, environment: { variables: [], path: [] }, startCommand: 'npm run dev', stopCommand: null, directory: '/mock/project',
     ports: [], actions: [], position: 0, revision: 1 };
   const mock = createMockServicesWorkspace({ getProject: () => ({ ok: true, value: { status: 'active' } }), initialServices: [service],
     orphans: [{ serviceId: id(1), runId: id(3), actionId: null, pid: 4242, startedAt: '2026-10-21T01:00:00.000Z' }] });

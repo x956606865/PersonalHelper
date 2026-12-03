@@ -72,6 +72,7 @@ try {
         case 'services.prepareRun': return store.services.prepareRun(input);
         case 'services.recordRun': return store.services.recordRun(input);
         case 'services.deleteRun': return store.services.deleteRun(input);
+        case 'services.listAutoStart': return store.services.listAutoStart();
         case 'services.listRuns': return store.services.listRuns(input);
         case 'env.registerFile': return env.registerFile(input);
         case 'env.getTarget': return env.getTarget(input);

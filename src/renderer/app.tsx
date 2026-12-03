@@ -27,7 +27,7 @@ import { DatabasePage } from './pages/database';
 import { DatabaseAccessDialog } from './pages/database-access';
 import { HttpPage } from './pages/http-projects';
 import { PinboardPage } from './pages/pinboard';
-import { ProjectsPage } from './pages/projects';
+import { CreateProjectDialog, ProjectsPage } from './pages/projects';
 import { RssPage } from './pages/rss';
 import { SettingsPage } from './pages/settings';
 import { TableReferenceContext } from './components/table-reference';
@@ -58,7 +58,7 @@ import {
 } from './workspace/workspace-meta';
 import { WorkspaceOverview } from './workspace/workspace-overview';
 import { WorkspaceRail } from './workspace/workspace-rail';
-import { WorkspaceServices } from './workspace/workspace-services';
+import { ServicesDirectory, WorkspaceServices } from './workspace/workspace-services';
 import { WorkspaceSwitcherDialog } from './workspace/workspace-switcher';
 import { WorkspaceTasks } from './workspace/workspace-tasks';
 
@@ -74,6 +74,7 @@ export type Route =
   | { page: 'settings'; section?: 'ai' }
   | { page: 'tools' }
   | { page: 'rss' }
+  | { page: 'services' }
   | { page: 'http'; projectId?: string }
   | { page: 'database' }
   | { page: 'terminal' };
@@ -89,6 +90,7 @@ const nav: Array<{ page: NavigationPage; label: string; icon: IconName; key?: st
   ...(api.tables ? ([{ page: 'tables', label: '表格', icon: 'table' }] as const) : []),
   { page: 'pinboard', label: '便利贴墙', icon: 'pin', key: '7' },
   { page: 'tools', label: '工具', icon: 'wrench', key: '5' },
+  { page: 'services', label: '后台服务', icon: 'server' },
   ...(api.rss ? ([{ page: 'rss', label: 'RSS', icon: 'rss' }] as const) : []),
   ...(api.http ? ([{ page: 'http', label: '接口', icon: 'link' }] as const) : []),
   ...(api.database ? ([{ page: 'database', label: '数据库', icon: 'database', key: '9' }] as const) : []),
@@ -139,6 +141,7 @@ function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | n
     return (savedTarget && readSavedWorkspaceTab(workspaceScopeKey(savedTarget))) ?? 'overview';
   });
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [creatingServiceProject, setCreatingServiceProject] = useState(false);
   const [groupDialog, setGroupDialog] = useState<{ group?: ProjectGroup; sharing?: boolean } | null>(null);
   const launchSeq = useRef(0);
   const [pendingDirLaunch, setPendingDirLaunch] = useState<WorkspaceDirectoryLaunchRequest | null>(null);
@@ -477,6 +480,18 @@ function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | n
               <TablesPage key="tables" requestedTableId={route.tableId} navigate={navigate} />
             )}
             {route.page === 'pinboard' && <PinboardPage navigate={navigate} />}
+            {route.page === 'services' && (activeProjects[0]
+              ? <ServicesDirectory global projects={activeProjects} primaryProjectId={activeProjects[0].id} title="后台服务" />
+              : <main className="ws-page"><div className="ws-inner">
+                <h1 className="page-title">后台服务</h1>
+                <div className="empty card">
+                  {projectsState.error ? <button className="btn" onClick={projectsState.reload}>重新读取项目</button> : projectsState.data ? <>
+                    <p>创建项目后，就可以为它添加后台服务。</p>
+                    <button className="btn btn-primary" onClick={() => setCreatingServiceProject(true)}>新建项目</button>
+                  </> : <p>正在读取项目…</p>}
+                </div>
+              </div></main>)}
+            {creatingServiceProject && <CreateProjectDialog onClose={() => setCreatingServiceProject(false)} onCreated={() => setCreatingServiceProject(false)} />}
             {route.page === 'rss' && <RssPage />}
             {route.page === 'database' && <DatabasePage key="db:global" openAccess={setAccessProfile} />}
             {route.page === 'tools' && <ToolsPage key="tools" zone={zone} />}

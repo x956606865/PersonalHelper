@@ -264,7 +264,8 @@ export class ServiceRunner {
   async refreshStatus(definition: ServiceDefinition): Promise<void> {
     if (definition.kind !== 'background' || definition.statusCommand === null || this.quitting) return;
     const slot = this.slotFor(definition), background = this.background(slot);
-    if (background.checking || background.phase !== 'idle') return;
+    if (background.checking) return background.checking;
+    if (background.phase !== 'idle') return;
     background.checking = this.quietStatus(slot, targetOf(definition), definition.statusCommand).finally(() => { background.checking = null; });
     await background.checking;
   }
@@ -538,7 +539,7 @@ export class ServiceRunner {
       child.once('exit', code => { clearTimeout(timer); resolve({ code }); });
     });
     if (child.pid !== undefined) signalProcessGroup(child.pid, 'SIGKILL');
-    const running = exit ? exit.code === 0 : null;
+    const running = exit?.code == null || [126, 127].includes(exit.code) ? null : exit.code === 0;
     const changed = background.check?.running !== running;
     background.check = { running, checkedAt: this.ports.now() };
     if (changed) this.changed(slot.main);

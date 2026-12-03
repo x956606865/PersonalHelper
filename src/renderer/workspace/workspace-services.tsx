@@ -16,27 +16,33 @@ function MemberStatusWatcher({ projectId }: { projectId: string }) {
 }
 
 export function WorkspaceServices({ workspace }: { workspace: ResolvedWorkspace }) {
-  const isGroup = workspace.projects.length > 1;
-  const projectIdsSet = useMemo(() => new Set(workspace.projects.map((p) => p.id)), [workspace.projects]);
-  const projectIdsKey = workspace.projects.map((p) => p.id).join(',');
+  return <ServicesDirectory projects={workspace.projects} primaryProjectId={workspace.primaryProject.id} title={workspace.name + ' · 本地服务'} />;
+}
+
+export function ServicesDirectory({ projects, primaryProjectId, title, global = false }: {
+  projects: ResolvedWorkspace['projects']; primaryProjectId: string; title: string; global?: boolean;
+}) {
+  const isGroup = projects.length > 1;
+  const projectIdsSet = useMemo(() => new Set(projects.map((p) => p.id)), [projects]);
+  const projectIdsKey = projects.map((p) => p.id).join(',');
   const projectNameById = useMemo(
-    () => new Map(workspace.projects.map((p) => [p.id, p.name])),
-    [workspace.projects],
+    () => new Map(projects.map((p) => [p.id, p.name])),
+    [projects],
   );
 
   const [subprojectFilter, setSubprojectFilter] = useState<string | null>(null);
-  const [createTargetId, setCreateTargetId] = useState(workspace.primaryProject.id);
+  const [createTargetId, setCreateTargetId] = useState(primaryProjectId);
   const [selectedServiceId, setSelectedServiceId] = useState<string>();
   const [editing, setEditing] = useState<ServiceDefinition | 'new'>();
 
   const effectiveCreateProjectId =
     subprojectFilter ??
-    (workspace.projects.some((p) => p.id === createTargetId) ? createTargetId : workspace.primaryProject.id);
+    (projects.some((p) => p.id === createTargetId) ? createTargetId : primaryProjectId);
 
   const defsState = useLive(
     async () => {
       const results = await Promise.all(
-        workspace.projects.map(async (p) => {
+        projects.map(async (p) => {
           const r = await api.services.list({ projectId: p.id });
           return { projectId: p.id, res: r };
         }),
@@ -67,7 +73,7 @@ export function WorkspaceServices({ workspace }: { workspace: ResolvedWorkspace 
   useEffect(() => {
     reloadRuntime.current = () => {
       const mine = ++generation.current;
-      void Promise.all(workspace.projects.map((p) => api.services.getRuntime({ projectId: p.id }))).then(
+      void Promise.all(projects.map((p) => api.services.getRuntime({ projectId: p.id }))).then(
         (results) => {
           if (mine !== generation.current) return;
           const next = new Map<string, ServiceRuntime>();
@@ -94,7 +100,7 @@ export function WorkspaceServices({ workspace }: { workspace: ResolvedWorkspace 
       generation.current++;
       off();
     };
-  }, [projectIdsKey, projectIdsSet, workspace.projects]);
+  }, [projectIdsKey, projectIdsSet, projects]);
 
   useEffect(() => {
     const onFocus = () => {
@@ -114,17 +120,23 @@ export function WorkspaceServices({ workspace }: { workspace: ResolvedWorkspace 
 
   return (
     <main className="ws-page">
-      {workspace.projects.map((p) => (
-        <MemberStatusWatcher key={p.id} projectId={p.id} />
+      {Array.from(new Set(visibleEntries.map(entry => entry.projectId))).map(projectId => (
+        <MemberStatusWatcher key={projectId} projectId={projectId} />
       ))}
       <div className="ws-inner">
         <header className="ws-header">
           <div className="ws-header-main">
-            <h1 className="page-title">{workspace.name} · 本地服务</h1>
-            {isGroup && (
+            <h1 className="page-title">{title}</h1>
+            {isGroup && global && (
+              <select className="select compact-select" aria-label="筛选项目" value={subprojectFilter ?? ''} onChange={e => setSubprojectFilter(e.target.value || null)}>
+                <option value="">全部项目</option>
+                {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+              </select>
+            )}
+            {isGroup && !global && (
               <SubprojectFilterChips
-                projects={workspace.projects}
-                primaryProjectId={workspace.primaryProject.id}
+                projects={projects}
+                primaryProjectId={primaryProjectId}
                 value={subprojectFilter}
                 onChange={setSubprojectFilter}
               />
@@ -133,8 +145,8 @@ export function WorkspaceServices({ workspace }: { workspace: ResolvedWorkspace 
           <div className="head-actions">
             {isGroup && subprojectFilter === null && (
               <SubprojectTargetSelect
-                projects={workspace.projects}
-                primaryProjectId={workspace.primaryProject.id}
+                projects={projects}
+                primaryProjectId={global ? '' : primaryProjectId}
                 value={effectiveCreateProjectId}
                 label="新服务归属"
                 onChange={setCreateTargetId}
@@ -153,7 +165,7 @@ export function WorkspaceServices({ workspace }: { workspace: ResolvedWorkspace 
             {visibleEntries.map(({ projectId, item: d }) => {
               const rt = runtimeMap.get(d.id);
               const st = rt ? serviceStatus(rt) : { tone: '', text: '…' };
-              const projectLabel = isGroup ? (projectNameById.get(projectId) ?? '项目') : undefined;
+              const projectLabel = global || isGroup ? (projectNameById.get(projectId) ?? '项目') : undefined;
               return (
                 <button
                   key={d.id}
@@ -175,16 +187,14 @@ export function WorkspaceServices({ workspace }: { workspace: ResolvedWorkspace 
                   <span className="ws-target-meta">
                     <span className={`status-dot ${st.tone}`} />
                     <span className="ellipsis">
-                      {st.text}
+                      {st.text}{d.autoStart && ' · 随软件启动'}
                       {d.ports.length > 0 ? ` · ${d.ports.join(', ')}` : ''}
                     </span>
                   </span>
                 </button>
               );
             })}
-            <p className="caption muted">
-              命令使用登录 shell（zsh／bash）的环境；同组前后端服务可在此集中启停并查看实时日志。
-            </p>
+
           </aside>
 
           <div className="ws-split-main">
@@ -192,7 +202,7 @@ export function WorkspaceServices({ workspace }: { workspace: ResolvedWorkspace 
             {defsState.data && !currentEntry && (
               <div className="empty card">
                 <Icon name="server" size={40} />
-                <p>{isGroup ? '当前项目组还没有配置本地服务' : '这个项目还没有本地服务'}</p>
+                <p>当前范围还没有服务</p>
                 <button type="button" className="btn btn-sm btn-primary" onClick={() => setEditing('new')}>
                   <Icon name="plus" size={14} />
                   新建服务

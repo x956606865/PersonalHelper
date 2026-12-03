@@ -140,7 +140,7 @@ export const createServiceCoreSchema = services.serviceBackgroundRules(services.
 export const updateServiceCoreSchema = z.strictObject({
   id: taskIdSchema, expectedRevision: services.updateServiceSchema.shape.expectedRevision,
   changes: z.strictObject({
-    name: services.serviceNameSchema.optional(), kind: services.serviceKindSchema.optional(), startCommand: services.serviceCommandSchema.optional(),
+    name: services.serviceNameSchema.optional(), kind: services.serviceKindSchema.optional(), autoStart: z.boolean().optional(), startCommand: services.serviceCommandSchema.optional(),
     stopCommand: services.serviceCommandSchema.nullable().optional(), statusCommand: services.serviceCommandSchema.nullable().optional(),
     directory: services.serviceDirectorySchema.optional(), ports: services.servicePortsSchema.optional(),
     environment: services.serviceEnvironmentSchema.optional(), actions: services.serviceActionsSchema.optional(),
@@ -173,6 +173,7 @@ export const servicesCoreInputSchemas = {
   'services.recordRun': serviceRunRecordSchema,
   'services.deleteRun': runRefSchema,
   'services.listRuns': z.strictObject({}),
+  'services.listAutoStart': z.strictObject({}),
 } as const;
 export type ServicesCoreOperation = keyof typeof servicesCoreInputSchemas;
 export const servicesCoreOperationSchema = z.enum(Object.keys(servicesCoreInputSchemas) as [ServicesCoreOperation, ...ServicesCoreOperation[]]);
@@ -187,6 +188,7 @@ export const servicesCoreOutputSchemas = {
   'services.recordRun': runRefSchema,
   'services.deleteRun': runRefSchema,
   'services.listRuns': z.array(serviceRunRecordSchema),
+  'services.listAutoStart': z.array(services.serviceDefinitionSchema),
 } as const;
 export type ServicesCoreValue = z.infer<(typeof servicesCoreOutputSchemas)[ServicesCoreOperation]>;
 export function validateServicesCoreInput(operation: ServicesCoreOperation, input: unknown): Result<unknown> {

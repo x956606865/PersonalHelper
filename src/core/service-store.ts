@@ -10,7 +10,7 @@ import type { ResourcePorts } from './project-resource-ports';
 interface ServiceRow {
   id: string; project_id: string; name: string; start_command: string; stop_command: string | null;
   directory: string; ports_json: string; position: number; revision: number;
-  kind: string; status_command: string | null; env_json: string;
+  auto_start: number; kind: string; status_command: string | null; env_json: string;
 }
 interface ActionRow { id: string; service_id: string; name: string; command: string }
 interface RunRow {
@@ -42,7 +42,7 @@ export class ServiceStore {
       const list = groups.get(action.service_id) ?? []; list.push({ id: action.id, name: action.name, command: action.command });
       groups.set(action.service_id, list);
     }
-    return rows.map(row => serviceDefinitionSchema.parse({ id: row.id, projectId: row.project_id, name: row.name, kind: row.kind,
+    return rows.map(row => serviceDefinitionSchema.parse({ id: row.id, projectId: row.project_id, name: row.name, kind: row.kind, autoStart: Boolean(row.auto_start),
       startCommand: row.start_command, stopCommand: row.stop_command, statusCommand: row.status_command, directory: row.directory,
       ports: JSON.parse(row.ports_json), environment: JSON.parse(row.env_json), actions: groups.get(row.id) ?? [],
       position: row.position, revision: row.revision }));
@@ -91,6 +91,14 @@ export class ServiceStore {
     });
   }
 
+  listAutoStart(): Result<ServiceDefinition[]> {
+    return this.ports.read(() => {
+      const rows = this.ports.db.prepare(`SELECT s.* FROM services s JOIN projects p ON p.id = s.project_id
+        WHERE s.auto_start = 1 AND p.archived_at IS NULL ORDER BY s.project_id, s.position, s.id`).all() as ServiceRow[];
+      return success(this.definitions(rows));
+    });
+  }
+
   get(input: unknown): Result<ServiceDefinition> {
     const parsed = validate(serviceRefSchema, input); if (!parsed.ok) return parsed;
     return this.ports.read(() => this.find(parsed.value.serviceId));
@@ -108,9 +116,9 @@ export class ServiceStore {
         .get(value.projectId) as { next: number };
       markWrite();
       this.ports.db.prepare(`INSERT INTO services (id, project_id, name, kind, start_command, stop_command, status_command, directory,
-        ports_json, env_json, position, revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`).run(value.id, value.projectId, value.name,
+        ports_json, env_json, auto_start, position, revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`).run(value.id, value.projectId, value.name,
         value.kind, value.startCommand, value.stopCommand, value.statusCommand, value.directory, JSON.stringify(value.ports),
-        JSON.stringify(value.environment), next);
+        JSON.stringify(value.environment), Number(value.autoStart), next);
       this.writeActions(value.id, value.actions);
       events.push({ type: 'services.changed', projectId: value.projectId, serviceId: value.id, reason: 'created' });
       return this.find(value.id);
@@ -124,14 +132,14 @@ export class ServiceStore {
       const found = this.find(id, expectedRevision); if (!found.ok) return found;
       const current = found.value;
       const next = {
-        name: changes.name ?? current.name, kind: changes.kind ?? current.kind, startCommand: changes.startCommand ?? current.startCommand,
+        autoStart: changes.autoStart ?? current.autoStart, name: changes.name ?? current.name, kind: changes.kind ?? current.kind, startCommand: changes.startCommand ?? current.startCommand,
         stopCommand: changes.stopCommand === undefined ? current.stopCommand : changes.stopCommand,
         statusCommand: changes.statusCommand === undefined ? current.statusCommand : changes.statusCommand,
         directory: changes.directory ?? current.directory, ports: changes.ports ?? current.ports,
         environment: changes.environment ?? current.environment, actions: changes.actions ?? current.actions,
       };
       const { id: _id, projectId: _project, position: _position, revision: _revision, ...unchanged } = current;
-      if (JSON.stringify(next) === JSON.stringify({ name: unchanged.name, kind: unchanged.kind, startCommand: unchanged.startCommand,
+      if (JSON.stringify(next) === JSON.stringify({ autoStart: unchanged.autoStart, name: unchanged.name, kind: unchanged.kind, startCommand: unchanged.startCommand,
         stopCommand: unchanged.stopCommand, statusCommand: unchanged.statusCommand, directory: unchanged.directory, ports: unchanged.ports,
         environment: unchanged.environment, actions: unchanged.actions })) return found;
       // SERVICE-R39 applies to the merged definition, not just the fields that changed.
@@ -146,8 +154,8 @@ export class ServiceStore {
         return busy(id, 'action_running', '自定义操作仍在运行或有遗留进程，请先停止后再删除。');
       requireNextRevision(current.revision); markWrite();
       const saved = this.ports.db.prepare(`UPDATE services SET name = ?, kind = ?, start_command = ?, stop_command = ?, status_command = ?,
-        directory = ?, ports_json = ?, env_json = ?, revision = revision + 1 WHERE id = ? AND revision = ?`).run(next.name, next.kind,
-        next.startCommand, next.stopCommand, next.statusCommand, next.directory, JSON.stringify(next.ports), JSON.stringify(next.environment),
+        directory = ?, ports_json = ?, env_json = ?, auto_start = ?, revision = revision + 1 WHERE id = ? AND revision = ?`).run(next.name, next.kind,
+        next.startCommand, next.stopCommand, next.statusCommand, next.directory, JSON.stringify(next.ports), JSON.stringify(next.environment), Number(next.autoStart),
         id, expectedRevision);
       if (saved.changes !== 1) throw new Error('Service revision guard failed.');
       this.writeActions(id, next.actions);

@@ -1,6 +1,6 @@
 import type { Result } from './result';
 
-export const navigationPages = ['today', 'dashboard', 'calendar', 'todo', 'projects', 'tables', 'pinboard', 'tools', 'terminal', 'database', 'http', 'rss'] as const;
+export const navigationPages = ['today', 'dashboard', 'calendar', 'todo', 'projects', 'tables', 'pinboard', 'tools', 'terminal', 'database', 'http', 'rss', 'services'] as const;
 export type NavigationPage = typeof navigationPages[number];
 export const defaultNavigation: NavigationPage[] = ['today', 'calendar', 'pinboard'];
 

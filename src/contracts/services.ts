@@ -51,7 +51,7 @@ const backgroundRules = <T extends z.ZodType<{ kind: ServiceKind; stopCommand: s
 export { backgroundRules as serviceBackgroundRules };
 
 export const serviceDefinitionSchema = z.strictObject({
-  id: taskIdSchema, projectId: taskIdSchema, name: serviceNameSchema, kind: serviceKindSchema, startCommand: serviceCommandSchema,
+  id: taskIdSchema, projectId: taskIdSchema, name: serviceNameSchema, kind: serviceKindSchema, autoStart: z.boolean().default(false), startCommand: serviceCommandSchema,
   stopCommand: serviceCommandSchema.nullable(), statusCommand: serviceCommandSchema.nullable(), directory: serviceDirectorySchema,
   ports: servicePortsSchema, environment: serviceEnvironmentSchema,
   actions: serviceActionsSchema, position: z.number().int().nonnegative(), revision: revisionSchema,
@@ -98,6 +98,7 @@ export const serviceBackgroundStateSchema = z.strictObject({
 export type ServiceBackgroundState = z.infer<typeof serviceBackgroundStateSchema>;
 export const serviceRuntimeSchema = z.strictObject({
   serviceId: taskIdSchema, projectId: taskIdSchema, run: serviceRunStateSchema,
+  startupMessage: z.string().optional(),
   actions: z.array(serviceActionRunSchema), orphans: z.array(serviceOrphanSchema), ports: z.array(servicePortStatusSchema),
   /** Null for foreground services; their `run` carries the state. Background services keep `run` idle. */
   background: serviceBackgroundStateSchema.nullable(),
@@ -141,7 +142,7 @@ export type ServiceDirectorySelection = z.infer<typeof serviceDirectorySelection
 
 export const listServicesSchema = z.strictObject({ projectId: taskIdSchema });
 const createFields = {
-  id: taskIdSchema, projectId: taskIdSchema, name: serviceNameSchema, kind: serviceKindSchema.default('foreground'),
+  id: taskIdSchema, projectId: taskIdSchema, name: serviceNameSchema, kind: serviceKindSchema.default('foreground'), autoStart: z.boolean().default(false),
   startCommand: serviceCommandSchema, stopCommand: serviceCommandSchema.nullable(),
   statusCommand: serviceCommandSchema.nullable().default(null), ports: servicePortsSchema,
   environment: serviceEnvironmentSchema.default(EMPTY_SERVICE_ENVIRONMENT), actions: serviceActionsSchema,
@@ -153,7 +154,7 @@ export const createServiceFieldsSchema = z.strictObject(createFields);
 export const updateServiceSchema = z.strictObject({
   id: taskIdSchema, expectedRevision: revisionSchema,
   changes: z.strictObject({
-    name: serviceNameSchema.optional(), kind: serviceKindSchema.optional(), startCommand: serviceCommandSchema.optional(),
+    name: serviceNameSchema.optional(), kind: serviceKindSchema.optional(), autoStart: z.boolean().optional(), startCommand: serviceCommandSchema.optional(),
     stopCommand: serviceCommandSchema.nullable().optional(), statusCommand: serviceCommandSchema.nullable().optional(),
     directorySelectionId: taskIdSchema.optional(), ports: servicePortsSchema.optional(),
     environment: serviceEnvironmentSchema.optional(), actions: serviceActionsSchema.optional(),

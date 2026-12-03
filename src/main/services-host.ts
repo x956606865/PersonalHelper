@@ -53,6 +53,7 @@ const sameStates = (a: readonly ServicePortStatus[], b: readonly ServicePortStat
 export class ServicesHost {
   readonly runner: ServiceRunner;
   private closing = false;
+  private readonly startupMessages = new Map<string, string>();
   private readonly logOrigins=new Map<string,{run:string;cwd:string;title:string}>();
   private recentLog:(HistoryRow & {cwd:string})[]=[];
   private readonly now: () => string;
@@ -82,6 +83,36 @@ export class ServicesHost {
 
   /** Must finish before the first start request so earlier sessions' records are classified (KTD6). */
   initialize(): Promise<void> { return this.runner.initialize(); }
+
+  async startConfiguredServices(): Promise<void> {
+    const list = await this.core<ServiceDefinition[]>('services.listAutoStart', {});
+    if (!list.ok) throw new Error(list.error.message);
+    for (const definition of list.value) {
+      if (this.closing) return;
+      this.definitions.set(definition.id, definition);
+      let message: string;
+      try { message = await this.startIfStopped(definition); }
+      catch (error) { message = '启动检查失败：' + String(error); }
+      this.startupMessages.set(definition.id, message);
+      this.announce(definition.id, definition.projectId);
+    }
+  }
+
+  private async startIfStopped(definition: ServiceDefinition): Promise<string> {
+    await this.checkService(definition, true);
+    const runtime = this.complete(definition);
+    if (runtime.orphans.length) return '上次运行的进程仍在，已跳过启动。';
+    if (runtime.run.state !== 'idle' || (runtime.background && runtime.background.phase !== 'idle')) return '本次运行已处理此服务。';
+    if (runtime.ports.some(port => port.state === 'listening')) return '启动检查发现端口已在监听，已跳过启动。';
+    if (runtime.ports.some(port => port.state === 'unknown') || runtime.background?.status === 'unknown') return '无法确认服务状态，已跳过启动。';
+    if (runtime.background?.status === 'running') return '启动检查发现服务已在运行，已跳过启动。';
+    const latest = await this.core<ServiceDefinition>('services.get', { serviceId: definition.id });
+    if (!latest.ok) return latest.error.message;
+    if (this.closing || !latest.value.autoStart || latest.value.revision !== definition.revision) return '配置已变更或应用正在退出，已跳过启动。';
+    const started = await this.operate(await this.runner.start(definition.id));
+    if (!started.ok) return started.error.message;
+    return started.value.run.state === 'start_failed' ? started.value.run.message : '本次已自动执行启动命令。';
+  }
 
   /** Names and start times for the one startup prompt about orphans (A1). */
   async orphanSummary(): Promise<{ serviceId: string; runId: string; name: string; startedAt: string }[]> {
@@ -249,7 +280,7 @@ export class ServicesHost {
   private complete(definition: ServiceDefinition): ServiceRuntime {
     const known = this.statuses.get(definition.id) ?? [];
     const ports = definition.ports.map(port => known.find(item => item.port === port) ?? { port, state: 'unknown' as const, checkedAt: null });
-    return { ...this.runner.runtime(definition.id, definition.projectId), ports,
+    return { ...this.runner.runtime(definition.id, definition.projectId), ports, startupMessage: this.startupMessages.get(definition.id),
       background: definition.kind === 'background' ? this.backgroundStatus(definition, ports) : null };
   }
 

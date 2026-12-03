@@ -45,6 +45,7 @@ export function backgroundStatus(bg: ServiceBackgroundState): { tone: Tone; text
 /** One status line for any service, used by the list, the detail view and the dock. */
 export function serviceStatus(rt: ServiceRuntime): { tone: Tone; text: string } {
   if (rt.orphans.length) return { tone: 'warn', text: '上次运行遗留' };
+  if (!rt.background && rt.run.state === 'idle' && rt.ports.some(p => p.state === 'listening')) return { tone: 'warn', text: '端口已占用' };
   return rt.background ? backgroundStatus(rt.background) : runStatus(rt.run);
 }
 /** Whether the stop button applies: an owned foreground run, or a background service that looks up. */
@@ -143,7 +144,7 @@ export function ServicesPanel({ projectId, archived }: { projectId: string; arch
         </div>;
       })}
       <button type="button" className="btn btn-sm btn-secondary" style={{ marginTop: 8 }} onClick={() => setEditing('new')}><Icon name="plus" size={14} />新建服务</button>
-      <p className="caption muted" style={{ margin: '8px 4px 0' }}>命令使用你登录 shell（zsh／bash）的环境，包括 .zshrc 里设置的 PATH；.zshrc 里的函数和别名不能直接用。打开应用时不会自动启动任何服务。</p>
+      <p className="caption muted" style={{ margin: '8px 4px 0' }}>命令使用你登录 shell（zsh／bash）的环境，包括 .zshrc 里设置的 PATH；.zshrc 里的函数和别名不能直接用。</p>
     </aside>
     <div style={{ flex: '999 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
       {!defs.data && !defs.error && <Skeleton rows={3} />}
@@ -186,8 +187,10 @@ export function ServiceView({ def, rt, archived, onEdit, onReload }: { def: Serv
             <span className={`status-dot ${st.tone}`} />{st.text}
             {(r.state === 'running' || r.state === 'stopping' || r.state === 'stop_failed') && <span className="mono">· PID {r.pid} · {clock(r.startedAt)} 启动</span>}
             {(r.state === 'stopped' || r.state === 'exited') && <span>· {clock(r.endedAt)} 结束</span>}
+            {def.autoStart && <span>· 随软件启动</span>}
             {bg && <span>· 后台服务{bg.checkedAt ? ` · ${clock(bg.checkedAt)} 检查` : ''}</span>}
           </p>
+          {rt?.startupMessage && <p className="caption muted" style={{ marginTop: 6 }}>{rt.startupMessage}</p>}
         </div>
         {bg ? <div className="head-actions">
           <button type="button" className="btn btn-sm btn-primary" disabled={blocked || anyPending}
@@ -229,10 +232,10 @@ export function ServiceView({ def, rt, archived, onEdit, onReload }: { def: Serv
       {bg?.last && bg.last.command !== 'status' && (bg.last.timedOut || bg.last.exitCode !== 0) && <Notice tone="error">
         {bg.last.timedOut ? (bg.last.command === 'start' ? '启动命令 60 秒内没有结束。如果它是一直在前台运行的命令，请在编辑里把类型改为“前台”。' : '停止命令没有按时结束，已终止。')
           : `${bg.last.command === 'start' ? '启动' : '停止'}命令以退出码 ${bg.last.exitCode ?? '未知'} 结束，输出见下方。`}</Notice>}
-      {bg && <p className="caption muted">后台服务由启动命令交给后台进程运行。{PRODUCT_NAME} 只执行启动、停止和状态命令，不管理它留下的进程，退出 reiPanel 时也不会停止它。</p>}
+
 
       <dl className="props service-props">
-        <dt>运行目录</dt><dd className="mono ellipsis" title={def.directory}>{def.directory}</dd>
+        <dt>运行目录</dt><dd className="mono service-directory" title={def.directory}>{def.directory}</dd>
         <dt>启动命令</dt><dd><pre className="cmd">{def.startCommand}</pre></dd>
         <dt>停止命令</dt><dd>{def.stopCommand ? <pre className="cmd">{def.stopCommand}</pre> : <span className="muted">未设置，直接发送停止信号</span>}</dd>
         {def.kind === 'background' && <><dt>状态命令</dt><dd>{def.statusCommand ? <pre className="cmd">{def.statusCommand}</pre> : <span className="muted">未设置，按端口判断</span>}</dd></>}
@@ -425,6 +428,27 @@ function PackageScriptPicker({ projectId, selectionId, start, onPick }: {
     </select></div>;
 }
 
+function TunnelPreset({ onApply }: { onApply: (command: string, port: string, host: string) => void }) {
+  const [host, setHost] = useState('');
+  const [local, setLocal] = useState('');
+  const [target, setTarget] = useState('127.0.0.1');
+  const [remote, setRemote] = useState('');
+  const validPort = (value: string) => /^\d{1,5}$/.test(value) && Number(value) >= 1 && Number(value) <= 65535;
+  const valid = /^(?:[a-zA-Z0-9_][\w.-]*@)?[a-zA-Z0-9][\w.-]*$/.test(host)
+    && /^[a-zA-Z0-9][\w.-]*$/.test(target) && validPort(local) && validPort(remote);
+  return <div className="service-tunnel-preset">
+    <label className="field">SSH 主机<input className="input" placeholder="SSH 配置别名或 user@host" value={host} onChange={e => setHost(e.target.value.trim())} /></label>
+    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit, minmax(110px, 1fr))',gap:12}}>
+      <label className="field">本地端口<input className="input full" inputMode="numeric" value={local} onChange={e => setLocal(e.target.value)} /></label>
+      <label className="field">目标主机<input className="input full" value={target} onChange={e => setTarget(e.target.value.trim())} /></label>
+      <label className="field">目标端口<input className="input full" inputMode="numeric" value={remote} onChange={e => setRemote(e.target.value)} /></label>
+    </div>
+    <button type="button" className="btn btn-sm btn-secondary" disabled={!valid} onClick={() => onApply(
+      `ssh -NTv -o BatchMode=yes -o ExitOnForwardFailure=yes -L 127.0.0.1:${Number(local)}:${target}:${Number(remote)} ${host}`, String(Number(local)), host
+    )}>填入命令和端口</button>
+  </div>;
+}
+
 export function ServiceDialog({ projectId, def, running, onClose, onSaved, onReload }: { projectId: string; def?: ServiceDefinition; running: boolean;
   onClose: () => void; onSaved: (id: string) => void; onReload: () => void }) {
   const toast = useToast();
@@ -433,6 +457,8 @@ export function ServiceDialog({ projectId, def, running, onClose, onSaved, onRel
   const [id] = useState(() => def?.id ?? newTaskId());
   const [openedRevision] = useState(def?.revision);
   const [name, setName] = useState(def?.name ?? '');
+  const [autoStart, setAutoStart] = useState(def?.autoStart ?? false);
+  const [tunnel, setTunnel] = useState(false);
   const [start, setStart] = useState(def?.startCommand ?? '');
   const [stop, setStop] = useState(def?.stopCommand ?? '');
   const [ports, setPorts] = useState(def?.ports.join(', ') ?? '');
@@ -485,7 +511,7 @@ export function ServiceDialog({ projectId, def, running, onClose, onSaved, onRel
     if (!def) {
       if (creating) return;
       setCreating(true);
-      const r = await api.services.create({ id, projectId, name: name.trim(), kind, startCommand: start, stopCommand, statusCommand,
+      const r = await api.services.create({ id, projectId, name: name.trim(), kind, autoStart, startCommand: start, stopCommand, statusCommand,
         directorySelectionId: dir?.selectionId ?? null, ports: parsed, environment, actions: cleanActions });
       setCreating(false);
       if (r.ok) { toast('success', '服务已创建'); onSaved(id); return; }
@@ -503,6 +529,7 @@ export function ServiceDialog({ projectId, def, running, onClose, onSaved, onRel
     if (name.trim() !== def.name) changes.name = name.trim();
     if (start !== def.startCommand) changes.startCommand = start;
     if (stopCommand !== def.stopCommand) changes.stopCommand = stopCommand;
+    if (autoStart !== def.autoStart) changes.autoStart = autoStart;
     if (kind !== def.kind) changes.kind = kind;
     if (statusCommand !== def.statusCommand) changes.statusCommand = statusCommand;
     if (JSON.stringify(environment) !== JSON.stringify(def.environment)) changes.environment = environment;
@@ -519,17 +546,19 @@ export function ServiceDialog({ projectId, def, running, onClose, onSaved, onRel
     <button type="button" className="btn btn-sm btn-ghost" data-close onClick={onClose}>取消</button>
     <button type="button" className="btn btn-sm btn-primary" disabled={pending.save || pending.choose || creating} onClick={() => void save()}>{(pending.save || creating) && <Spinner />}{def ? '保存' : '创建'}</button>
   </>}>
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <div className="service-config-body">
       {stale && <Notice tone="warning">这个服务刚在其他地方改过。保存会以你现在填写的内容为准。</Notice>}
       {running && <Notice tone="info">服务正在运行，修改会在下次启动或重启后生效。</Notice>}
       <div className="field"><label className="field-label" htmlFor="svc-name">名称</label>
         <input id="svc-name" className="input full" maxLength={80} placeholder="例如：前端开发服务器" value={name} onChange={(e) => setName(e.target.value)} /></div>
       <div className="field"><span className="field-label">运行目录</span>
         <div className="field-row">
-          <span className="mono ellipsis grow" style={{ fontSize: 13, minWidth: 0 }} title={dir?.displayPath ?? def?.directory ?? home}>{dir?.displayPath ?? def?.directory ?? home ?? <span className="muted">还没有选择</span>}
+          <span className="mono grow" style={{ fontSize: 13, minWidth: 0, overflowWrap: 'anywhere' }} title={dir?.displayPath ?? def?.directory ?? home}>{dir?.displayPath ?? def?.directory ?? home ?? <span className="muted">还没有选择</span>}
             {!def && !dir && home && <span className="caption muted" style={{ fontFamily: 'var(--font-sans)' }}>（项目目录）</span>}</span>
           <button type="button" className="btn btn-sm btn-secondary" disabled={pending.choose} onClick={() => void choose()}>{pending.choose ? <Spinner /> : <Icon name="folder" size={14} />}{def || dir || home ? '更换' : '选择目录'}</button>
         </div></div>
+      <label className="field-row"><input type="checkbox" checked={autoStart} onChange={e => setAutoStart(e.target.checked)} />随软件启动</label>
+      {autoStart && !ports.trim() && kind === 'foreground' && <span className="caption muted">如需识别从其他工具启动的服务，请填写监听端口。</span>}
       <div className="field"><span className="field-label">类型</span>
         <div className="segmented" role="group" aria-label="服务类型" style={{ alignSelf: 'flex-start' }}>
           <button type="button" aria-pressed={kind === 'foreground'} disabled={running} onClick={() => setKind('foreground')}>前台</button>
@@ -543,6 +572,12 @@ export function ServiceDialog({ projectId, def, running, onClose, onSaved, onRel
           setStart(script.command);
           pickedScript.current = script;
         }} />}
+      {!def && kind === 'foreground' && <div className="field">
+        <button type="button" className="btn btn-sm btn-secondary" style={{alignSelf:'flex-start'}} aria-expanded={tunnel} onClick={() => setTunnel(!tunnel)}>SSH 隧道模板</button>
+        {tunnel && <TunnelPreset onApply={(command, port, host) => {
+          setStart(command); setPorts(port); if (!name.trim()) setName(host + ' 隧道'); setTunnel(false);
+        }} />}
+      </div>}
       <div className="field"><label className="field-label" htmlFor="svc-start">启动命令</label>
         <textarea id="svc-start" className="textarea code-area cmd-input" placeholder="npm run dev" value={start} onChange={(e) => setStart(e.target.value)} spellCheck={false} /></div>
       <div className="field"><label className="field-label" htmlFor="svc-stop">停止命令{kind === 'foreground' && '（可选）'}</label>

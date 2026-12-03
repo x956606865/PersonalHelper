@@ -984,6 +984,7 @@ if (!app.requestSingleInstanceLock()) {
     });
     // A1: one prompt per launch when an earlier crash left recognizable service processes behind.
     void servicesHost.initialize().then(async () => {
+      if (!closing) void servicesHost!.startConfiguredServices().catch(error => console.error('Service startup check failed:', error));
       const orphans = await servicesHost!.orphanSummary();
       if (!orphans.length || smokeRun || closing) return;
       const lines = orphans.map(item => `• ${item.name}（启动于 ${new Date(item.startedAt).toLocaleString()}）`);
