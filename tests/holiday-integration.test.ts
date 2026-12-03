@@ -27,7 +27,7 @@ test('real Worker serves bundled holidays immediately, stores a correction and r
   const query = { startDate: '2030-01-01', endDate: '2030-01-06' };
   let version: string | null = null;
   try {
-    assert.equal(take(await first.core.info()).schemaVersion, 20);
+    assert.equal(take(await first.core.info()).schemaVersion, 21);
     assert.equal(take(await first.holidays.query({ startDate: '2026-01-04', endDate: '2026-01-04' })).days[0]!.kind, 'makeup-workday');
     assert.equal(take(await first.holidays.query(query)).days[0]!.kind, 'unknown');
     const direct: string[] = [], aggregate: string[] = [];

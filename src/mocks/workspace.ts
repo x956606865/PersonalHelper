@@ -31,7 +31,7 @@ import type { Attachment, TaskNote, TaskNotesClient } from '../contracts/task-no
 import { detectAttachmentMediaType } from '../core/attachment-content';
 import { getProjectDocumentSchema, projectNoteSchema, projectDocumentSchema, createProjectDocumentSchema, getProjectNoteSchema, saveProjectNoteSchema,
   updateProjectDocumentSchema, deleteProjectDocumentSchema, listProjectDocumentsSchema, normalizeDocumentQuery,
-  contentAttachmentLookupSchema, importContentAttachmentSchema } from '../contracts/project-content';
+  listDocumentVersionsSchema, getDocumentVersionSchema, restoreDocumentVersionSchema, type DocumentVersion, contentAttachmentLookupSchema, importContentAttachmentSchema } from '../contracts/project-content';
 import type { ProjectContentClient, ProjectNote, ProjectDocument, ProjectContent, ContentOwner, DocumentChangedEvent } from '../contracts/project-content';
 import { milestoneSchema, createMilestoneSchema, updateMilestoneSchema, setMilestoneTasksSchema, setMilestoneAchievedSchema,
   deleteMilestoneSchema, listMilestonesSchema } from '../contracts/milestones';
@@ -127,6 +127,15 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
   });
   let notes = new Map<string, { markdown: string; attachments: Attachment[] }>();
   let projectNotes = new Map<string, { markdown: string; attachments: Attachment[] }>();
+  let documentVersions = new Map<string, DocumentVersion[]>();
+  function recordDocumentVersion(d: ProjectDocument, source: DocumentVersion['source'], restoredFrom: number | null = null) {
+    const { revision, updatedAt, title, category = 'general', module = '', markdown, attachments } = d;
+    documentVersions.set(d.id, [{ revision, updatedAt, source, restoredFrom, title, category, module, markdown, attachments }, ...documentVersions.get(d.id) ?? []]);
+  }
+  function findVersion(id: string, revision: number): Result<DocumentVersion> {
+    const item = documentVersions.get(id)?.find(v => v.revision === revision);
+    return item ? success(item) : reject({ code: 'DOCUMENT_NOT_FOUND', documentId: id, writeOutcome: 'not_committed', message: '文档版本不存在。' });
+  }
   let documents = new Map<string, ProjectDocument>();
   let milestones = new Map<string, Milestone>();
   let calendarEvents = new Map<string, CalendarEvent>();
@@ -198,7 +207,7 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
     const document = projectDocumentSchema.parse(candidate);
     if (documents.has(document.id) || !projects.has(document.projectId) || document.attachments.some((asset) => assetIds.has(asset.id)))
       throw new Error('Invalid mock document.');
-    document.attachments.forEach((asset) => assetIds.add(asset.id)); documents.set(document.id, document);
+    recordDocumentVersion(document, 'legacy'); document.attachments.forEach((asset) => assetIds.add(asset.id)); documents.set(document.id, document);
   }
   for (const candidate of options.initialMilestones ?? []) {
     const milestone = milestoneSchema.parse(candidate);
@@ -249,14 +258,14 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
     if (latency) await new Promise((resolve) => setTimeout(resolve, latency));
     if (!parsed.ok) return parsed;
     if (options.failure) return reject({ code: options.failure, writeOutcome: 'not_committed', message: '模拟核心或存储不可用。' });
-    const before = write ? { ...clone({ tasks, projects, lists, undo, notes, projectNotes, documents, milestones, calendarEvents, calendarSeries, calendarImagePools, todayOrders }),
+    const before = write ? { ...clone({ tasks, projects, lists, undo, notes, projectNotes, documentVersions, documents, milestones, calendarEvents, calendarSeries, calendarImagePools, todayOrders }),
       attachmentBytes: new Map(attachmentBytes), selections: new Map(selections) } : undefined;
     const events: Event[] = [];
     let result: Result<O>;
     try { result = operation(parsed.value, events); }
     catch { result = reject({ code: 'STORAGE_UNAVAILABLE', writeOutcome: 'not_committed', message: '模拟存储不可用或修订号已达上限。' }); }
     if (!result.ok && before) { tasks = before.tasks; projects = before.projects; lists = before.lists; undo = before.undo; notes = before.notes;
-      projectNotes = before.projectNotes; documents = before.documents; milestones = before.milestones; calendarEvents = before.calendarEvents;
+      projectNotes = before.projectNotes; documentVersions = before.documentVersions; documents = before.documents; milestones = before.milestones; calendarEvents = before.calendarEvents;
       calendarSeries = before.calendarSeries; calendarImagePools = before.calendarImagePools;
       todayOrders = before.todayOrders;
       attachmentBytes = before.attachmentBytes; selections = before.selections; }
@@ -373,7 +382,7 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
       ...(projectNotes.get(owner.id) ?? { markdown: '', attachments: [] }) });
   }
   function saveContent(current: ProjectContent, changes: Partial<Pick<ProjectDocument, 'markdown' | 'title' | 'category' | 'module' | 'attachments'>>,
-    events: Event[], reason: DocumentChangedEvent['reason'] = 'updated'): ProjectContent {
+    events: Event[], reason: DocumentChangedEvent['reason'] = 'updated', restoredFrom: number | null = null): ProjectContent {
     const next = { ...current, ...changes, revision: nextRevision(current.revision) };
     const timestamp = now();
     if (current.kind === 'project') {
@@ -386,6 +395,7 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
       if (document.category === 'general') delete document.category;
       if (!document.module) delete document.module;
       documents.set(document.id, document);
+      recordDocumentVersion(document, 'workbench', restoredFrom);
       events.push({ type: 'project-document.changed', documentId: document.id, projectId: document.projectId, revision: document.revision, reason });
       return document;
     }
@@ -401,6 +411,7 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
   }
   function hasAsset(attachmentId: string): boolean {
     return [...notes.values(), ...projectNotes.values(), ...documents.values()].some((note) => note.attachments.some((asset) => asset.id === attachmentId))
+      || [...documentVersions.values()].some(versions => versions.some(v => v.attachments.some(a => a.id === attachmentId)))
       || [...calendarImagePools.values()].some((images) => images.some((asset) => asset.id === attachmentId));
   }
   function preview(asset: Result<Attachment>): Result<{ url: string; mediaType: Attachment['mediaType'] }> {
@@ -802,10 +813,26 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
         if (document.category === 'general') delete document.category;
         if (!document.module) delete document.module;
         documents.set(document.id, document);
+        recordDocumentVersion(document, 'workbench');
         events.push({ type: 'project-document.changed', documentId: document.id, projectId: document.projectId, revision: 1, reason: 'created' });
         return success(document);
       }),
       getDocument: (input) => call(getProjectDocumentSchema, input, false, (value) => findDocument(value.id, undefined, value.projectId)),
+      listDocumentVersions: input => call(listDocumentVersionsSchema, input, false, value => {
+        const current = findDocument(value.id, undefined, value.projectId); if (!current.ok) return current;
+        const all = (documentVersions.get(value.id) ?? []).filter(v => !value.beforeRevision || v.revision < value.beforeRevision);
+        const items = all.slice(0, value.limit).map(({ revision, source, updatedAt, restoredFrom }) => ({ revision, source, updatedAt, restoredFrom }));
+        return success({ items, nextBefore: all.length > value.limit ? items.at(-1)!.revision : null });
+      }),
+      getDocumentVersion: input => call(getDocumentVersionSchema, input, false, value => {
+        const current = findDocument(value.id, undefined, value.projectId); return current.ok ? findVersion(value.id, value.revision) : current;
+      }),
+      restoreDocumentVersion: input => call(restoreDocumentVersionSchema, input, true, (value, events) => {
+        const current = findDocument(value.id, value.expectedRevision, value.projectId); if (!current.ok || value.revision === value.expectedRevision) return current;
+        const v = findVersion(value.id, value.revision); if (!v.ok) return v;
+        const { markdown, category, module, title, attachments } = v.value;
+        return success(saveContent(current.value, { markdown, category, module, title, attachments }, events, 'updated', value.revision) as ProjectDocument);
+      }),
       listDocuments: (input) => call(listProjectDocumentsSchema, input, false, (value) => {
         const project = findProject(value.projectId); if (!project.ok) return project;
         const { scope, category, module } = value;
@@ -838,14 +865,15 @@ export function createMockWorkspaceClient(options: MockWorkspaceOptions = {}): W
         if (title !== found.value.title || markdown !== content.markdown || category !== (found.value.category ?? 'general') ||
           module !== (found.value.module ?? '') || remove.length) {
           content = saveContent(content, { title, markdown, category, module, attachments: content.attachments.filter((asset) => !remove.includes(asset.id)) }, events);
-          remove.forEach((attachmentId) => attachmentBytes.delete(attachmentId));
         }
         return success({ content, cleanupPending: Boolean(options.cleanupPending && remove.length) });
       }),
       deleteDocument: (input) => call(deleteProjectDocumentSchema, input, true, (value, events) => {
         const found = findDocument(value.id, value.expectedRevision); if (!found.ok) return found;
         const revision = nextRevision(found.value.revision);
-        documents.delete(value.id); found.value.attachments.forEach((asset) => attachmentBytes.delete(asset.id));
+        documents.delete(value.id);
+        documentVersions.get(value.id)?.forEach(v => v.attachments.forEach(asset => attachmentBytes.delete(asset.id)));
+        documentVersions.delete(value.id);
         events.push({ type: 'project-document.changed', documentId: value.id, projectId: found.value.projectId, revision, reason: 'deleted' });
         return success({ id: value.id, projectId: found.value.projectId, cleanupPending: Boolean(options.cleanupPending && found.value.attachments.length) });
       }),

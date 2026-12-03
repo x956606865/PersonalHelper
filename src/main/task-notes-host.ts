@@ -58,7 +58,7 @@ export class TaskNotesHost {
       : parseNotesCoreReply(operation as NotesCoreOperation, reply);
     if (parsed) return parsed;
     if (['taskNotes.save', 'taskNotes.importFile', 'projectContent.saveNote', 'projectContent.createDocument',
-      'projectContent.updateDocument', 'projectContent.deleteDocument', 'projectContent.importFile',
+      'projectContent.updateDocument', 'projectContent.restoreDocumentVersion', 'projectContent.deleteDocument', 'projectContent.importFile',
       'calendarEvents.create', 'calendarEvents.update', 'calendarEvents.delete', 'calendarEvents.importFile'].includes(operation))
       return { ok: false, error: { code: 'OUTCOME_UNKNOWN', writeOutcome: 'unknown', message: '无法确认内容操作结果，请重新读取内容。' } } as const;
     return unavailable<never>();
@@ -91,6 +91,7 @@ export class TaskNotesHost {
         case 'create': case 'list': case 'update': case 'delete':
           return await this.core(`calendarEvents.${operation}`, validated.value) as CalendarEventsReply;
         case 'getNote': case 'saveNote': case 'createDocument': case 'getDocument': case 'listDocuments':
+        case 'listDocumentVersions': case 'getDocumentVersion': case 'restoreDocumentVersion':
         case 'updateDocument': case 'deleteDocument':
           return await this.core(`projectContent.${operation}`, validated.value) as ProjectContentReply;
         case 'chooseFiles': case 'chooseImages': {

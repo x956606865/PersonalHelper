@@ -55,7 +55,7 @@ export function registerKnowledgeDocs(server: McpServer, projectId: string, invo
     const lookup = await get(id);
     if (!lookup.ok && lookup.error.code !== 'DOCUMENT_NOT_FOUND') valueOf(lookup);
     if (!lookup.ok && expectedRevision === 0) {
-      const created = await invoke('projectContent.createDocument', { projectId, id, ...fields });
+      const created = await invoke('projectContent.createDocument', { source: 'mcp', projectId, id, ...fields });
       if (created.ok) return reply(writeReceipt(projectDocumentSchema.parse(created.value)));
       if (created.error.code !== 'DOCUMENT_ALREADY_EXISTS') valueOf(created);
     }
@@ -63,7 +63,7 @@ export function registerKnowledgeDocs(server: McpServer, projectId: string, invo
     if (doc.title === fields.title && doc.markdown === fields.markdown && (doc.category ?? 'general') === fields.category &&
         (fields.module === undefined || (doc.module ?? '') === fields.module)) return reply(writeReceipt(doc));
     if (expectedRevision !== doc.revision) throw new Error('DOCUMENT_CONFLICT 请重新读取文档并合并改动。');
-    const saved = contentWriteSchema.parse(valueOf(await invoke('projectContent.updateDocument', { id, projectId, expectedRevision, changes: fields })));
+    const saved = contentWriteSchema.parse(valueOf(await invoke('projectContent.updateDocument', { source: 'mcp', id, projectId, expectedRevision, changes: fields })));
     return reply(writeReceipt(projectDocumentSchema.parse(saved.content)));
   });
 
@@ -100,7 +100,7 @@ export function registerKnowledgeDocs(server: McpServer, projectId: string, invo
     try {
       const sourcePath = join(directory, 'image');
       await writeFile(sourcePath, data, { mode: 0o600 });
-      const saved = contentWriteSchema.parse(valueOf(await invoke('projectContent.importFile', { owner: { kind: 'document', id, projectId },
+      const saved = contentWriteSchema.parse(valueOf(await invoke('projectContent.importFile', { source: 'mcp', owner: { kind: 'document', id, projectId },
         expectedRevision, attachmentId, originalName: fileName, sourcePath })));
       return reply({ id, revision: saved.content.revision, attachmentId, markdown });
     } finally {

@@ -182,8 +182,17 @@ export class DatabaseAccess {
     })();
     return lease.ending;
   }
+  credentialScopes() {
+    if (!this.gateway?.listener) return {running:false,credentials:[]};
+    const credentials = this.store.credentials().filter(row => row.enabled).map(({id,name,profiles}) => ({
+      id, name, connectionIds:this.sharedProfiles(profiles),
+    }));
+    return {running:true,credentials};
+  }
   private availableProfiles(credential:McpCredential){
-    const allowed=this.store.credentialProfiles(credential.id);
+    return this.sharedProfiles(this.store.credentialProfiles(credential.id));
+  }
+  private sharedProfiles(allowed:string[]|null) {
     return [...(this.gateway?.shared??[])].filter(profile=>allowed===null || allowed.includes(profile));
   }
   private checkRequestProfile(credential:McpCredential,profile:string){

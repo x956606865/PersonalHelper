@@ -3,19 +3,31 @@ export const projectAgentServerName = (projectId: string) => 'rei-project-' + pr
 export interface ProjectAgentConnection {
   id: string;
   name: string;
+  database: string;
 }
 
-export interface ProjectAgentStatus {
-  enabled: boolean;
+export interface ProjectDatabaseAccess {
+  running: boolean;
+  credentials: {id:string; name:string; connectionIds:string[]}[];
+  otherConnections: ProjectAgentConnection[];
+}
+
+export interface ProjectAgentDirectory {
+  databaseAccess: ProjectDatabaseAccess;
   connections: ProjectAgentConnection[];
+}
+
+export interface ProjectAgentStatus extends ProjectAgentDirectory {
+  enabled: boolean;
 }
 
 export interface ProjectAgentOptions {
   includeDatabase: boolean;
-  connectionId?: string;
+  connectionIds?: string[];
 }
 
 export interface ProjectAgentPreview {
+  savedDatabaseOptions?: ProjectAgentOptions;
   filePath: string;
   before: string;
   after: string;

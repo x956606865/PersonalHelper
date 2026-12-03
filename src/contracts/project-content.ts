@@ -29,6 +29,19 @@ export const documentSummarySchema = z.strictObject({ ...documentMetadata, snipp
 export type ProjectDocumentSummary = z.infer<typeof documentSummarySchema>;
 export const projectDocumentSchema = documentSummarySchema.extend({ kind: z.literal('document'), markdown: markdownSchema, attachments });
 export type ProjectDocument = z.infer<typeof projectDocumentSchema>;
+export const documentVersionSummarySchema = z.strictObject({
+  revision: revisionSchema, updatedAt: instantSchema, source: z.enum(['workbench', 'mcp', 'legacy']), restoredFrom: revisionSchema.nullable(),
+});
+export type DocumentVersionSummary = z.infer<typeof documentVersionSummarySchema>;
+export const documentVersionSchema = documentVersionSummarySchema.extend({ title: organizationNameSchema, category: documentCategorySchema,
+  module: documentModuleSchema, markdown: markdownSchema, attachments });
+export type DocumentVersion = z.infer<typeof documentVersionSchema>;
+export const documentVersionPageSchema = z.strictObject({ items: z.array(documentVersionSummarySchema), nextBefore: revisionSchema.nullable() });
+export type DocumentVersionPage = z.infer<typeof documentVersionPageSchema>;
+const scopedDocumentSchema = z.strictObject({ id: taskIdSchema, projectId: taskIdSchema });
+export const listDocumentVersionsSchema = scopedDocumentSchema.extend({ beforeRevision: revisionSchema.optional(), limit: z.number().int().min(1).max(100).default(30) });
+export const getDocumentVersionSchema = scopedDocumentSchema.extend({ revision: revisionSchema });
+export const restoreDocumentVersionSchema = getDocumentVersionSchema.extend({ expectedRevision: revisionSchema });
 export const projectContentSchema = z.discriminatedUnion('kind', [projectNoteSchema, projectDocumentSchema]);
 export type ProjectContent = z.infer<typeof projectContentSchema>;
 export const contentWriteSchema = z.strictObject({ content: projectContentSchema, cleanupPending: z.boolean() });
@@ -68,6 +81,9 @@ export interface ProjectContentClient {
   saveNote(input: z.input<typeof saveProjectNoteSchema>): Promise<Result<ContentWrite>>;
   createDocument(input: z.input<typeof createProjectDocumentSchema>): Promise<Result<ProjectDocument>>;
   getDocument(input: z.input<typeof getProjectDocumentSchema>): Promise<Result<ProjectDocument>>;
+  listDocumentVersions(input: z.input<typeof listDocumentVersionsSchema>): Promise<Result<DocumentVersionPage>>;
+  getDocumentVersion(input: z.input<typeof getDocumentVersionSchema>): Promise<Result<DocumentVersion>>;
+  restoreDocumentVersion(input: z.input<typeof restoreDocumentVersionSchema>): Promise<Result<ProjectDocument>>;
   listDocuments(input: z.input<typeof listProjectDocumentsSchema>): Promise<Result<ProjectDocumentPage>>;
   updateDocument(input: z.input<typeof updateProjectDocumentSchema>): Promise<Result<ContentWrite>>;
   deleteDocument(input: z.input<typeof deleteProjectDocumentSchema>): Promise<Result<DeletedProjectDocument>>;

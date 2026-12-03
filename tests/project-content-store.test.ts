@@ -4,6 +4,7 @@ import type { TestContext } from 'node:test';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
+import { migrateTaskDatabase, taskMigrations } from '../src/core/task-migrations';
 import { TaskStore } from '../src/core/task-store';
 import type { CoreChangeEvent } from '../src/core/project-resource-ports';
 import type { Result } from '../src/contracts/result';
@@ -240,4 +241,21 @@ test('knowledge documents filter by project, category, module and literal multi-
   assert.equal(take(content.listDocuments({ projectId, scope: 'content', query: '修复通过' })).items[0]?.id, id(12));
   take(content.deleteDocument({ id: id(12), expectedRevision: 2 }));
   assert.deepEqual(take(content.listDocuments({ projectId, scope: 'content', query: '修复通过' })).items, []);
+});
+
+test('schema 21 retains the current revision of a pre-versioned document as its first historical snapshot', () => {
+  const db = new Database(':memory:'); db.pragma('foreign_keys=ON');
+  try {
+    migrateTaskDatabase(db, taskMigrations.slice(0, 20));
+    db.prepare("INSERT INTO projects(id,name,category,created_at,updated_at) VALUES(?,?,'software',?,?)").run(id(1), '归档项目', now, now);
+    db.prepare(`INSERT INTO project_documents(id,project_id,title,title_search,markdown,revision,created_at,updated_at)
+      VALUES(?,?,'文档','文档','旧正文',7,?,?)`).run(id(2), id(1), now, now);
+    db.prepare(`INSERT INTO assets(id,original_name,byte_length,media_type,sha256,created_at,state)
+      VALUES(?,'图例.png',12,'image/png',?,?,'ready')`).run(id(3), 'a'.repeat(64), now);
+    db.prepare('INSERT INTO document_attachments(document_id,asset_id) VALUES(?,?)').run(id(2), id(3));
+    migrateTaskDatabase(db);
+    assert.deepEqual(db.prepare('SELECT revision,source,markdown,updated_at FROM project_document_versions').all(),
+      [{ revision: 7, source: 'legacy', markdown: '旧正文', updated_at: now }]);
+    assert.deepEqual(db.prepare('SELECT * FROM project_document_version_assets').all(), [{ document_id: id(2), revision: 7, asset_id: id(3) }]);
+  } finally { db.close(); }
 });

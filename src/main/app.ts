@@ -676,6 +676,10 @@ if (!app.requestSingleInstanceLock()) {
       for (const window of mainWindows()) {
         if (!window.isDestroyed() && window.webContents.getURL() === trustedURL) window.webContents.send('http:knowledge-changed:'+id, linksOnly);
       }
+    },async (projectId,documentId)=>{
+      const result = await core!.request('projectContent.getDocument',{id:documentId,projectId});
+      if (!result.ok && result.error.code !== 'DOCUMENT_NOT_FOUND') throw new Error(result.error.message);
+      return result.ok;
     });
     const appRoot = app.getAppPath();
     const portable = windowsRelease && process.arch === 'x64' && existsSync(path.join(appRoot, 'portable-base.json'));
@@ -766,11 +770,8 @@ if (!app.requestSingleInstanceLock()) {
         if (!mainWindows().includes(window)) throw new Error('项目 Agent 仅可在主窗口配置。');
         return window;
       },
-      connections:async id=>{
-        if (!terminals) return [];
-        const result=await database.request(0,{kind:'list'});
-        return result.kind==='profiles' ? result.profiles.filter(p=>p.projectId===id).map(({id,name})=>({id,name})) : [];
-      },
+      databaseDirectory:async id=>terminals ? database.projectAgentDirectory(id)
+        : {connections:[], databaseAccess:{running:false,credentials:[],otherConnections:[]}},
     });
     await projectAgent.restore().catch(error=>console.error('Restoring project MCP failed:',error));
     const envApplied = new EnvAppliedStore(path.join(userData, 'env-applied.json'));
@@ -781,8 +782,8 @@ if (!app.requestSingleInstanceLock()) {
         const target = resultSchema(envTargetSchema).safeParse(await core!.request('env.getTarget', { targetId }));
         if (!target.success || !target.data.ok || target.data.value.observed.state !== 'present') return;
         await envApplied.record(targetId, { ...written, digest: target.data.value.observed.digest, appliedAt: new Date().toISOString() });
-        // The core already announced the write before the record existed; announce again so views pick the record up.
-        const event = { type: 'env.changed', targetId, revision: target.data.value.revision, reason: written.kind === 'restore' ? 'restored' : 'applied' };
+        // The receipt becomes available after the core's file-write event.
+        const event = { type: 'env.changed', targetId, revision: target.data.value.revision, reason: 'applied-record' };
         for (const window of windows.keys()) {
           if (!window.isDestroyed() && window.webContents.getURL() === trustedURL) window.webContents.send(ENV_CHANGED_CHANNEL, event);
         }

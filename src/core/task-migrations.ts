@@ -20,8 +20,9 @@ import serviceBackgroundEnv from './schema/0017-service-background-env.sql';
 import projectLinks from './schema/0018-project-links.sql';
 import envPresets from './schema/0019-env-presets.sql';
 import projectKnowledge from './schema/0020-project-knowledge.sql';
+import projectDocumentVersions from './schema/0021-project-document-versions.sql';
 
-export const taskMigrations: readonly string[] = [initialTasks, organization, subtasks, recurrence, taskNotes, projectResources, calendarEvents, scheduleIndexes, holidays, calendarEventRecurrence, todayOrdering, environments, services, releases, gitRepositories, projectDirectory, serviceBackgroundEnv, projectLinks, envPresets, projectKnowledge];
+export const taskMigrations: readonly string[] = [initialTasks, organization, subtasks, recurrence, taskNotes, projectResources, calendarEvents, scheduleIndexes, holidays, calendarEventRecurrence, todayOrdering, environments, services, releases, gitRepositories, projectDirectory, serviceBackgroundEnv, projectLinks, envPresets, projectKnowledge, projectDocumentVersions];
 const digest = (sql: string) => createHash('sha256').update(sql).digest('hex');
 
 /** Initial DDL, its checksum, and the version marker commit together. Never resets existing data. */

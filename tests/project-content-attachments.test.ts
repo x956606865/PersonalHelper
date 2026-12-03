@@ -158,3 +158,28 @@ test('content wire separates public file grants from private paths and validates
   assert.equal(parseProjectContentCoreReply('projectContent.saveNote', write(document)), undefined);
   assert.equal(parseProjectContentCoreReply('projectContent.updateDocument', write(note)), undefined);
 });
+
+test('restoring a version after restart restores removed attachment bytes, preserves later versions, and rejects stale or foreign-project restores', async t => {
+  const { databasePath, root, store, contents, importContent } = await setup(t);
+  const scope = { projectId, id: documentId };
+  take(await importContent(document, id(13)));
+  take(await contents.updateDocument({ ...scope, expectedRevision: 2, source: 'mcp', changes: { title: '调整', category: 'design', markdown: '设计', removeAttachmentIds: [id(13)] } }));
+  assert.equal(code(await contents.resolveFile({ owner: document, attachmentId: id(13) })), 'CONTENT_ATTACHMENT_NOT_FOUND');
+  store.close();
+  const reopened = new TaskStore({ databasePath }); t.after(() => reopened.close());
+  const coordinator = new AttachmentCoordinator(reopened.notes, root); await coordinator.initialize();
+  const history = new ProjectContentAttachments(reopened.projectContent, coordinator);
+  const latest = take(history.listDocumentVersions({ ...scope, limit: 1 }));
+  assert.equal(latest.nextBefore, 3); assert.equal(latest.items[0]!.source, 'mcp');
+  assert.deepEqual(take(history.listDocumentVersions({ ...scope, beforeRevision: 3 })).items.map(v => v.revision), [2,1]);
+  assert.equal(code(history.restoreDocumentVersion({ ...scope, projectId: id(9), revision: 2, expectedRevision: 3 })), 'DOCUMENT_NOT_FOUND');
+  assert.equal(code(history.restoreDocumentVersion({ ...scope, revision: 2, expectedRevision: 2 })), 'DOCUMENT_CONFLICT');
+  const restored = take(history.restoreDocumentVersion({ ...scope, revision: 2, expectedRevision: 3 }));
+  assert.deepEqual(restored.attachments.map(a => a.id), [id(13)]); assert.equal(restored.title, '文档');
+  assert.equal(restored.markdown, ''); assert.equal(restored.revision, 4);
+  assert.equal(await readFile(take(await history.resolveFile({ owner: document, attachmentId: id(13) })).path, 'utf8'), 'shared lifecycle');
+  assert.equal(take(history.getDocumentVersion({ ...scope, revision: 3 })).markdown, '设计');
+  assert.equal(take(history.getDocumentVersion({ ...scope, revision: 4 })).restoredFrom, 2);
+  take(await history.deleteDocument({ id: documentId, expectedRevision: 4 }));
+  assert.deepEqual(await readdir(root), ['.staging']);
+});

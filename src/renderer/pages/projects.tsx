@@ -8,8 +8,9 @@ import type { EnvTarget } from '../../contracts/env';
 import { newMilestoneId } from '../../contracts/milestones';
 import { documentCategoryLabels, newProjectDocumentId, type DocumentCategory } from '../../contracts/project-content';
 import { DocumentCategoryOptions, DocumentFilters, useDocumentFilters } from '../components/project-knowledge-docs';
+import { DocumentVersionHistory } from './document-version-history';
 import { DocumentLinkedApis } from './project-knowledge-apis';
-import type { ContentOwner, ProjectDocumentSummary } from '../../contracts/project-content';
+import type { ContentOwner, ProjectDocument, ProjectDocumentSummary } from '../../contracts/project-content';
 import { newAttachmentId } from '../../contracts/task-notes';
 import { api, errorText } from '../lib/bridge';
 import { useLive } from '../lib/live';
@@ -763,6 +764,7 @@ export function DocumentView({ id, onDeleted, zone }: { id: string; onDeleted: (
   const { run, pending } = useAction();
   const [title, setTitle] = useState<string>();
   const [confirm, setConfirm] = useState(false);
+  const [history, setHistory] = useState<ProjectDocument>();
   const previewImage = useProjectImagePreview('document', id);
   const d = doc.data;
   if (!d) return doc.error ? <LoadError message={errorText(doc.error)} onRetry={doc.reload} /> : <Skeleton rows={3} />;
@@ -774,9 +776,10 @@ export function DocumentView({ id, onDeleted, zone }: { id: string; onDeleted: (
       <input className="detail-title" aria-label="文档标题" value={shownTitle} maxLength={200} onChange={(e) => setTitle(e.target.value)}
         onBlur={() => { if (title !== undefined && title.trim() && title.trim() !== d.title) void run('title', () => api.projectContent.updateDocument({ id, expectedRevision: d.revision, changes: { title: title.trim() } }), { onFail: doc.reload }).then(() => setTitle(undefined)); }}
         onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
+      <button type="button" className="btn btn-sm btn-secondary" onClick={() => setHistory(d)}>版本历史</button>
       <button type="button" className="btn btn-sm btn-danger" onClick={() => setConfirm(true)}><Icon name="trash" size={14} />删除</button>
     </div>
-    <p className="caption muted num">更新于 {updated.month} 月 {updated.day} 日 {updated.toPlainTime().toString({ smallestUnit: 'minute' })} · 不保留历史版本</p>
+    <p className="caption muted num">更新于 {updated.month} 月 {updated.day} 日 {updated.toPlainTime().toString({ smallestUnit: 'minute' })} · v{d.revision}</p>
     <div className="document-metadata">
       <label><span className="caption muted">分类</span><select className="input" aria-label="文档分类"
         value={d.category ?? 'general'} disabled={pending.category}
@@ -805,7 +808,9 @@ export function DocumentView({ id, onDeleted, zone }: { id: string; onDeleted: (
         return true;
       }}
       onAddFiles={() => importFiles(owner, d.revision, toast, doc.reload)} />
-    {confirm && <Dialog title="确认要删除这篇文档吗？" description="删除后不能恢复，文档里的附件也会一起清理。" onClose={() => setConfirm(false)} footer={<>
+    {history && <DocumentVersionHistory key={history.revision} base={history} zone={zone} onRefresh={setHistory} onClose={() => setHistory(undefined)}
+      onRestored={() => { setHistory(undefined); doc.reload(); toast('success', '已恢复为新版本'); }} />}
+    {confirm && <Dialog title="确认要删除这篇文档吗？" description="删除后不能恢复，所有版本及附件也会一起清理。" onClose={() => setConfirm(false)} footer={<>
       <button type="button" className="btn btn-ghost" data-close onClick={() => setConfirm(false)}>先不删</button>
       <button type="button" className="btn btn-danger" disabled={pending.delete} onClick={() => void run('delete', () => api.projectContent.deleteDocument({ id, expectedRevision: d.revision }), { success: '文档已删除', onFail: doc.reload })
         .then((r) => { setConfirm(false); if (r) onDeleted(); })}>{pending.delete && <Spinner />}删除文档</button>

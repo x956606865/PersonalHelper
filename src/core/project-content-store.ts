@@ -1,10 +1,12 @@
 import { success, validate } from '../contracts/result';
 import type { Result, TaskError } from '../contracts/result';
-import { getProjectDocumentSchema } from '../contracts/project-content';
+import { createCoreDocumentSchema, updateCoreDocumentSchema } from '../contracts/project-content-wire';
+import { getProjectDocumentSchema, listDocumentVersionsSchema, getDocumentVersionSchema, restoreDocumentVersionSchema,
+  documentVersionSummarySchema, documentVersionSchema, type DocumentVersionPage, type DocumentVersion } from '../contracts/project-content';
 import { attachmentSchema, NOTE_MAX_ATTACHMENTS } from '../contracts/task-notes';
 import type { Attachment } from '../contracts/task-notes';
-import { contentOwnerSchema, getProjectNoteSchema, saveProjectNoteSchema, createProjectDocumentSchema,
-  updateProjectDocumentSchema, deleteProjectDocumentSchema, listProjectDocumentsSchema, documentSummarySchema,
+import { contentOwnerSchema, getProjectNoteSchema, saveProjectNoteSchema,
+  deleteProjectDocumentSchema, listProjectDocumentsSchema, documentSummarySchema,
   projectDocumentSchema, projectNoteSchema, normalizeDocumentQuery, contentAttachmentLookupSchema,
   importContentAttachmentSchema } from '../contracts/project-content';
 import type { ContentOwner, ProjectContent, ProjectNote, ProjectDocument, ProjectDocumentSummary,
@@ -24,6 +26,7 @@ const fromSummary = (row: DocumentSummaryRow): ProjectDocumentSummary => documen
   ...(row.module ? { module: row.module } : {}),
   ...(row.snippet ? { snippet: row.snippet } : {}),
 });
+const versionColumns = 'revision, updated_at AS updatedAt, source, restored_from AS restoredFrom';
 const reject = <T>(error: TaskError): Result<T> => ({ ok: false, error });
 const importGuardSchema = importContentAttachmentSchema.omit({ selectionId: true });
 const stageSchema = importContentAttachmentSchema.omit({ attachmentId: true, selectionId: true }).extend({ candidate: attachmentSchema });
@@ -73,7 +76,57 @@ export class ProjectContentStore implements ProjectContentStorePort {
     const parsed = validate(contentOwnerSchema, owner); if (!parsed.ok) return parsed;
     return this.ports.read(() => this.find(parsed.value));
   }
-  private touch(content: ProjectContent, events: CoreChangeEvent[], reason: 'updated' | 'attachment'): void {
+  private recordVersion(id: string, source: 'mcp' | 'workbench' = 'workbench', restoredFrom: number | null = null) {
+    this.ports.db.prepare(`INSERT INTO project_document_versions(document_id, revision, updated_at, source, restored_from, title, category, module, markdown)
+      SELECT id, revision, updated_at, ?, ?, title, category, module, markdown FROM project_documents WHERE id = ?`).run(source, restoredFrom, id);
+    this.ports.db.prepare(`INSERT INTO project_document_version_assets(document_id, revision, asset_id)
+      SELECT d.id, d.revision, a.asset_id FROM project_documents d JOIN document_attachments a ON a.document_id = d.id WHERE d.id = ?`).run(id);
+  }
+  listDocumentVersions(input: unknown): Result<DocumentVersionPage> {
+    const parsed = validate(listDocumentVersionsSchema, input); if (!parsed.ok) return parsed;
+    const { id, projectId, limit, beforeRevision } = parsed.value;
+    return this.ports.read(() => {
+      if (!this.ports.db.prepare('SELECT 1 FROM project_documents WHERE id = ? AND project_id = ?').get(id, projectId))
+        return reject({ code: 'DOCUMENT_NOT_FOUND', documentId: id, writeOutcome: 'not_committed', message: '文档不存在。' });
+      const rows = this.ports.db.prepare(`SELECT ${versionColumns} FROM project_document_versions WHERE document_id = ?
+        ${beforeRevision === undefined ? '' : 'AND revision < ?'} ORDER BY revision DESC LIMIT ?`)
+        .all(id, ...(beforeRevision === undefined ? [] : [beforeRevision]), limit + 1);
+      const items = rows.slice(0, limit).map(row => documentVersionSummarySchema.parse(row));
+      return success({ items, nextBefore: rows.length > limit ? items[items.length - 1]!.revision : null });
+    });
+  }
+  private readVersion(id: string, projectId: string, revision: number): Result<DocumentVersion> {
+    const row = this.ports.db.prepare(`SELECT ${versionColumns}, title, category, module, markdown FROM project_document_versions
+      WHERE document_id = ? AND revision = ? AND EXISTS(SELECT 1 FROM project_documents WHERE id = ? AND project_id = ?)`).get(id, revision, id, projectId);
+    if (!row) return reject({ code: 'DOCUMENT_NOT_FOUND', documentId: id, writeOutcome: 'not_committed', message: '文档版本不存在。' });
+    const assets = this.ports.db.prepare(`SELECT a.* FROM assets a JOIN project_document_version_assets v ON v.asset_id = a.id
+      WHERE v.document_id = ? AND v.revision = ? ORDER BY a.created_at, a.id`).all(id, revision) as AssetRow[];
+    return success(documentVersionSchema.parse({ ...row, attachments: assets.map(fromAsset) }));
+  }
+  getDocumentVersion(input: unknown): Result<DocumentVersion> {
+    const parsed = validate(getDocumentVersionSchema, input); if (!parsed.ok) return parsed;
+    const { id, projectId, revision } = parsed.value;
+    return this.ports.read(() => this.readVersion(id, projectId, revision));
+  }
+  restoreDocumentVersion(input: unknown): Result<ProjectDocument> {
+    const parsed = validate(restoreDocumentVersionSchema, input); if (!parsed.ok) return parsed;
+    const { id, projectId, revision, expectedRevision } = parsed.value;
+    return this.ports.transaction((markWrite, events) => {
+      const current = this.findDocument(id, expectedRevision, projectId); if (!current.ok || revision === expectedRevision) return current;
+      const snapshot = this.readVersion(id, projectId, revision); if (!snapshot.ok) return snapshot;
+      const { title, category, module, markdown } = snapshot.value;
+      markWrite();
+      this.ports.db.prepare('UPDATE project_documents SET title = ?, title_search = ?, markdown = ?, category = ?, module = ? WHERE id = ?')
+        .run(title, normalizeDocumentQuery(title), markdown, category, module, id);
+      this.ports.db.prepare('DELETE FROM document_attachments WHERE document_id = ?').run(id);
+      this.ports.db.prepare(`INSERT INTO document_attachments(document_id, asset_id) SELECT document_id, asset_id
+        FROM project_document_version_assets WHERE document_id = ? AND revision = ?`).run(id, revision);
+      this.touch(current.value, events, 'updated', 'workbench', revision);
+      return this.findDocument(id);
+    });
+  }
+  private touch(content: ProjectContent, events: CoreChangeEvent[], reason: 'updated' | 'attachment',
+    source: 'workbench' | 'mcp' = 'workbench', restoredFrom: number | null = null): void {
     requireNextRevision(content.revision);
     const table = content.kind === 'project' ? 'projects' : 'project_documents';
     const id = content.kind === 'project' ? content.projectId : content.id;
@@ -81,7 +134,10 @@ export class ProjectContentStore implements ProjectContentStorePort {
       .run(this.ports.now(), id, content.revision);
     if (saved.changes !== 1) throw new Error('Project content revision guard failed.');
     if (content.kind === 'project') events.push({ type: 'project.changed', projectId: id, revision: content.revision + 1, reason: 'notes' });
-    else events.push({ type: 'project-document.changed', documentId: id, projectId: content.projectId, revision: content.revision + 1, reason });
+    else {
+      this.recordVersion(id, source, restoredFrom);
+      events.push({ type: 'project-document.changed', documentId: id, projectId: content.projectId, revision: content.revision + 1, reason });
+    }
   }
   private missing<T>(owner: ContentOwner, attachmentId: string): Result<T> {
     return reject({ code: 'CONTENT_ATTACHMENT_NOT_FOUND', owner: { kind: owner.kind, id: owner.id }, attachmentId, writeOutcome: 'not_committed', message: '此内容没有该附件。' });
@@ -94,7 +150,8 @@ export class ProjectContentStore implements ProjectContentStorePort {
     const { table, column } = attachmentOwners[owner.kind];
     for (const assetId of ids) {
       this.ports.db.prepare(`DELETE FROM ${table} WHERE ${column} = ? AND asset_id = ?`).run(owner.id, assetId);
-      this.ports.db.prepare("UPDATE assets SET state = 'deleting' WHERE id = ?").run(assetId);
+      this.ports.db.prepare(`UPDATE assets SET state = 'deleting' WHERE id = ? AND NOT EXISTS
+        (SELECT 1 FROM project_document_version_assets WHERE asset_id = assets.id)`).run(assetId);
     }
   }
   saveNote(input: unknown): Result<ProjectNote> {
@@ -114,7 +171,7 @@ export class ProjectContentStore implements ProjectContentStorePort {
     });
   }
   createDocument(input: unknown): Result<ProjectDocument> {
-    const parsed = validate(createProjectDocumentSchema, input); if (!parsed.ok) return parsed;
+    const parsed = validate(createCoreDocumentSchema, input); if (!parsed.ok) return parsed;
     const { id, projectId, title, markdown, category = 'general', module = '' } = parsed.value;
     return this.ports.transaction((markWrite, events) => {
       if (this.ports.db.prepare('SELECT 1 FROM project_documents WHERE id = ?').get(id)) return reject({ code: 'DOCUMENT_ALREADY_EXISTS',
@@ -123,6 +180,7 @@ export class ProjectContentStore implements ProjectContentStorePort {
       const timestamp = this.ports.now(); markWrite();
       this.ports.db.prepare(`INSERT INTO project_documents (id, project_id, title, title_search, markdown, category, module, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, projectId, title, normalizeDocumentQuery(title), markdown, category, module, timestamp, timestamp);
+      this.recordVersion(id, parsed.value.source);
       events.push({ type: 'project-document.changed', documentId: id, projectId, revision: 1, reason: 'created' });
       return this.findDocument(id);
     });
@@ -170,7 +228,7 @@ export class ProjectContentStore implements ProjectContentStorePort {
     });
   }
   updateDocument(input: unknown): Result<ProjectDocument> {
-    const parsed = validate(updateProjectDocumentSchema, input); if (!parsed.ok) return parsed;
+    const parsed = validate(updateCoreDocumentSchema, input); if (!parsed.ok) return parsed;
     const { id, expectedRevision, changes } = parsed.value;
     return this.ports.transaction((markWrite, events) => {
       const current = this.findDocument(id, expectedRevision, parsed.value.projectId); if (!current.ok) return current;
@@ -184,7 +242,7 @@ export class ProjectContentStore implements ProjectContentStorePort {
       this.ports.db.prepare('UPDATE project_documents SET title = ?, title_search = ?, markdown = ?, category = ?, module = ? WHERE id = ?')
         .run(title, normalizeDocumentQuery(title), markdown, category, module, id);
       this.removeAttachments(owner, removeIds);
-      this.touch(current.value, events, 'updated');
+      this.touch(current.value, events, 'updated', parsed.value.source);
       return this.findDocument(id);
     });
   }
@@ -195,6 +253,8 @@ export class ProjectContentStore implements ProjectContentStorePort {
       const current = this.findDocument(id, expectedRevision); if (!current.ok) return current;
       requireNextRevision(expectedRevision); markWrite();
       this.removeAttachments({ kind: 'document', id }, current.value.attachments.map((asset) => asset.id));
+      this.ports.db.prepare(`UPDATE assets SET state = 'deleting' WHERE id IN
+        (SELECT asset_id FROM project_document_version_assets WHERE document_id = ?)`).run(id);
       const deleted = this.ports.db.prepare('DELETE FROM project_documents WHERE id = ? AND revision = ?').run(id, expectedRevision);
       if (deleted.changes !== 1) throw new Error('Document deletion revision guard failed.');
       events.push({ type: 'project-document.changed', documentId: id, projectId: current.value.projectId,
@@ -226,7 +286,7 @@ export class ProjectContentStore implements ProjectContentStorePort {
       return success(asset);
     });
   }
-  publish(owner: ContentOwner, revision: number, attachmentId: string): Result<ProjectContent> {
+  publish(owner: ContentOwner, revision: number, attachmentId: string, source: 'mcp' | 'workbench' = 'workbench'): Result<ProjectContent> {
     const parsed = validate(importGuardSchema, { owner, expectedRevision: revision, attachmentId }); if (!parsed.ok) return parsed;
     const value = parsed.value;
     return this.ports.transaction((markWrite, events) => {
@@ -236,7 +296,7 @@ export class ProjectContentStore implements ProjectContentStorePort {
         throw new Error('Missing staged attachment.');
       const { table, column } = attachmentOwners[value.owner.kind];
       this.ports.db.prepare(`INSERT INTO ${table} (${column}, asset_id) VALUES (?, ?)`).run(value.owner.id, value.attachmentId);
-      this.touch(checked.value, events, 'attachment');
+      this.touch(checked.value, events, 'attachment', source);
       return this.find(value.owner);
     });
   }

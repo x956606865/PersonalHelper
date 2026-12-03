@@ -51,11 +51,6 @@ test('migration seven preserves version six content, rolls back failures and pro
     assert.throws(() => db.prepare("UPDATE assets SET state='deleting' WHERE id=?").run(id(10)), /ATTACHMENT_REFERENCED/);
     assert.throws(() => db.prepare("UPDATE assets SET media_type='application/octet-stream' WHERE id=?").run(id(10)), /ASSET_METADATA_IMMUTABLE|CALENDAR_IMAGE_TYPE/);
     assert.throws(() => db.prepare('UPDATE calendar_event_images SET event_id=? WHERE asset_id=?').run(id(5), id(10)), /ATTACHMENT_OWNER_IMMUTABLE/);
-    const notes = new TaskNotesStore(db, () => { throw new Error('No task lookup needed'); },
-      (work) => db.transaction(() => work(() => {}, []))(), (work) => db.transaction(work)(), () => now);
-    assert.deepEqual(notes.cleanupCandidates('startup'), { ok: true, value: [id(12), id(13)] });
-    assert.deepEqual(notes.finishCleanup(id(10)), { ok: true, value: true });
-    assert.deepEqual(db.prepare('SELECT state FROM assets WHERE id=?').get(id(10)), { state: 'ready' });
     for (let n = 20; n < 69; n++) { addAsset(n); own.run(id(4), id(n)); }
     addAsset(69); assert.throws(() => own.run(id(4), id(69)), /ATTACHMENT_LIMIT/);
     assert.throws(() => db.prepare('DELETE FROM calendar_events WHERE id=?').run(id(4)), /FOREIGN KEY/);
@@ -66,6 +61,13 @@ test('migration seven preserves version six content, rolls back failures and pro
     assert.throws(() => db.prepare('DELETE FROM projects WHERE id=?').run(id(70)), /FOREIGN KEY/);
     assert.equal(db.prepare('DELETE FROM calendar_events WHERE id=?').run(id(71)).changes, 1);
     assert.equal(db.prepare('DELETE FROM projects WHERE id=?').run(id(70)).changes, 1);
+    // Production opens the store only after all migrations have completed.
+    migrateTaskDatabase(db);
+    const notes = new TaskNotesStore(db, () => { throw new Error('No task lookup needed'); },
+      (work) => db.transaction(() => work(() => {}, []))(), (work) => db.transaction(work)(), () => now);
+    assert.deepEqual(notes.cleanupCandidates('startup'), { ok: true, value: [id(12), id(13), id(69)] });
+    assert.deepEqual(notes.finishCleanup(id(10)), { ok: true, value: true });
+    assert.deepEqual(db.prepare('SELECT state FROM assets WHERE id=?').get(id(10)), { state: 'ready' });
   } finally { db.close(); }
 });
 
@@ -78,7 +80,7 @@ test('schema ten upgrades version nine without rewriting data or checksums and e
     const before = db.prepare('SELECT * FROM calendar_events').all();
     const history = db.prepare('SELECT * FROM schema_migrations ORDER BY version').all();
     migrateTaskDatabase(db); migrateTaskDatabase(db);
-    assert.equal(db.pragma('user_version', { simple: true }), 20);
+    assert.equal(db.pragma('user_version', { simple: true }), 21);
     assert.deepEqual(db.prepare('SELECT * FROM calendar_events').all(), before);
     assert.deepEqual(db.prepare('SELECT * FROM schema_migrations WHERE version<=9 ORDER BY version').all(), history);
     assert.throws(() => migrateTaskDatabase(db, taskMigrations.map((sql, i) => i === 8 ? sql + '\n-- changed' : sql)), /CHECKSUM/);

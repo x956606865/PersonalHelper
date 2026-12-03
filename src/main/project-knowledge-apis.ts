@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { savedRequest, type HttpFolder } from '../contracts/http-client';
-import { apiDefinition, apiDefinitionInput, apiSearchInput, splitApiAddress, type ApiDefinition } from '../contracts/project-knowledge-apis';
+import { savedRequest, type HttpFolder, type SavedRequest } from '../contracts/http-client';
+import { apiDefinition, apiPathSchema, apiDefinitionInput, apiSearchInput, splitApiAddress, type ApiDefinition, type ApiVersionSource, type HttpEntry } from '../contracts/project-knowledge-apis';
 import type { ProjectContentClient } from '../contracts/project-content';
 import { getSavedRequest, listRequests, saveRequest } from './http-client';
 import type { HttpFolders } from './http-folders';
@@ -15,7 +15,10 @@ export interface KnowledgeHttpAccess {
 }
 interface ApiDependencies {http:KnowledgeHttpAccess; getDocument:ProjectContentClient['getDocument']}
 
-function revision(def:ApiDefinition) { return createHash('sha256').update(JSON.stringify(def)).digest('hex'); }
+function revision(def:ApiDefinition,version:number) {
+  // Keep the original revision usable when an existing request receives its first baseline.
+  return createHash('sha256').update(JSON.stringify(version===1?def:[version,def])).digest('hex');
+}
 function foldersById(store:KnowledgeHttpStore) {return new Map(store.folders.list().map(folder=>[folder.id,folder]));}
 
 export async function linkedProjectApis(store:KnowledgeHttpStore,documentId:string) {
@@ -61,6 +64,58 @@ function inheritedPolicy(folders:ReadonlyMap<string,HttpFolder>,folderId:string|
   return JSON.stringify(policies);
 }
 
+export async function saveVersionedRequest(store:KnowledgeHttpStore,entry:SavedRequest,prior:SavedRequest|undefined,source:ApiVersionSource,restoredFrom:number|null=null) {
+  if(entry.kind==='websocket')return saveRequest(store.requests,entry);
+  const folders=foldersById(store);
+  const before=prior && prior.kind!=='websocket'?apiDefinition(prior,folders):undefined;
+  const after=apiDefinition(entry,folders);
+  store.folders.versions.stage(before,after,source,restoredFrom);
+  await saveRequest(store.requests,entry);
+  return store.folders.versions.sync(entry.id,after);
+}
+
+export async function currentDefinition(store:KnowledgeHttpStore,id:string) {
+  const entry=await getSavedRequest(store.requests,id);
+  if(!entry || entry.kind==='websocket')throw new Error('当前项目中没有该 HTTP 接口。');
+  const current=apiDefinition(entry,foldersById(store));
+  const currentVersion=store.folders.versions.sync(id,current);
+  return {entry,current,currentVersion};
+}
+
+export async function restoreApiVersion(store:KnowledgeHttpStore,id:string,version:number,expectedVersion:number,documentExists:(id:string)=>Promise<boolean>) {
+  const {entry,currentVersion}=await currentDefinition(store,id);
+  if(currentVersion!==expectedVersion)throw new Error('接口已更新，请重新打开版本历史，核对差异后恢复。');
+  if(version===currentVersion)throw new Error('所选版本已是当前版本。');
+  const snapshot=store.folders.versions.read(id,version);
+  for(const docId of snapshot.documentIds)if(!await documentExists(docId))throw new Error('历史版本中的关联文档已删除，无法完整恢复。');
+  await persistDefinition(store,entry,snapshot,'restore',version);
+}
+
+async function persistDefinition(store:KnowledgeHttpStore,old:HttpEntry|undefined,next:ApiDefinition,source:'restore'|'mcp',restoredFrom:number|null=null) {
+  const folders=foldersById(store),current=old && apiDefinition(old,folders);
+  let folderId:string|undefined;
+  let missing=0;
+  for(const segment of next.folderPath) {
+    const found=[...folders.values()].find(folder=>folder.parentId===(folderId??null) && folder.name===segment);
+    if(!found)break;
+    folderId=found.id;missing++;
+  }
+  if(old && inheritedPolicy(folders,folderId)!==inheritedPolicy(folders,old.folderId))
+    throw new Error('目标目录的继承配置不同，请在接口管理中确认移动后再更新定义。');
+  if(current?.path!==next.path && !apiPathSchema.safeParse(next.path).success)throw new Error('历史路由包含不支持的地址，无法恢复。');
+  if(current?.path!==next.path && next.path.includes('{{'))throw new Error('请使用 {id} 形式的路径参数，路径中不能插入环境变量。');
+  const parts=splitApiAddress(old?.request.url??'/');
+  const url=old && current?.path===next.path ? old.request.url : parts.prefix+next.path+parts.suffix;
+  const entry=savedRequest.safeParse({...old,id:next.id,name:next.name,folderId,knowledge:{
+    purpose:next.purpose,constraints:next.constraints,examples:next.examples,documentIds:next.documentIds,
+  },request:{headers:[],body:'',...old?.request,method:next.method,url}});
+  if(!entry.success)throw new Error('接口定义与已保存请求不兼容，请检查路径、方法和原有请求体。');
+  for(const segment of next.folderPath.slice(missing))folderId=store.folders.create(folderId,segment).id;
+  if(entry.data.kind==='websocket')throw new Error('只能恢复 HTTP 接口。');
+  const version=await saveVersionedRequest(store,{...entry.data,folderId},old,source,restoredFrom);
+  return revision(next,version!);
+}
+
 async function saveDefinition(projectId:string,input:z.infer<typeof apiDefinitionInput>,deps:ApiDependencies) {
   return deps.http.write(projectId,async store=>{
     const old=await getSavedRequest(store.requests,input.id);
@@ -71,32 +126,16 @@ async function saveDefinition(projectId:string,input:z.infer<typeof apiDefinitio
       purpose:input.purpose,constraints:input.constraints??current?.constraints??[],
       examples:input.examples??current?.examples??[],documentIds:[...new Set(input.documentIds??current?.documentIds??[])],
     };
-    if(current && revision(current)===revision(next))return {id:input.id,revision:revision(current),changed:false};
-    if(current ? input.expectedRevision!==revision(current) : input.expectedRevision!==undefined)
+    const currentRevision=current && revision(current,store.folders.versions.sync(current.id,current));
+    if(current && JSON.stringify(current)===JSON.stringify(next))return {id:input.id,revision:currentRevision!,changed:false};
+    if(input.expectedRevision!==currentRevision)
       throw new Error('接口版本已变化，请先 get_project_api，再按最新版本更新。');
     if(input.documentIds) {
       for(const id of next.documentIds) if(!await linkedDocument(projectId,id,deps.getDocument))throw new Error('关联文档不存在于当前项目。');
     }
-    let folderId:string|undefined;
-    let missing=0;
-    for(const segment of input.folderPath) {
-      const found=[...folders.values()].find(folder=>folder.parentId===(folderId??null) && folder.name===segment);
-      if(!found)break;
-      folderId=found.id;missing++;
-    }
-    if(old && inheritedPolicy(folders,folderId)!==inheritedPolicy(folders,old.folderId))
-      throw new Error('目标目录的继承配置不同，请在接口管理中确认移动后再更新定义。');
-    if(current?.path!==next.path && next.path.includes('{{'))throw new Error('请使用 {id} 形式的路径参数，路径中不能插入环境变量。');
-    const parts=splitApiAddress(old?.request.url??'/');
-    const url=old && current?.path===next.path ? old.request.url : parts.prefix+next.path+parts.suffix;
-    const entry=savedRequest.safeParse({...old,id:next.id,name:next.name,folderId,knowledge:{
-      purpose:next.purpose,constraints:next.constraints,examples:next.examples,documentIds:next.documentIds,
-    },request:{headers:[],body:'',...old?.request,method:next.method,url}});
-    if(!entry.success)throw new Error('接口定义与已保存请求不兼容，请检查路径、方法和原有请求体。');
-    for(const segment of input.folderPath.slice(missing))folderId=store.folders.create(folderId,segment).id;
-    await saveRequest(store.requests,{...entry.data,folderId});
+    const newRevision=await persistDefinition(store,old,next,'mcp');
     deps.http.changed(projectId);
-    return {id:next.id,revision:revision(next),changed:true};
+    return {id:next.id,revision:newRevision,changed:true};
   });
 }
 
@@ -110,11 +149,9 @@ export function registerKnowledgeApis(server:McpServer, projectId:string, deps:A
     description:'Read the current API purpose, route, constraints, synthetic examples, and change/fix document excerpts. Read linked documents for full history.',
     inputSchema:z.strictObject({id:z.uuid()}),
   },async({id})=>{
-    const store=await deps.http.read(projectId),entry=await getSavedRequest(store.requests,id);
-    if(!entry || entry.kind==='websocket')throw new Error('当前项目中没有该 HTTP 接口。');
-    const def=apiDefinition(entry,foldersById(store));
+    const {current:def,currentVersion}=await deps.http.write(projectId,store=>currentDefinition(store,id));
     const docs=await Promise.all(def.documentIds.map(docId=>linkedDocument(projectId,docId,deps.getDocument)));
-    return result({...def,revision:revision(def),documents:docs.filter(doc=>doc!==null)});
+    return result({...def,revision:revision(def,currentVersion),documents:docs.filter(doc=>doc!==null)});
   });
   server.registerTool('save_project_api',{
     description:'Create or update one saved HTTP definition. Search first. For creation reuse the same UUID when retrying; updates need the revision from get_project_api. Supply folderPath from outermost to innermost, a relative route without a query, and purpose. Constraints are current rules. Examples are synthetic documentation text only. documentIds link existing project documents (including bug fixes and change notes). Omitted lists are preserved; supplied lists replace. Never supply credentials or real customer data. This tool does not send requests.',

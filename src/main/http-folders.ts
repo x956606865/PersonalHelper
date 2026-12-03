@@ -5,11 +5,15 @@ import Database from 'better-sqlite3';
 import {z} from 'zod';
 import {folderChange,insideFolder,projectPolicyChange,type ProjectPolicy,type HttpFolder} from '../contracts/http-client';
 
+import {HttpDefinitionVersions} from './http-definition-versions';
+
 export class HttpFolders {
+  readonly versions:HttpDefinitionVersions;
   private readonly db:Database.Database;
   constructor(file:string){
     closeSync(openSync(file,'a',0o600));
     this.db=new Database(file);
+    this.versions=new HttpDefinitionVersions(this.db);
     this.db.exec(`CREATE TABLE IF NOT EXISTS folders(id TEXT PRIMARY KEY,name TEXT NOT NULL,parentId TEXT REFERENCES folders(id));
       CREATE UNIQUE INDEX IF NOT EXISTS folder_siblings ON folders(ifnull(parentId,''),name)`);
     if(!this.db.prepare("SELECT 1 FROM pragma_table_info('folders') WHERE name='auth'").get())

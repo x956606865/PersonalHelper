@@ -168,7 +168,8 @@ export function interruptedCore(operation: CoreOperation, request?: unknown): Co
   const read = operation === 'get' || operation === 'list' || operation.endsWith('.get') || operation.endsWith('.list')
     || operation.endsWith('.resolveFile') || operation === 'projects.getOverview'
     || operation === 'schedule.calendar' || operation === 'schedule.today' || operation === 'holidays.query'
-    || operation === 'projectContent.getNote' || operation === 'projectContent.getDocument' || operation === 'projectContent.listDocuments';
+    || operation === 'projectContent.getNote' || operation === 'projectContent.getDocument' || operation === 'projectContent.listDocuments'
+    || operation === 'projectContent.getDocumentVersion' || operation === 'projectContent.listDocumentVersions';
   return read ? unavailable() : { ok: false, error: { code: 'OUTCOME_UNKNOWN', writeOutcome: 'unknown',
     message: '未能确认保存结果，请按原 ID 重新读取，不要直接重发。' } };
 }

@@ -38,19 +38,19 @@ test('updates only managed instructions, preserving UTF-8 BOM, CRLF, permissions
   await applyProjectAgentFile(context, (await previewProjectAgentFile(context)).hash);
   const suffix = '\r\n## 发布约定\r\n跑通测试。';
   await writeFile(filename, await readFile(filename, 'utf8') + suffix);
-  const database = { ...context, includeDatabase: true, connection: { id: 'primary-orders', name: '订单主库' } };
+  const database = { ...context, includeDatabase: true, connections: [{ id: 'orders-dev', name: '开发环境', database: 'dev' }, { id: 'orders-qa', name: '测试环境', database: 'qa' }] };
   const preview = await previewProjectAgentFile(database);
   assert.ok(preview.after.startsWith(prefix));
   assert.ok(preview.after.endsWith(suffix));
   assert.doesNotMatch(preview.after, /(?<!\r)\n/);
   assert.equal(preview.after.split('reipanel:project-agent:start').length, 2);
-  assert.ok(preview.after.includes(JSON.stringify({ projectId, name: '订单主库' })));
-  assert.ok(preview.after.includes('primary-orders'));
+  assert.ok(preview.after.includes(JSON.stringify({ projectId })));
+  for (const { id, name, database: db } of database.connections) assert.ok(preview.after.includes(JSON.stringify({name, database:db, connectionId:id})));
   await applyProjectAgentFile(database, preview.hash);
   assert.equal((await stat(filename)).mode & 0o777, 0o640);
   const withoutDb = await previewProjectAgentFile(context);
   assert.ok(withoutDb.after.endsWith(suffix));
-  assert.doesNotMatch(withoutDb.after, /primary-orders|rei-database/);
+  assert.doesNotMatch(withoutDb.after, /orders-dev|orders-qa|rei-database/);
 });
 
 test('changed file, changed target, changed DB policy and overlapping confirmations require a fresh preview', async t => {

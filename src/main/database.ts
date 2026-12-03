@@ -14,6 +14,7 @@ import {databaseSpace} from './database-space';
 import {statementStats,StatementObservation} from './database-statement-stats';
 import {DatabaseSchemaCache} from './database-schema';
 import {DatabaseAccess} from './database-access';
+import type {ProjectAgentDirectory} from '../contracts/project-agent';
 import {DatabaseHistory} from './database-history';
 import {DatabaseSql} from './database-sql';
 import {chooseCsvPath,exportResultCsv} from './database-csv';
@@ -73,7 +74,17 @@ export class DatabaseHost {
     try{return stored.parse(JSON.parse(await readFile(this.file(id),'utf8')));}
     catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return;throw e;}
   }
-  private async list():Promise<DbReply>{
+  async projectAgentDirectory(projectId:string):Promise<ProjectAgentDirectory> {
+    const {profiles} = await this.list();
+    const scope = this.access.credentialScopes();
+    const visible = new Set(scope.credentials.flatMap(credential => credential.connectionIds));
+    const summary = ({id,name,database}:DatabaseProfile) => ({id,name,database});
+    return {
+      connections:profiles.filter(p => p.projectId === projectId).map(summary),
+      databaseAccess:{...scope, otherConnections:profiles.filter(p => p.projectId !== projectId && visible.has(p.id)).map(summary)},
+    };
+  }
+  private async list():Promise<Extract<DbReply,{kind:'profiles'}>>{
     await mkdir(this.directory,{mode:0o700,recursive:true});
     const profiles:DatabaseProfile[]=[];
     for(const name of await readdir(this.directory)){

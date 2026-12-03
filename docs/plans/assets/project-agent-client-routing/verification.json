@@ -1,0 +1,40 @@
+{
+  "client": "codex-cli 0.162.1",
+  "scenarios": [
+    {
+      "question": "查 QA 库的 public.environment_marker 表，返回 label 的实际值。",
+      "tools": [
+        "list_connections",
+        "request_access",
+        "access_status",
+        "describe_table",
+        "query_sql",
+        "release_access"
+      ],
+      "answer": "QA 库 `public.environment_marker` 表中的 `label` 实际值为：\n\n`route-2dc5c58e-ca72`（查询结果 2，第 1 行）",
+      "grant": "released"
+    },
+    {
+      "question": "换 Dev 再跑一次。",
+      "tools": [
+        "list_connections",
+        "request_access",
+        "access_status",
+        "describe_table",
+        "query_sql",
+        "release_access"
+      ],
+      "answer": "DEV 库 `public.environment_marker` 表中的 `label` 实际值为：\n\n`route-c7f353b8-98c9`（查询结果 4，第 1 行）",
+      "grant": "released"
+    },
+    {
+      "question": "查一下订单系统 public.environment_marker 表里 label 的实际值。",
+      "tools": [
+        "list_connections"
+      ],
+      "answer": "查到订单系统有两个可用环境：**订单 QA**（`orders_qa`）和 **订单 DEV**（`orders_dev`）。请指定要查询哪个环境的 `public.environment_marker.label`。",
+      "grant": null
+    }
+  ],
+  "rulesSha256": "2bedba2d22dccb7b3db01ac4efd149805d3936268a6ad870b7d7f0cea7952a1a"
+}

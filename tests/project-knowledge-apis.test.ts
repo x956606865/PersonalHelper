@@ -8,7 +8,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { checkRouteChange, requestRoute } from '../src/contracts/project-knowledge-apis';
-import { registerKnowledgeApis } from '../src/main/project-knowledge-apis';
+import { currentDefinition, registerKnowledgeApis, restoreApiVersion, saveVersionedRequest } from '../src/main/project-knowledge-apis';
 import { HttpFolders } from '../src/main/http-folders';
 import { saveRequest, getSavedRequest } from '../src/main/http-client';
 
@@ -70,6 +70,47 @@ test('editing a runnable request through MCP preserves private request fields an
   assert.equal((await save({...current,folderPath:[folder.name]})).isError,true);
   assert.equal((await save({...current,method:'GET'})).isError,true);
   assert.equal((await get()).revision,current.expectedRevision);
+  const history=store.folders.versions;
+  assert.deepEqual(history.list(id).map(v=>[v.version,v.source]),[[2,'mcp'],[1,'baseline']]);
+  assert.deepEqual(history.list(id,2).map(v=>v.version),[1]);
+  assert.doesNotMatch(JSON.stringify([history.read(id,1),history.read(id,2)]),/private/i);
+  // Changing only private request data must survive a restore without creating an API definition version.
+  const privateEdit={...actual,request:{...actual.request,body:'newPrivateBody',headers:[['x-current','newPrivateHeader'] as [string,string]]}};
+  await saveVersionedRequest(store,privateEdit,actual,'desktop');
+  assert.equal((await currentDefinition(store,id)).currentVersion,2);
+  await restoreApiVersion(store,id,1,2,async()=>true);
+  assert.deepEqual(history.list(id).map(v=>[v.version,v.source,v.restoredFrom]),[[3,'restore',1],[2,'mcp',null],[1,'baseline',null]]);
+  const restored=await getSavedRequest(store.requests,id);
+  assert.ok(restored && restored.kind!=='websocket');
+  assert.deepEqual(restored.request,{...privateEdit.request,url:old.request.url});
+  assert.deepEqual(restored.auth,old.auth);
+  assert.deepEqual(history.read(id,3),history.read(id,1));
+  assert.notEqual((await get()).revision,initial.revision);
+  assert.equal((await save(change)).isError,true);
+  await assert.rejects(restoreApiVersion(store,id,2,1,async()=>true),/接口已更新/);
+  assert.equal(history.list(id).length,3);
+});
+
+test('reconciles interrupted API writes and checks linked documents before restoring', async t=>{
+  const root=await mkdtemp(path.join(tmpdir(),'rei-api-version-'));
+  const store={requests:path.join(root,'requests'),folders:new HttpFolders(path.join(root,'folders.sqlite'))};
+  t.after(()=>{store.folders.close();return rm(root,{recursive:true,force:true});});
+  const id=randomUUID(), doc=randomUUID();
+  const original={id,name:'用户列表',knowledge:{purpose:'读取用户',constraints:[],examples:[],documentIds:[doc]},
+    request:{method:'GET' as const,url:'/users',headers:[],body:''}};
+  await saveVersionedRequest(store,original,undefined,'desktop');
+  const first=(await currentDefinition(store,id)).current;
+  const second={...first,name:'读取账户',documentIds:[]};
+  const history=store.folders.versions;
+  history.stage(first,second,'mcp');
+  assert.equal((await currentDefinition(store,id)).currentVersion,1);
+  assert.deepEqual(history.list(id).map(v=>v.source),['desktop']);
+  history.stage(first,second,'mcp');
+  await saveRequest(store.requests,{...original,name:second.name,knowledge:{...original.knowledge,documentIds:[]}});
+  assert.equal((await currentDefinition(store,id)).currentVersion,2);
+  assert.deepEqual(history.list(id).map(v=>v.source),['mcp','desktop']);
+  await assert.rejects(restoreApiVersion(store,id,1,2,async candidate=>{assert.equal(candidate,doc);return false;}),/关联文档已删除/);
+  assert.equal((await currentDefinition(store,id)).currentVersion,2);
 });
 
 test('saving a stale editor draft cannot restore an API route until its change is acknowledged', () => {

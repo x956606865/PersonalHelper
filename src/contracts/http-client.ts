@@ -1,4 +1,4 @@
-import {apiKnowledgeSchema,type ApiDefinition} from './project-knowledge-apis';
+import {apiKnowledgeSchema,type ApiDefinition,type ApiVersionPage} from './project-knowledge-apis';
 import {queryDefaults,type QueryDefault} from './http-query-defaults';
 import type {BrowserLoginContext,BrowserLoginStatus} from './http-oauth';
 import {socketTemplateUrl,socketDraft,type SocketAction,type SocketUpdate} from './http-websocket';
@@ -120,6 +120,9 @@ export const libraryDeletion=z.object({
 });
 export type LibraryDeletion=z.infer<typeof libraryDeletion>;
 export interface HttpClient {
+  listApiVersions(id:string,before?:number):Promise<ApiVersionPage>;
+  readApiVersion(id:string,version:number):Promise<ApiDefinition>;
+  restoreApiVersion(id:string,version:number,expectedVersion:number):Promise<void>;
   linkedApis(documentId:string):Promise<ApiDefinition[]>;
   onKnowledgeChanged(listener:(linksOnly:boolean)=>void):()=>void;
   browserLogin(action:'status'|'start'|'cancel',context:BrowserLoginContext):Promise<BrowserLoginStatus|null>;

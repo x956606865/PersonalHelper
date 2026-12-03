@@ -14,6 +14,9 @@ export class ProjectContentAttachments {
     return this.coordinator.write(() => this.store.saveNote(input), (content, cleanupPending) => ({ content, cleanupPending }));
   }
   createDocument(input: unknown): Result<ProjectDocument> { return this.store.createDocument(input); }
+  listDocumentVersions(input: unknown) { return this.store.listDocumentVersions(input); }
+  getDocumentVersion(input: unknown) { return this.store.getDocumentVersion(input); }
+  restoreDocumentVersion(input: unknown) { return this.store.restoreDocumentVersion(input); }
   getDocument(input: unknown): Result<ProjectDocument> { return this.store.getDocument(input); }
   listDocuments(input: unknown): Result<ProjectDocumentPage> { return this.store.listDocuments(input); }
   updateDocument(input: unknown): Promise<Result<ContentWrite>> {
@@ -28,7 +31,7 @@ export class ProjectContentAttachments {
     return this.coordinator.importFile(value, {
       check: () => this.store.checkImport(value.owner, value.expectedRevision, value.attachmentId),
       stage: (asset) => this.store.stage(value.owner, value.expectedRevision, asset),
-      publish: () => this.store.publish(value.owner, value.expectedRevision, value.attachmentId),
+      publish: () => this.store.publish(value.owner, value.expectedRevision, value.attachmentId, value.source),
     }, (content, cleanupPending) => ({ content, cleanupPending }));
   }
   resolveFile(input: unknown): Promise<Result<{ path: string; attachment: Attachment }>> {

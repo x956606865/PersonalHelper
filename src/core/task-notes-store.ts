@@ -120,6 +120,7 @@ export class TaskNotesStore {
         AND NOT EXISTS (SELECT 1 FROM task_attachments WHERE asset_id = assets.id)
         AND NOT EXISTS (SELECT 1 FROM project_note_attachments WHERE asset_id = assets.id)
         AND NOT EXISTS (SELECT 1 FROM document_attachments WHERE asset_id = assets.id)
+        AND NOT EXISTS (SELECT 1 FROM project_document_version_assets WHERE asset_id = assets.id)
         AND NOT EXISTS (SELECT 1 FROM calendar_event_images WHERE asset_id = assets.id)${filter}`);
       if (recovery === 'startup') statement.run(); else statement.run(recovery.attachmentId);
       return candidates();
@@ -132,6 +133,7 @@ export class TaskNotesStore {
         AND NOT EXISTS (SELECT 1 FROM task_attachments WHERE asset_id = assets.id)
         AND NOT EXISTS (SELECT 1 FROM project_note_attachments WHERE asset_id = assets.id)
         AND NOT EXISTS (SELECT 1 FROM document_attachments WHERE asset_id = assets.id)
+        AND NOT EXISTS (SELECT 1 FROM project_document_version_assets WHERE asset_id = assets.id)
         AND NOT EXISTS (SELECT 1 FROM calendar_event_images WHERE asset_id = assets.id)`).run(id);
       return success(true);
     });

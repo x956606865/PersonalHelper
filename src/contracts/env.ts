@@ -59,7 +59,7 @@ export const envOperationSchema = z.strictObject({
 export type EnvOperation = z.infer<typeof envOperationSchema>;
 export const envChangedSchema = z.strictObject({
   type: z.literal('env.changed'), targetId: taskIdSchema.nullable(), revision: revisionSchema,
-  reason: z.enum(['registered', 'config', 'preferences', 'preset', 'observation', 'applied', 'restored', 'imported', 'ignored']),
+  reason: z.enum(['registered', 'config', 'preferences', 'preset', 'observation', 'applied', 'restored', 'applied-record', 'imported', 'ignored']),
 });
 export type EnvChanged = z.infer<typeof envChangedSchema>;
 export const envSelectionSchema = z.strictObject({

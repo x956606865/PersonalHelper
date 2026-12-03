@@ -5,11 +5,13 @@ import { Dialog } from '../components/ui';
 import { RichMarkdownView } from '../components/rich-markdown-view';
 import { Icon } from '../components/icon';
 import { api, errorText } from '../lib/bridge';
+import { HttpDefinitionHistory } from './http-definition-history';
 import './project-knowledge-apis.css';
 
 export function ApiKnowledgeDialog({ projectId, definition, onClose }: {
   projectId: string; definition: ApiDefinition; onClose: () => void;
 }) {
+  const [history, setHistory] = useState(false);
   const [documents, setDocuments] = useState<ProjectDocument[]>([]);
   const [openDocument, setOpenDocument] = useState<string>();
   const [loading, setLoading] = useState(true);
@@ -43,6 +45,7 @@ export function ApiKnowledgeDialog({ projectId, definition, onClose }: {
     const result = await api.projectContent.getPreview({ owner:{kind:'document',id:openDocument,projectId},attachmentId });
     return result.ok ? result.value.url : undefined;
   }, [openDocument,projectId]);
+  if (history) return <HttpDefinitionHistory projectId={projectId} id={definition.id} onClose={()=>setHistory(false)}/>;
   return <Dialog wide title={doc?.title ?? '接口知识'} closeLabel="关闭" onClose={onClose}>
     <div className="api-knowledge">
       {doc ? <>
@@ -51,7 +54,7 @@ export function ApiKnowledgeDialog({ projectId, definition, onClose }: {
           onOpenAttachment={attachmentId => void api.projectContent.revealAttachment({owner:{kind:'document',id:doc.id,projectId},attachmentId})} previewImage={previewImage}/>
       </> : <>
         <header>{definition.folderPath.length > 0 && <div className="caption muted">{definition.folderPath.join(' / ')}</div>}
-          <h3>{definition.name}</h3><code>{definition.method} {definition.path}</code>
+          <div className="api-knowledge-heading"><h3>{definition.name}</h3><button className="btn btn-secondary btn-sm" onClick={()=>setHistory(true)}>版本历史</button></div><code>{definition.method} {definition.path}</code>
         </header>
         <section><h4>用途</h4><p>{definition.purpose || '尚未填写用途'}</p></section>
         {definition.constraints.length > 0 && <section><h4>使用约束</h4><ul>{definition.constraints.map((value,i) => <li key={i}>{value}</li>)}</ul></section>}

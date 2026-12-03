@@ -1,6 +1,6 @@
-import {apiRouteSchema,requestRoute,checkRouteChange} from '../contracts/project-knowledge-apis';
+import {apiDefinition,apiRouteSchema,requestRoute,checkRouteChange} from '../contracts/project-knowledge-apis';
 import {z} from 'zod';
-import {linkedProjectApis,type KnowledgeHttpAccess} from './project-knowledge-apis';
+import {currentDefinition,linkedProjectApis,restoreApiVersion,saveVersionedRequest,type KnowledgeHttpAccess} from './project-knowledge-apis';
 import {browserLoginContext} from '../contracts/http-oauth';
 import {browserSession,browserSessionKey,clearBrowserSessions,loginInBrowser} from './http-browser-login';
 import {clearClientTokens} from './http-oauth';
@@ -16,7 +16,7 @@ import {sendContext} from '../contracts/http-history';
 import {loadImportDocument} from './http-import-document';
 import {HttpDraftStore} from './http-workspace';
 import {HttpFolders} from './http-folders';
-import {httpUploads,listRequests,getSavedRequest,deleteHttpEntry,updateRequestMetadata,saveRequest,sendRequest,listEnvironments,markEnvironmentSecrets,saveEnvironment} from './http-client';
+import {httpUploads,listRequests,getSavedRequest,deleteHttpEntry,sendRequest,listEnvironments,markEnvironmentSecrets,saveEnvironment} from './http-client';
 import {HttpWebSockets} from './http-websocket';
 import {HttpHistory} from './http-history';
 import {randomUUID} from 'node:crypto';
@@ -48,7 +48,7 @@ function projectStores(root:string,id:string){
 }
 type Stores=ReturnType<typeof projectStores>;
 
-export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,args:unknown[],count:number)=>BrowserWindow,checkProject:(id:string)=>Promise<void>,changed:(projectId:string,linksOnly?:boolean)=>void=()=>{}):KnowledgeHttpAccess{
+export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,args:unknown[],count:number)=>BrowserWindow,checkProject:(id:string)=>Promise<void>,changed:(projectId:string,linksOnly?:boolean)=>void=()=>{},documentExists:(projectId:string,documentId:string)=>Promise<boolean>=async()=>false):KnowledgeHttpAccess{
   const opened=new Map<string,Promise<Stores>>();
   const deletions=new WeakMap<BrowserWindow,Map<string,{projectId:string;folders:HttpFolder[];entries:SavedRequest[]}>>();
   async function open(id:string){
@@ -94,6 +94,22 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
       return run(await projectStore(id),window,...args);
     });
   }
+  const versionNumber=z.number().int().positive();
+  // History reads reconcile two storage formats, so run them behind the same write queue as saves.
+  handle('api-versions',2,(s,_,rawId,before)=>write(s.id,async store=>{
+    const id=taskIdSchema.parse(rawId);
+    const {current,currentVersion}=await currentDefinition(store,id);
+    return {current,currentVersion,items:store.folders.versions.list(id,versionNumber.optional().parse(before))};
+  }));
+  handle('api-version',2,(s,_,rawId,input)=>write(s.id,async store=>{
+    const id=taskIdSchema.parse(rawId);
+    await currentDefinition(store,id);
+    return store.folders.versions.read(id,versionNumber.parse(input));
+  }));
+  handle('restore-api-version',3,(s,_,rawId,target,expected)=>write(s.id,async store=>{
+    await restoreApiVersion(store,taskIdSchema.parse(rawId),versionNumber.parse(target),versionNumber.parse(expected),id=>documentExists(s.id,id));
+    changed(s.id);
+  }));
   handle('linked-apis',1,(store,_,id)=>linkedProjectApis(store,taskIdSchema.parse(id)));
   handle('browser-login',2,async(s,window,action,input)=>{
     const context=browserLoginContext.parse(input),key=browserSessionKey(s.id,context);
@@ -175,7 +191,7 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
           delete copy.openApi;
           copy.examples=copy.examples?.map(({importKey,...example})=>({...example,id:randomUUID()}));
         }
-        await saveRequest(s.requests,copy);
+        await saveVersionedRequest(s,copy,undefined,'desktop');
         entries.push(copy);ids[entry.id]=copy.id;
       }
     }catch(error){
@@ -185,7 +201,22 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
     }
     return {folders,entries,ids};
   });
-  handle('update-folder',2,(s,_,id,change)=>s.folders.update(id,change));
+  handle('update-folder',2,async(s,_,id,change)=>{
+    if(!change || typeof change!=='object' || !('name' in change || 'parentId' in change))return s.folders.update(id,change);
+    const folderId=taskIdSchema.parse(id),oldFolders=s.folders.list();
+    const parents=new Map(oldFolders.map(f=>[f.id,f.parentId]));
+    const before=new Map(oldFolders.map(f=>[f.id,f]));
+    const entries=(await listRequests(s.requests,[])).filter(e=>e.folderId && insideFolder(e.folderId,folderId,parents));
+    return s.folders.versions.atomic(()=>{
+      const updated=s.folders.update(folderId,change);
+      const after=new Map(s.folders.list().map(f=>[f.id,f]));
+      for(const entry of entries)if(entry.kind!=='websocket') {
+        const next=apiDefinition(entry,after);
+        if(s.folders.versions.stage(apiDefinition(entry,before),next,'desktop'))s.folders.versions.sync(entry.id,next);
+      }
+      return updated;
+    });
+  });
   handle('delete-library-items',1,async(s,window,input)=>{
     const {requestIds,tree}=libraryDeletion.parse(input),ids=new Set(requestIds);
     const confirmed=new Set(tree?.folderIds);
@@ -247,8 +278,15 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
     return {folders:batch.folders,entries:batch.entries};
   });
   handle('delete-request',1,(s,_,id)=>deleteHttpEntry(s.requests,id));
-  handle('rename-request',2,(s,_,id,name)=>updateRequestMetadata(s.requests,id,{name:requestName.parse(name)}));
-  handle('move-request',2,(s,_,id,folder)=>updateRequestMetadata(s.requests,id,{folderId:s.folders.destination(folder)}));
+  async function updateMetadata(store:Stores,id:unknown,change:{name:string}|{folderId:string|undefined}){
+    const old=await getSavedRequest(store.requests,taskIdSchema.parse(id));
+    if(!old)throw new Error('请求不存在。');
+    const entry={...old,...change};
+    await saveVersionedRequest(store,entry,old,'desktop');
+    return entry;
+  }
+  handle('rename-request',2,(s,_,id,name)=>updateMetadata(s,id,{name:requestName.parse(name)}));
+  handle('move-request',2,(s,_,id,folder)=>updateMetadata(s,id,{folderId:s.folders.destination(folder)}));
   const guardedRequest=z.strictObject({entry:savedRequest,baseRoute:apiRouteSchema});
   handle('save',1,async(s,_,input)=>{
     const guarded=input && typeof input==='object' && 'baseRoute' in input?guardedRequest.parse(input):undefined;
@@ -260,7 +298,7 @@ export function registerHttpIpc(userData:string,verify:(e:IpcMainInvokeEvent,arg
       if(guarded)checkRouteChange(guarded.baseRoute,requestRoute(prior.request),requestRoute(entry.request));
       entry.knowledge=prior.knowledge;
     }
-    return saveRequest(s.requests,entry);
+    await saveVersionedRequest(s,entry,prior,'desktop');
   });
   const cookieEnvironment=httpEnvironment.shape.id.nullable();
   handle('preview-cookies',2,(s,_,env,input)=>{

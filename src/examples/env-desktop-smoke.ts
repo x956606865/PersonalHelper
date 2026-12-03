@@ -102,7 +102,8 @@ export async function runEnvDesktopSmoke(c: Bridge, testing: TaskSmokeClient): P
       const stalePreference = await c.env.prepareApply({ ...request, configs: refs((await configs()).filter(config => config.id === a.id || config.id === b.id)) });
       check('observer stale global preference revision is rejected', !stalePreference.ok && stalePreference.error.code === 'ENV_CONFLICT');
       await testing.observerReady('env-stale');
-      await wait(() => count('applied') >= 1);
+      await wait(() => count('applied') >= 1 && count('applied-record') >= 1);
+      check('first write and applied record are distinct notifications', count('applied') === 1);
       check('observer sees full replacement remove target-only keys', (await observe()).text === second);
       await testing.observerReady('env-applied');
       await wait(() => count('imported') >= 1);

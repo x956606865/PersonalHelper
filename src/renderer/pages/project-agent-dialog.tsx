@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { GitFileDiff } from '../../contracts/git';
 import type { ProjectAgentClient, ProjectAgentOptions, ProjectAgentPreview, ProjectAgentStatus } from '../../contracts/project-agent';
 import { Dialog, Notice, Spinner, useToast } from '../components/ui';
 import { GitDiffView, type DiffLayoutMode } from './git-diff-view';
+import { ProjectAgentCredentialScope } from './project-agent-credential-scope';
+import {api} from '../lib/bridge';
 import './project-agent-dialog.css';
 
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') : String(reason);
@@ -27,21 +29,38 @@ export function ProjectAgentDialog({ client, projectId, directory, onClose }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [options, setOptions] = useState<ProjectAgentOptions>({ includeDatabase: false });
+  const firstPreview = useRef(true);
   const [reload, setReload] = useState(0);
   const [result, setResult] = useState<{ options: ProjectAgentOptions; preview: ProjectAgentPreview }>();
   const [previewError, setPreviewError] = useState('');
   const preview = result?.options === options ? result.preview : undefined;
   useEffect(() => {
-    let live = true;
-    client.status(projectId).then(value => { if (live) setStatus(value); }, reason => { if (live) setError(messageOf(reason)); });
-    return () => { live = false; };
+    let generation = 0;
+    const refresh = () => {
+      const current = ++generation;
+      void client.status(projectId).then(value => { if (current === generation) setStatus(value); },
+        reason => { if (current === generation) { setStatus(undefined); setError(messageOf(reason)); } });
+    };
+    refresh();
+    const unsubscribe = api.database?.onAccessChanged(refresh);
+    return () => { generation++; unsubscribe?.(); };
   }, [client, projectId, reload]);
   useEffect(() => {
     let live = true;
     setResult(undefined);
     setPreviewError('');
-    if (!directory) return;
-    client.preview(projectId, options).then(value => { if (live) setResult({ options, preview: value }); },
+    if (!directory || options.connectionIds?.length === 0) return;
+    client.preview(projectId, options).then(value => {
+      if (!live) return;
+      if (firstPreview.current) {
+        firstPreview.current = false;
+        if (value.savedDatabaseOptions) {
+          setOptions(value.savedDatabaseOptions);
+          return;
+        }
+      }
+      setResult({ options, preview: value });
+    },
       reason => { if (live) setPreviewError(messageOf(reason)); });
     return () => { live = false; };
   }, [client, projectId, directory, options, reload]);
@@ -69,28 +88,23 @@ export function ProjectAgentDialog({ client, projectId, directory, onClose }: {
       <button type="button" className="btn btn-primary" disabled={busy || !preview || preview.before === preview.after}
         onClick={confirm}>确认写入</button>
     </>}>
-    <div className="project-agent-body">
+    <div className={directory ? "project-agent-body is-bound" : "project-agent-body"}>
       <div className="project-agent-settings">
         <div className="project-agent-scope">
           <label className="field-label" htmlFor="agent-rules-scope">注入内容</label>
           <select id="agent-rules-scope" className="select" value={options.includeDatabase ? 'database' : 'project'}
-            disabled={busy || !directory} onChange={e => {
+            disabled={busy || !directory || !status} onChange={e => {
+              firstPreview.current = false;
               const includeDatabase = e.target.value === 'database';
               setError('');
-              setOptions({ includeDatabase, ...(includeDatabase && status?.connections.length === 1 && { connectionId: status.connections[0]!.id }) });
+              const available = status?.connections ?? [];
+              const ids = available.length === 1 ? [available[0]!.id] : [];
+              setOptions({ includeDatabase, ...(includeDatabase && available.length > 0 && { connectionIds: ids }) });
             }}>
             <option value="project">项目文档与接口管理</option>
             <option value="database">项目文档、接口与数据库连接</option>
           </select>
         </div>
-        {options.includeDatabase && <div className="project-agent-scope">
-          <label className="field-label" htmlFor="agent-db-connection">本项目数据库连接</label>
-          <select id="agent-db-connection" className="select" value={options.connectionId ?? ''} disabled={busy || !status}
-            onChange={e => { setError(''); setOptions({ includeDatabase: true, connectionId: e.target.value || undefined }); }}>
-            <option value="">按当前项目查找</option>
-            {status?.connections.map(connection => <option key={connection.id} value={connection.id}>{connection.name}</option>)}
-          </select>
-        </div>}
         <div className="project-agent-mcp">
           <span className="field-label">项目 MCP</span>
           <div className="field-row">
@@ -103,9 +117,38 @@ export function ProjectAgentDialog({ client, projectId, directory, onClose }: {
           </div>
         </div>
       </div>
+      {options.includeDatabase && status && <fieldset className="project-agent-connections" disabled={busy}>
+        <legend className="field-label">本项目数据库连接</legend>
+        <div className="project-agent-choices">
+          {status.connections.map(connection => {
+            const selected = options.connectionIds ?? [];
+            const checked = selected.includes(connection.id);
+            return <label key={connection.id}>
+              <input type="checkbox" checked={checked} onChange={() => {
+                setError('');
+                setOptions({includeDatabase:true, connectionIds:checked
+                  ? selected.filter(id => id !== connection.id) : [...selected, connection.id]});
+              }}/>
+              <span>{connection.name}</span><small>{connection.database}</small>
+              {status.connections.some(other => other.id !== connection.id && other.name === connection.name && other.database === connection.database)
+                && <small>{connection.id}</small>}
+            </label>;
+          })}
+          {options.connectionIds?.filter(id => !status.connections.some(c => c.id === id)).map(id =>
+            <label key={id}><input type="checkbox" checked onChange={() => setOptions({includeDatabase:true,
+              connectionIds:options.connectionIds?.filter(selected => selected !== id)})}/><span>已失效的连接</span><small>{id}</small></label>)}
+          <label>
+            <input type="checkbox" checked={options.connectionIds === undefined}
+              onChange={e => { setError(''); setOptions({includeDatabase:true, connectionIds:e.target.checked ? undefined : []}); }}/>
+            <span>按项目实时查找</span>
+          </label>
+        </div>
+      </fieldset>}
+      {options.includeDatabase && status && <ProjectAgentCredentialScope directory={status} selectedIds={options.connectionIds}/>}
       {(error || previewError) && <Notice tone="error" actions={<button type="button" className="btn btn-secondary btn-sm" disabled={busy}
         onClick={() => { setError(''); setResult(undefined); setReload(value => value + 1); }}>刷新差异</button>}>{error || previewError}</Notice>}
-      {preview ? <PreviewDiff preview={preview} /> : directory && !previewError && <div className="field-row muted" role="status"><Spinner />正在读取 AGENTS.md…</div>}
+      {options.connectionIds?.length === 0 ? <p className="muted">选择要写入的连接，或选择按项目实时查找。</p>
+        : preview ? <PreviewDiff preview={preview} /> : directory && !previewError && <div className="field-row muted" role="status"><Spinner />正在读取 AGENTS.md…</div>}
     </div>
   </Dialog>;
 }

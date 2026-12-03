@@ -4,7 +4,7 @@ import { queryParts } from './http-environment';
 import type { HttpFolder, SavedRequest } from './http-client';
 
 export const apiKnowledgeSchema = z.strictObject({
-  purpose: z.string().trim().min(1).max(2000),
+  purpose: z.string().trim().max(2000),
   constraints: z.array(z.string().trim().min(1).max(1000)).max(32),
   examples: z.array(z.string().trim().min(1).max(2000)).max(16),
   documentIds: z.array(z.uuid()).max(64),
@@ -26,7 +26,7 @@ export const apiDefinitionInput = z.strictObject({
   method: z.enum(httpMethods),
   path: apiPathSchema,
   folderPath: z.array(z.string().trim().min(1).max(120)).max(16),
-  purpose: apiKnowledgeSchema.shape.purpose,
+  purpose: apiKnowledgeSchema.shape.purpose.min(1),
   constraints: apiKnowledgeSchema.shape.constraints.optional(),
   examples: apiKnowledgeSchema.shape.examples.optional(),
   documentIds: apiKnowledgeSchema.shape.documentIds.optional(),
@@ -70,3 +70,7 @@ export function apiDefinition(entry:HttpEntry, folders:ReadonlyMap<string,HttpFo
     documentIds:entry.knowledge?.documentIds ?? [],
   };
 }
+
+export type ApiVersionSource='baseline'|'external'|'desktop'|'mcp'|'restore';
+export interface ApiVersion {version:number;source:ApiVersionSource;createdAt:string;restoredFrom:number|null}
+export interface ApiVersionPage {currentVersion:number; current:ApiDefinition; items:ApiVersion[]}

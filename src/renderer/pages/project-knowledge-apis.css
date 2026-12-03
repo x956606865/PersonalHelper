@@ -10,3 +10,11 @@
 .api-knowledge-link {display:flex;align-items:center;gap:8px;min-width:0;padding:9px 12px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:inherit;text-align:start;overflow-wrap:anywhere;cursor:pointer}
 .api-knowledge-link:hover,.api-knowledge-link:focus-visible {background:var(--muted)}
 .api-knowledge-link small {margin-inline-start:auto;flex-shrink:0;color:var(--muted-foreground)}
+
+.api-knowledge-heading,.api-version-controls {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.dialog.wide:has(> .api-version-history) {max-width:920px;display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
+.api-version-history {display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0;overflow:auto;padding:3px}
+.api-version-controls label {display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:13px}
+.api-version-controls select {width:auto;max-width:100%}
+.api-version-history .git-diff-card {min-height:140px;height:min(45vh,420px)}
+.api-version-history p {margin:0}

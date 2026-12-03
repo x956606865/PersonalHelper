@@ -10,7 +10,7 @@ export interface ProjectAgentFileContext {
   projectId: string;
   projectName: string;
   includeDatabase: boolean;
-  connection?: ProjectAgentConnection;
+  connections?: ProjectAgentConnection[];
 }
 
 const start = '<!-- reipanel:project-agent:start -->';
@@ -33,12 +33,18 @@ function agentBlock(context: ProjectAgentFileContext, eol: string) {
   ];
   if (context.includeDatabase) {
     lines.push('', ...databaseProjectRules.trimEnd().split('\n'), '',
-      '需要数据库证据时，通过已配置的 rei-database 调用 list_connections，参数使用 ' +
-      JSON.stringify({ projectId: context.projectId, ...(context.connection && { name: context.connection.name }) }) + '。');
-    lines.push(context.connection
-      ? '使用当前项目的连接 ' + JSON.stringify(context.connection.name) + '，核对返回的项目 ID 和连接 ID ' + context.connection.id + ' 后再申请。该连接不可用时，请用户确认目标。'
-      : '核对返回的项目 ID。多个连接符合时请用户选择，未找到时在工作台检查此项目的连接共享设置。');
-    lines.push('申请时向 request_access 传入选定的 connectionId、用途及所需范围。');
+      '调用 rei-database 的 list_connections，按项目过滤 ' + JSON.stringify({ projectId: context.projectId }) + '。');
+    if (context.connections?.length) {
+      lines.push('本仓库可申请的目标如下，每项列出连接名、数据库名和连接 ID。', '');
+      for (const connection of context.connections) {
+        lines.push('- ' + JSON.stringify({name: connection.name, database: connection.database, connectionId: connection.id}));
+      }
+      lines.push('', '从清单中选择与任务或已有脚本明确指定的环境、库名相符的一项，与实时结果核对项目 ID、连接 ID、名称和库名。目标不可用时说明原因并停止该次申请。');
+    } else {
+      lines.push('按任务或已有脚本明确指定的环境、库名，在当前项目的实时结果中选择连接。');
+    }
+    lines.push('唯一匹配即可直接申请。环境不明或多个连接都匹配时先询问用户。切换环境时为目标连接单独申请，每次 request_access 都传入对应的 connectionId 和用途。',
+      '运行仓库脚本时，用获批的任务 ID 调用 request_script_run，由工作台注入对应的 DATABASE_URL。');
   }
   return [...lines, end].join(eol);
 }
@@ -86,7 +92,22 @@ async function readSnapshot(context: ProjectAgentFileContext) {
 }
 
 export async function previewProjectAgentFile(context: ProjectAgentFileContext): Promise<ProjectAgentPreview> {
-  return (await readSnapshot(context)).preview;
+  const {preview} = await readSnapshot(context);
+  const begin = preview.before.indexOf(start);
+  const block = preview.before.slice(begin, preview.before.indexOf(end, begin));
+  if (begin < 0 || !block.includes('项目 ID 为 ' + context.projectId + '。') || !block.includes('## 业务数据库访问')) return preview;
+  const ids = [];
+  for (const line of block.split(/\r?\n/)) {
+    if (!line.startsWith('- {"name":')) continue;
+    try {
+      const route = JSON.parse(line.slice(2));
+      if (typeof route.connectionId === 'string') ids.push(route.connectionId);
+    } catch { /* Keep an edited list in explicit-selection mode for review. */ }
+  }
+  const legacy = block.match(/核对返回的项目 ID 和连接 ID ([a-f0-9-]{36}) 后再申请/);
+  if (legacy) ids.push(legacy[1]!);
+  const explicit = ids.length > 0 || block.includes('本仓库可申请的目标如下');
+  return {...preview, savedDatabaseOptions:{ includeDatabase:true, connectionIds:explicit ? ids : undefined }};
 }
 
 const writing = new Set<string>();

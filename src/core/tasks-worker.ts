@@ -109,6 +109,9 @@ try {
         case 'projectContent.getNote': return content.getNote(input);
         case 'projectContent.saveNote': return content.saveNote(input);
         case 'projectContent.createDocument': return content.createDocument(input);
+        case 'projectContent.listDocumentVersions': return content.listDocumentVersions(input);
+        case 'projectContent.getDocumentVersion': return content.getDocumentVersion(input);
+        case 'projectContent.restoreDocumentVersion': return content.restoreDocumentVersion(input);
         case 'projectContent.getDocument': return content.getDocument(input);
         case 'projectContent.listDocuments': return content.listDocuments(input);
         case 'projectContent.updateDocument': return content.updateDocument(input);

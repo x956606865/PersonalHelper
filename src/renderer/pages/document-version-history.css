@@ -1,0 +1,10 @@
+.dialog.wide:has(> .document-version-history) { max-width: 980px; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; }
+.document-version-history { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; overflow: auto; padding: 3px; }
+.document-version-choices { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.document-version-choices label { display: grid; gap: 6px; max-width: 100%; font-size: 13px; }
+.document-version-choices select { min-width: 0; max-width: 100%; }
+.document-version-history .git-diff-card { min-height: 140px; height: min(48vh, 480px); }
+.document-version-history .git-diff-header { flex-shrink: 0; }
+
+.document-version-history .git-diff-scroll { min-height: 0; }
+.document-version-history select:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }

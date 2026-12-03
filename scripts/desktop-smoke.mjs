@@ -55,7 +55,7 @@ for (const run of [1, 2]) {
   assert.equal(report.environment.packaged, packaged);
   assert.equal(report.environment.userData, userData);
   assert.equal(report.core.ok, true);
-  assert.equal(report.core.value.schemaVersion, 20);
+  assert.equal(report.core.value.schemaVersion, 21);
   assert.equal(report.core.value.databasePath, path.join(userData, 'data', 'reipanel.sqlite'));
   for (const role of ['driver', 'observer']) {
     assert.equal(report.reports[role].passed, true);
