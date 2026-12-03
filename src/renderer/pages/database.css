@@ -342,3 +342,15 @@
 .db-mcp-credential { border: 1px solid var(--border); border-radius: 8px; padding: 7px 12px; }
 .db-mcp-credential-row strong { overflow-wrap: anywhere; }
 .db-mcp-credential-confirm { padding-top: 10px; }
+
+.dialog:has(> .db-connection-fields) { overflow: hidden; }
+.db-connection-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  margin: -4px;
+}

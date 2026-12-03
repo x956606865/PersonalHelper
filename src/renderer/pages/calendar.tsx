@@ -201,7 +201,7 @@ function DayPanel({ date, today, zone, entries, holiday, onOpenEvent, onAdd, onR
 }) {
   const { run, pending } = useAction();
   const badge = holiday && (holiday.kind === 'holiday' || holiday.kind === 'makeup-workday' || holiday.kind === 'unknown') ? holidayBadge(holiday) : null;
-  return <aside className={`card${big ? '' : ' day-panel'}`} aria-label="当天安排" style={big ? undefined : { alignSelf: 'flex-start' }}>
+  return <aside className={`card${big ? ' swap-in' : ' day-panel'}`} aria-label="当天安排" style={big ? undefined : { alignSelf: 'flex-start' }}>
     {!big && <div className="title-row">
       <h2 className="num" style={{ fontSize: 18, lineHeight: '28px', fontWeight: 600 }}>{monthDay(date)}{date === today ? ' · 今天' : ''}</h2>
       {badge && <span className={`badge${badge.tone}`}>{badge.text}</span>}

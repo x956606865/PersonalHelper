@@ -12,6 +12,17 @@ function shouldReduceMotion(): boolean {
   );
 }
 
+export function dismissTableSurface(element: HTMLElement | null, close: () => void) {
+  if (!element || shouldReduceMotion()) { close(); return; }
+  if (element.inert) return;
+  element.inert = true;
+  element.dataset.leaving = 'true';
+  const exit = element.getAnimations().find(animation =>
+    animation instanceof CSSAnimation && animation.animationName.endsWith('-out'));
+  if (!exit) { close(); return; }
+  void exit.finished.catch(() => {}).then(() => { if (element.isConnected) close(); });
+}
+
 function cancelRunningAnimations(el: HTMLElement): void {
   if (typeof el.getAnimations !== 'function') return;
   for (const anim of el.getAnimations()) {

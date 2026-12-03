@@ -12,7 +12,7 @@ import type {
 import { buildColumnSortList } from '../../core/tables-commands';
 import { ROLLUP_MODE_LABELS } from '../../core/tables-columns';
 import { computeVirtualRowWindow, VIRTUAL_ROW_HEIGHT_PX } from '../../core/tables-projection';
-import type { ProjectedGroup, ProjectedRow, TableProjection } from '../../core/tables-projection';
+import type { ProjectedSubgroup, ProjectedRow, TableProjection } from '../../core/tables-projection';
 import { Icon } from '../components/icon';
 import { CellDisplay, CellInlineEditor, TagPill } from './tables-cell';
 import { TableCellContextMenu, TableHeaderContextMenu } from './tables-context-menu';
@@ -193,24 +193,27 @@ export function TablesGrid({
     return () => ro.disconnect();
   }, [doc.id, view.id]);
 
+  // Group headings occupy a row in the same scroll coordinate system as data cells.
+  const displayRows = useMemo(() => {
+    if (!projection.groups.length) return projection.flatRows;
+    const entries: (ProjectedRow | { header: ProjectedSubgroup; sub: boolean })[] = [];
+    for (const group of projection.groups) {
+      entries.push({ header: group, sub: false });
+      if (collapsedGroups[group.key]) continue;
+      if (!group.subgroups.length) entries.push(...group.rows);
+      for (const sub of group.subgroups) {
+        entries.push({ header: sub, sub: true });
+        if (!collapsedGroups[sub.key]) entries.push(...sub.rows);
+      }
+    }
+    return entries;
+  }, [projection.groups, projection.flatRows, collapsedGroups]);
   const effectiveMetrics = virtualViewportPreview ?? scrollMetrics;
-  const virtualWindow = useMemo(
-    () =>
-      projection.groups.length > 0
-        ? {
-            enabled: false,
-            startIndex: 0,
-            endIndex: projection.flatRows.length,
-            topSpacerPx: 0,
-            bottomSpacerPx: 0,
-          }
-        : computeVirtualRowWindow({
-            totalRows: projection.flatRows.length,
-            scrollTop: effectiveMetrics.scrollTop,
-            viewportHeight: effectiveMetrics.viewportHeight,
-          }),
-    [projection.groups.length, projection.flatRows.length, effectiveMetrics.scrollTop, effectiveMetrics.viewportHeight],
-  );
+  const virtualWindow = computeVirtualRowWindow({
+    totalRows: displayRows.length,
+    scrollTop: effectiveMetrics.scrollTop,
+    viewportHeight: effectiveMetrics.viewportHeight,
+  });
 
   const scopeClass = `tbl-scope-${safeCssToken(doc.id)}`;
   const cols = projection.visibleColumns;
@@ -348,7 +351,7 @@ export function TablesGrid({
     );
     if (!cell) {
       if (virtualWindow.enabled) {
-        const idx = projection.flatRows.findIndex((r) => r.row.id === activeCell.rowId);
+        const idx = displayRows.findIndex((entry) => 'row' in entry && entry.row.id === activeCell.rowId);
         if (idx >= 0) {
           scroller.scrollTop = Math.max(0, idx * VIRTUAL_ROW_HEIGHT_PX - 76);
         }
@@ -440,22 +443,9 @@ export function TablesGrid({
     window.addEventListener('mouseup', onUp);
   };
 
-  const visibleRowsInOrder = useMemo(() => {
-    if (projection.groups.length === 0) return projection.flatRows;
-    const list: ProjectedRow[] = [];
-    for (const group of projection.groups) {
-      if (collapsedGroups[group.key]) continue;
-      if (group.subgroups.length > 0) {
-        for (const sub of group.subgroups) {
-          if (collapsedGroups[sub.key]) continue;
-          list.push(...sub.rows);
-        }
-      } else {
-        list.push(...group.rows);
-      }
-    }
-    return list;
-  }, [projection.flatRows, projection.groups, collapsedGroups]);
+  const visibleRowsInOrder = useMemo(() => projection.groups.length
+    ? displayRows.filter((entry): entry is ProjectedRow => 'row' in entry)
+    : projection.flatRows, [displayRows, projection.groups.length, projection.flatRows]);
 
   const visibleRowIds = useMemo(
     () => visibleRowsInOrder.map((r) => r.row.id),
@@ -1017,85 +1007,41 @@ export function TablesGrid({
     );
   };
 
-  const renderGroupSection = (group: ProjectedGroup) => {
+  const renderHeader = (group: ProjectedSubgroup, sub: boolean) => {
     const isCollapsed = Boolean(collapsedGroups[group.key]);
     const colSpan = cols.length + 2;
     return (
-      <Fragment key={group.key}>
-        <tr className="tbl-group-row">
-          <td colSpan={colSpan} className="tbl-group-td">
-            <div className="tbl-group-bar">
-              <button
-                type="button"
-                className="tbl-group-toggle"
-                aria-expanded={!isCollapsed}
-                onClick={() => toggleGroup(group.key)}
-              >
-                <Icon name={isCollapsed ? 'chevronRight' : 'chevronDown'} size={14} />
-                {group.color ? (
-                  <TagPill label={group.label} color={group.color} />
-                ) : (
-                  <span className="tbl-group-title">{group.label}</span>
-                )}
-                <span className="tbl-subcount-badge num">{group.itemCount}</span>
-              </button>
-              <div className="tbl-group-summaries">
-                {cols.map((col) => {
-                  const text = group.summaries[col.id];
-                  if (!text) return null;
-                  return (
-                    <span key={col.id} className="tbl-group-summary-item num">
-                      {col.name}：{text}
-                    </span>
-                  );
-                })}
-              </div>
-            </div>
-          </td>
-        </tr>
-        {!isCollapsed &&
-          (group.subgroups.length > 0
-            ? group.subgroups.map((sub) => {
-                const subCollapsed = Boolean(collapsedGroups[sub.key]);
+      <tr key={group.key} className={sub ? 'tbl-group-row is-sub' : 'tbl-group-row'}>
+        <td colSpan={colSpan} className="tbl-group-td">
+          <div className={sub ? 'tbl-group-bar is-sub' : 'tbl-group-bar'}>
+            <button
+              type="button"
+              className="tbl-group-toggle"
+              aria-expanded={!isCollapsed}
+              onClick={() => toggleGroup(group.key)}
+            >
+              <Icon name={isCollapsed ? 'chevronRight' : 'chevronDown'} size={14} />
+              {group.color ? (
+                <TagPill label={group.label} color={group.color} />
+              ) : (
+                <span className="tbl-group-title">{group.label}</span>
+              )}
+              <span className="tbl-subcount-badge num">{group.itemCount}</span>
+            </button>
+            <div className="tbl-group-summaries">
+              {cols.map((col) => {
+                const text = group.summaries[col.id];
+                if (!text) return null;
                 return (
-                  <Fragment key={sub.key}>
-                    <tr className="tbl-group-row is-sub">
-                      <td colSpan={colSpan} className="tbl-group-td">
-                        <div className="tbl-group-bar is-sub">
-                          <button
-                            type="button"
-                            className="tbl-group-toggle"
-                            aria-expanded={!subCollapsed}
-                            onClick={() => toggleGroup(sub.key)}
-                          >
-                            <Icon name={subCollapsed ? 'chevronRight' : 'chevronDown'} size={14} />
-                            {sub.color ? (
-                              <TagPill label={sub.label} color={sub.color} />
-                            ) : (
-                              <span className="tbl-group-title">{sub.label}</span>
-                            )}
-                            <span className="tbl-subcount-badge num">{sub.itemCount}</span>
-                          </button>
-                          <div className="tbl-group-summaries">
-                            {cols.map((col) => {
-                              const text = sub.summaries[col.id];
-                              if (!text) return null;
-                              return (
-                                <span key={col.id} className="tbl-group-summary-item num">
-                                  {col.name}：{text}
-                                </span>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      </td>
-                    </tr>
-                    {!subCollapsed && sub.rows.map(renderDataRow)}
-                  </Fragment>
+                  <span key={col.id} className="tbl-group-summary-item num">
+                    {col.name}：{text}
+                  </span>
                 );
-              })
-            : group.rows.map(renderDataRow))}
-      </Fragment>
+              })}
+            </div>
+          </div>
+        </td>
+      </tr>
     );
   };
 
@@ -1277,9 +1223,7 @@ export function TablesGrid({
                   </div>
                 </td>
               </tr>
-            ) : projection.groups.length > 0 ? (
-              projection.groups.map(renderGroupSection)
-            ) : virtualWindow.enabled ? (
+            ) : (
               <>
                 {virtualWindow.topSpacerPx > 0 && (
                   <tr aria-hidden="true" className="tbl-virtual-spacer is-top">
@@ -1288,9 +1232,9 @@ export function TablesGrid({
                     </td>
                   </tr>
                 )}
-                {projection.flatRows
+                {displayRows
                   .slice(virtualWindow.startIndex, virtualWindow.endIndex)
-                  .map(renderDataRow)}
+                  .map(entry => 'header' in entry ? renderHeader(entry.header, entry.sub) : renderDataRow(entry))}
                 {virtualWindow.bottomSpacerPx > 0 && (
                   <tr aria-hidden="true" className="tbl-virtual-spacer is-bottom">
                     <td colSpan={cols.length + 2}>
@@ -1299,8 +1243,6 @@ export function TablesGrid({
                   </tr>
                 )}
               </>
-            ) : (
-              projection.flatRows.map(renderDataRow)
             )}
 
             <tr className="tbl-add-row">
@@ -1381,6 +1323,7 @@ export function TablesGrid({
           doc={doc}
           view={view}
           visibleColumns={cols}
+          hasParentRows={projection.hasParentRows}
           menu={effectiveHeaderContextMenu}
           scrollerRef={scrollRef}
           onClose={() => {

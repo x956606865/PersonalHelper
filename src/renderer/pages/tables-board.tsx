@@ -1,4 +1,7 @@
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
+import { VIRTUALIZE_ROW_THRESHOLD } from '../../core/tables-projection';
 import type { TableCommand, TableDocument } from '../../contracts/tables';
 import { formatCellPlainText, isCellEmpty } from '../../core/tables-columns';
 import type { TableProjection } from '../../core/tables-projection';
@@ -7,6 +10,53 @@ import { TagPill } from './tables-cell';
 import { useFlipElements, useSettleHighlight } from './tables-motion';
 
 type BoardLaneItem = TableProjection['boardLanes'][number];
+
+type LaneCardsProps = {
+  rows: BoardLaneItem['rows'];
+  dragId: string | null;
+  children: (item: BoardLaneItem['rows'][number]) => ReactNode;
+};
+
+function AllLaneCards({ rows, children }: LaneCardsProps) {
+  return rows.map(children);
+}
+
+function VirtualLaneCards({ rows, dragId, children }: LaneCardsProps) {
+  const list = useRef<HTMLDivElement>(null);
+  const scope = 'tbl-cards-' + useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const [margin, setMargin] = useState(0);
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const getScrollElement = useCallback(() => list.current?.closest<HTMLDivElement>('.tbl-board-scroll') ?? null, []);
+  useLayoutEffect(() => {
+    const scroller = getScrollElement();
+    if (scroller && list.current) {
+      setMargin(list.current.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop);
+    }
+  }, [getScrollElement]);
+  const getItemKey = useCallback((index: number) => rows[index]!.row.id, [rows]);
+  const pinned = useMemo(() => [dragId, focusedId].filter(Boolean).map(id => rows.findIndex(item => item.row.id === id)), [rows, dragId, focusedId]);
+  const virtual = useVirtualizer({
+    count: rows.length, getScrollElement, getItemKey,
+    estimateSize: () => 148, gap: 8, overscan: 5, scrollMargin: margin,
+    initialRect: { height: 640, width: 276 },
+    rangeExtractor: range => {
+      const indices = defaultRangeExtractor(range);
+      for (const index of pinned) if (index >= 0 && !indices.includes(index)) indices.push(index);
+      return indices.sort((a, b) => a - b);
+    },
+  });
+  const items = virtual.getVirtualItems();
+  // Position the measured wrappers, leaving each card's transform available for drag feedback.
+  const rules = items.map(item => `#${scope} > [data-index="${item.index}"] { top: ${item.start - margin}px; }`).join('\n');
+  return <div ref={list} id={scope} className="tbl-virtual-cards"
+    onFocus={e => setFocusedId(e.target.closest<HTMLElement>('[data-card-id]')?.dataset.cardId ?? null)}
+    onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setFocusedId(null); }}>
+    <style>{`#${scope} { height: ${virtual.getTotalSize()}px; }\n${rules}`}</style>
+    {items.map(item => <div key={item.key} data-index={item.index} ref={virtual.measureElement}>
+      {children(rows[item.index]!)}
+    </div>)}
+  </div>;
+}
 
 export function resolveBoardCardHoverTarget(opts: {
   draggedParentId: string | null;
@@ -132,6 +182,8 @@ export function TablesBoard({
     <div ref={scrollerRef} className="tbl-board-scroll" role="region" aria-label={`${doc.name} 看板视图`}>
       <div className="tbl-board-lanes">
         {projection.boardLanes.map((lane) => {
+          const Cards = projection.totalRowCount >= VIRTUALIZE_ROW_THRESHOLD && lane.rows.length > 12
+            ? VirtualLaneCards : AllLaneCards;
           const laneKey = lane.optionId ?? '__none__';
           const isLaneTarget = Boolean(
             dragCardId && dropTarget?.laneKey === laneKey && dropTarget.cardId === null,
@@ -169,7 +221,7 @@ export function TablesBoard({
               </header>
 
               <div className="tbl-board-cards">
-                {lane.rows.map((item) => {
+                <Cards rows={lane.rows} dragId={dragCardId}>{(item) => {
                   const { row, ancestorPath, hasChildren, childCount, rollups } = item;
                   const active = selectedRowId === row.id;
                   const isDragging = dragCardId === row.id;
@@ -183,7 +235,11 @@ export function TablesBoard({
                       data-card-id={row.id}
                       draggable={true}
                       className={`tbl-board-card${active ? ' is-selected' : ''}${isDragging ? ' is-dragging' : ''}${justMovedCardId === row.id ? ' is-just-moved' : ''}`}
-                      onClick={() => onOpenRow(row.id)}
+                      tabIndex={-1}
+                      onClick={event => {
+                        event.currentTarget.focus({ preventScroll: true });
+                        onOpenRow(row.id);
+                      }}
                       onDragStart={(e) => {
                         const fromInteractive = (e.target as HTMLElement | null)?.closest('select, button');
                         if (fromInteractive) {
@@ -316,7 +372,7 @@ export function TablesBoard({
                       </div>
                     </article>
                   );
-                })}
+                }}</Cards>
 
                 <button
                   type="button"

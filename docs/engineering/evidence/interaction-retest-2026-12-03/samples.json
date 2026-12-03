@@ -1,0 +1,2049 @@
+{
+  "detail": {
+    "section": "detail",
+    "count": 30,
+    "cpu": "Apple M3 Ultra",
+    "os": "27.0.0",
+    "revision": "2b4462f",
+    "samples": [
+      {
+        "name": "交付看板",
+        "first": 14.399999976158142,
+        "ready": 14.399999976158142,
+        "maxGap": 17.800000071525574,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 20.199999928474426,
+        "ready": 20.199999928474426,
+        "maxGap": 20.199999928474426,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板",
+        "first": 14.100000023841858,
+        "ready": 14.100000023841858,
+        "maxGap": 17.399999976158142,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 15.5,
+        "ready": 15.5,
+        "maxGap": 17.200000047683716,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板",
+        "first": 14.899999976158142,
+        "ready": 14.899999976158142,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 48
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 23.300000071525574,
+        "ready": 23.300000071525574,
+        "maxGap": 23.300000071525574,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板",
+        "first": 14.200000047683716,
+        "ready": 14.200000047683716,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 24.700000047683716,
+        "ready": 24.700000047683716,
+        "maxGap": 24.700000047683716,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板",
+        "first": 14.199999928474426,
+        "ready": 14.199999928474426,
+        "maxGap": 16.800000071525574,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 21.299999952316284,
+        "ready": 21.299999952316284,
+        "maxGap": 21.299999952316284,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板",
+        "first": 13.899999976158142,
+        "ready": 13.899999976158142,
+        "maxGap": 16.899999976158142,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 25.199999928474426,
+        "ready": 25.199999928474426,
+        "maxGap": 25.199999928474426,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板",
+        "first": 11.899999976158142,
+        "ready": 11.899999976158142,
+        "maxGap": 17.399999976158142,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 25.200000047683716,
+        "ready": 25.200000047683716,
+        "maxGap": 25.200000047683716,
+        "animations": {},
+        "presentation": 48
+      },
+      {
+        "name": "交付看板",
+        "first": 14.299999952316284,
+        "ready": 14.299999952316284,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 16.100000023841858,
+        "ready": 16.100000023841858,
+        "maxGap": 17.40000009536743,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板",
+        "first": 12.600000023841858,
+        "ready": 12.600000023841858,
+        "maxGap": 17.5,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 20.5,
+        "ready": 20.5,
+        "maxGap": 20.5,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板",
+        "first": 15.799999952316284,
+        "ready": 15.799999952316284,
+        "maxGap": 17.699999928474426,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 20.100000023841858,
+        "ready": 20.100000023841858,
+        "maxGap": 20.100000023841858,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板",
+        "first": 12.600000023841858,
+        "ready": 12.600000023841858,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 23.700000047683716,
+        "ready": 23.700000047683716,
+        "maxGap": 23.700000047683716,
+        "animations": {},
+        "presentation": 48
+      },
+      {
+        "name": "交付看板",
+        "first": 15.399999976158142,
+        "ready": 15.399999976158142,
+        "maxGap": 17.5,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 21.200000047683716,
+        "ready": 21.200000047683716,
+        "maxGap": 21.200000047683716,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板",
+        "first": 13.300000071525574,
+        "ready": 13.300000071525574,
+        "maxGap": 17.700000047683716,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 22.40000009536743,
+        "ready": 22.40000009536743,
+        "maxGap": 22.40000009536743,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板",
+        "first": 14.899999976158142,
+        "ready": 14.899999976158142,
+        "maxGap": 17.700000047683716,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 15.599999904632568,
+        "ready": 15.599999904632568,
+        "maxGap": 17.5,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "交付看板",
+        "first": 13.5,
+        "ready": 13.5,
+        "maxGap": 17.699999928474426,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 18.700000047683716,
+        "ready": 18.700000047683716,
+        "maxGap": 18.700000047683716,
+        "animations": {},
+        "presentation": 48
+      },
+      {
+        "name": "交付看板",
+        "first": 13.100000023841858,
+        "ready": 13.100000023841858,
+        "maxGap": 16.899999976158142,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 24,
+        "ready": 24,
+        "maxGap": 24,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板",
+        "first": 15.300000071525574,
+        "ready": 15.300000071525574,
+        "maxGap": 17.5,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 22.5,
+        "ready": 22.5,
+        "maxGap": 22.5,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板",
+        "first": 14,
+        "ready": 14,
+        "maxGap": 17.399999976158142,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 20.700000047683716,
+        "ready": 20.700000047683716,
+        "maxGap": 20.700000047683716,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板",
+        "first": 12.299999952316284,
+        "ready": 12.299999952316284,
+        "maxGap": 18.299999952316284,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 22.59999990463257,
+        "ready": 22.59999990463257,
+        "maxGap": 22.59999990463257,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板",
+        "first": 15.700000047683716,
+        "ready": 15.700000047683716,
+        "maxGap": 17.399999976158142,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 14.800000071525574,
+        "ready": 14.800000071525574,
+        "maxGap": 17.700000047683716,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "交付看板",
+        "first": 13.100000023841858,
+        "ready": 13.100000023841858,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 48
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 20.600000023841858,
+        "ready": 20.600000023841858,
+        "maxGap": 20.600000023841858,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板",
+        "first": 12.400000095367432,
+        "ready": 12.400000095367432,
+        "maxGap": 17.5,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 22.600000023841858,
+        "ready": 22.600000023841858,
+        "maxGap": 22.600000023841858,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板",
+        "first": 17.399999976158142,
+        "ready": 17.399999976158142,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 48
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 23.399999976158142,
+        "ready": 23.399999976158142,
+        "maxGap": 23.399999976158142,
+        "animations": {},
+        "presentation": 48
+      },
+      {
+        "name": "交付看板",
+        "first": 14,
+        "ready": 14,
+        "maxGap": 17.700000047683716,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 21.600000023841858,
+        "ready": 21.600000023841858,
+        "maxGap": 21.600000023841858,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板",
+        "first": 13.399999976158142,
+        "ready": 13.399999976158142,
+        "maxGap": 17.59999990463257,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 22.40000009536743,
+        "ready": 22.40000009536743,
+        "maxGap": 22.40000009536743,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板",
+        "first": 15.5,
+        "ready": 15.5,
+        "maxGap": 18,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 15.100000023841858,
+        "ready": 15.100000023841858,
+        "maxGap": 16.899999976158142,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "交付看板",
+        "first": 12.600000023841858,
+        "ready": 12.600000023841858,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 20.100000023841858,
+        "ready": 20.100000023841858,
+        "maxGap": 20.100000023841858,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板",
+        "first": 12.699999928474426,
+        "ready": 12.699999928474426,
+        "maxGap": 17.699999928474426,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 21.600000023841858,
+        "ready": 21.600000023841858,
+        "maxGap": 21.600000023841858,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "交付看板",
+        "first": 14.200000047683716,
+        "ready": 14.200000047683716,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 23.399999976158142,
+        "ready": 23.399999976158142,
+        "maxGap": 23.399999976158142,
+        "animations": {},
+        "presentation": 48
+      },
+      {
+        "name": "交付看板",
+        "first": 14.200000047683716,
+        "ready": 14.200000047683716,
+        "maxGap": 17.699999928474426,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "交付看板 / 返回网格",
+        "first": 23.100000023841858,
+        "ready": 23.100000023841858,
+        "maxGap": 23.100000023841858,
+        "animations": {},
+        "presentation": 48
+      },
+      {
+        "name": "按团队分组",
+        "first": 17.100000023841858,
+        "ready": 17.100000023841858,
+        "maxGap": 17.699999928474426,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 14,
+        "ready": 14,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "按团队分组",
+        "first": 19.700000047683716,
+        "ready": 19.700000047683716,
+        "maxGap": 19.700000047683716,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 14.200000047683716,
+        "ready": 14.200000047683716,
+        "maxGap": 17.700000047683716,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "按团队分组",
+        "first": 17.800000071525574,
+        "ready": 17.800000071525574,
+        "maxGap": 17.800000071525574,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 16.700000047683716,
+        "ready": 16.700000047683716,
+        "maxGap": 17.799999952316284,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组",
+        "first": 18.100000023841858,
+        "ready": 18.100000023841858,
+        "maxGap": 18.100000023841858,
+        "animations": {},
+        "presentation": 48
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 20.600000023841858,
+        "ready": 20.600000023841858,
+        "maxGap": 20.600000023841858,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组",
+        "first": 18.299999952316284,
+        "ready": 18.299999952316284,
+        "maxGap": 18.299999952316284,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 17.399999976158142,
+        "ready": 17.399999976158142,
+        "maxGap": 17.700000047683716,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组",
+        "first": 13.100000023841858,
+        "ready": 13.100000023841858,
+        "maxGap": 17.59999990463257,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 15.399999976158142,
+        "ready": 15.399999976158142,
+        "maxGap": 17.700000047683716,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组",
+        "first": 16.800000071525574,
+        "ready": 16.800000071525574,
+        "maxGap": 17.300000071525574,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 15.699999928474426,
+        "ready": 15.699999928474426,
+        "maxGap": 16.899999976158142,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组",
+        "first": 17,
+        "ready": 17,
+        "maxGap": 17.09999990463257,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 14.700000047683716,
+        "ready": 14.700000047683716,
+        "maxGap": 17,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "按团队分组",
+        "first": 14.800000071525574,
+        "ready": 14.800000071525574,
+        "maxGap": 17.700000047683716,
+        "animations": {},
+        "presentation": 48
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 16.600000023841858,
+        "ready": 16.600000023841858,
+        "maxGap": 17.300000071525574,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组",
+        "first": 19.200000047683716,
+        "ready": 19.200000047683716,
+        "maxGap": 19.200000047683716,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 18.09999990463257,
+        "ready": 18.09999990463257,
+        "maxGap": 18.09999990463257,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组",
+        "first": 13.899999976158142,
+        "ready": 13.899999976158142,
+        "maxGap": 17.700000047683716,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 19.299999952316284,
+        "ready": 19.299999952316284,
+        "maxGap": 19.299999952316284,
+        "animations": {},
+        "presentation": 48
+      },
+      {
+        "name": "按团队分组",
+        "first": 15.200000047683716,
+        "ready": 15.200000047683716,
+        "maxGap": 17.5,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 18.200000047683716,
+        "ready": 18.200000047683716,
+        "maxGap": 18.200000047683716,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组",
+        "first": 14.600000023841858,
+        "ready": 14.600000023841858,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 15.900000095367432,
+        "ready": 15.900000095367432,
+        "maxGap": 17.5,
+        "animations": {},
+        "presentation": 48
+      },
+      {
+        "name": "按团队分组",
+        "first": 11.800000071525574,
+        "ready": 11.800000071525574,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 14.600000023841858,
+        "ready": 14.600000023841858,
+        "maxGap": 17.699999928474426,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "按团队分组",
+        "first": 17.899999976158142,
+        "ready": 17.899999976158142,
+        "maxGap": 17.899999976158142,
+        "animations": {},
+        "presentation": 48
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 18,
+        "ready": 18,
+        "maxGap": 18,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组",
+        "first": 19.200000047683716,
+        "ready": 19.200000047683716,
+        "maxGap": 19.200000047683716,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 17.600000023841858,
+        "ready": 17.600000023841858,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组",
+        "first": 15.5,
+        "ready": 15.5,
+        "maxGap": 17.199999928474426,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 15.800000071525574,
+        "ready": 15.800000071525574,
+        "maxGap": 17.700000047683716,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组",
+        "first": 15,
+        "ready": 15,
+        "maxGap": 17,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 18.100000023841858,
+        "ready": 18.100000023841858,
+        "maxGap": 18.100000023841858,
+        "animations": {},
+        "presentation": 48
+      },
+      {
+        "name": "按团队分组",
+        "first": 18.200000047683716,
+        "ready": 18.200000047683716,
+        "maxGap": 18.200000047683716,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 16.399999976158142,
+        "ready": 16.399999976158142,
+        "maxGap": 17,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组",
+        "first": 17.299999952316284,
+        "ready": 17.299999952316284,
+        "maxGap": 17.699999928474426,
+        "animations": {},
+        "presentation": 48
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 14.300000071525574,
+        "ready": 14.300000071525574,
+        "maxGap": 17.59999990463257,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "按团队分组",
+        "first": 18,
+        "ready": 18,
+        "maxGap": 18,
+        "animations": {},
+        "presentation": 48
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 19.5,
+        "ready": 19.5,
+        "maxGap": 19.5,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组",
+        "first": 18,
+        "ready": 18,
+        "maxGap": 18,
+        "animations": {},
+        "presentation": 48
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 17.699999928474426,
+        "ready": 17.699999928474426,
+        "maxGap": 17.700000047683716,
+        "animations": {},
+        "presentation": 48
+      },
+      {
+        "name": "按团队分组",
+        "first": 16.5,
+        "ready": 16.5,
+        "maxGap": 17.399999976158142,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 16.800000071525574,
+        "ready": 16.800000071525574,
+        "maxGap": 17.5,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组",
+        "first": 14.5,
+        "ready": 14.5,
+        "maxGap": 17.5,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 19.5,
+        "ready": 19.5,
+        "maxGap": 19.5,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组",
+        "first": 16.299999952316284,
+        "ready": 16.299999952316284,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 18,
+        "ready": 18,
+        "maxGap": 18,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组",
+        "first": 17.899999976158142,
+        "ready": 17.899999976158142,
+        "maxGap": 17.899999976158142,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 15,
+        "ready": 15,
+        "maxGap": 17.299999952316284,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "按团队分组",
+        "first": 18.100000023841858,
+        "ready": 18.100000023841858,
+        "maxGap": 18.100000023841858,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 16.200000047683716,
+        "ready": 16.200000047683716,
+        "maxGap": 17.699999928474426,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组",
+        "first": 17.600000023841858,
+        "ready": 17.600000023841858,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 15.800000071525574,
+        "ready": 15.800000071525574,
+        "maxGap": 17.5,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组",
+        "first": 17.800000071525574,
+        "ready": 17.800000071525574,
+        "maxGap": 17.800000071525574,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 21.40000009536743,
+        "ready": 21.40000009536743,
+        "maxGap": 21.40000009536743,
+        "animations": {},
+        "presentation": 48
+      },
+      {
+        "name": "按团队分组",
+        "first": 14.799999952316284,
+        "ready": 14.799999952316284,
+        "maxGap": 17.700000047683716,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "按团队分组 / 返回网格",
+        "first": 15.799999952316284,
+        "ready": 15.799999952316284,
+        "maxGap": 16.90000009536743,
+        "animations": {},
+        "presentation": 56
+      }
+    ],
+    "layouts": [],
+    "errors": [],
+    "rendererModified": true,
+    "versions": {
+      "electron": "44.9.0",
+      "chromium": "152.0.7977.167"
+    },
+    "frameBaseline": 16.700000000000045,
+    "titleControls": [
+      {
+        "name": "选择 数字订阅与云服务总览",
+        "width": 24,
+        "height": 24,
+        "x": 332,
+        "padding": "0px"
+      },
+      {
+        "name": "拖拽调整行顺序或层级",
+        "width": 24,
+        "height": 24,
+        "x": 359,
+        "padding": "0px"
+      },
+      {
+        "name": "折叠子行",
+        "width": 24,
+        "height": 24,
+        "x": 386,
+        "padding": "0px"
+      }
+    ],
+    "交付看板": {
+      "nodes": 241,
+      "rows": 10
+    },
+    "按团队分组": {
+      "nodes": 998,
+      "rows": 41
+    },
+    "form": {
+      "innerHeight": 600,
+      "dialogBottom": 576,
+      "footerTop": 520,
+      "footerBottom": 552,
+      "scrollHeight": 552,
+      "clientHeight": 552,
+      "footerHeight": 32,
+      "padding": "24px"
+    },
+    "drawer": {
+      ".tbl-sidebar": {
+        "width": 0,
+        "contentWidth": 0,
+        "padding": "0px"
+      },
+      ".tbl-scroll-area": {
+        "width": 496,
+        "contentWidth": 1508,
+        "padding": "0px"
+      },
+      ".tbl-drawer": {
+        "width": 379,
+        "contentWidth": 379,
+        "padding": "0px"
+      },
+      ".tbl-drawer-body": {
+        "width": 364,
+        "contentWidth": 364,
+        "padding": "16px 18px 28px"
+      }
+    },
+    "complete": true
+  },
+  "scale": {
+    "section": "scale",
+    "count": 6,
+    "cpu": "Apple M3 Ultra",
+    "os": "27.0.0",
+    "revision": "2b4462f",
+    "samples": [
+      {
+        "name": "表格 / 进入 3000 行",
+        "first": 20.09999990463257,
+        "ready": 35.699999928474426,
+        "maxGap": 20.09999990463257,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "表格 / 筛选 3000 行",
+        "first": 8.200000047683716,
+        "ready": 8.200000047683716,
+        "maxGap": 17.700000047683716,
+        "animations": {},
+        "presentation": 48
+      },
+      {
+        "name": "表格 / 滚动 3000 行",
+        "first": 30.399999976158142,
+        "ready": 30.399999976158142,
+        "maxGap": 30.399999976158142,
+        "animations": {}
+      },
+      {
+        "name": "表格 / 3000 行切看板",
+        "first": 14.5,
+        "ready": 14.5,
+        "maxGap": 17.200000047683716,
+        "animations": {},
+        "presentation": 64
+      },
+      {
+        "name": "表格 / 3000 行切网格",
+        "first": 20.199999928474426,
+        "ready": 20.199999928474426,
+        "maxGap": 20.199999928474426,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "表格 / 返回 8 行",
+        "first": 14.199999928474426,
+        "ready": 31.299999952316284,
+        "maxGap": 17.5,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "表格 / 进入 3000 行",
+        "first": 28.799999952316284,
+        "ready": 46.60000002384186,
+        "maxGap": 28.799999952316284,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "表格 / 筛选 3000 行",
+        "first": 8,
+        "ready": 8,
+        "maxGap": 17.699999928474426,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "表格 / 滚动 3000 行",
+        "first": 30.09999990463257,
+        "ready": 30.09999990463257,
+        "maxGap": 30.09999990463257,
+        "animations": {}
+      },
+      {
+        "name": "表格 / 3000 行切看板",
+        "first": 15,
+        "ready": 15,
+        "maxGap": 17.699999928474426,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "表格 / 3000 行切网格",
+        "first": 28.399999976158142,
+        "ready": 28.399999976158142,
+        "maxGap": 28.399999976158142,
+        "animations": {},
+        "presentation": 64
+      },
+      {
+        "name": "表格 / 返回 8 行",
+        "first": 14.5,
+        "ready": 31.600000023841858,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "表格 / 进入 3000 行",
+        "first": 29.09999990463257,
+        "ready": 47,
+        "maxGap": 29.09999990463257,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "表格 / 筛选 3000 行",
+        "first": 9.600000023841858,
+        "ready": 9.600000023841858,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "表格 / 滚动 3000 行",
+        "first": 30.699999928474426,
+        "ready": 30.699999928474426,
+        "maxGap": 30.699999928474426,
+        "animations": {}
+      },
+      {
+        "name": "表格 / 3000 行切看板",
+        "first": 13.899999976158142,
+        "ready": 13.899999976158142,
+        "maxGap": 17.799999952316284,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "表格 / 3000 行切网格",
+        "first": 24.600000023841858,
+        "ready": 24.600000023841858,
+        "maxGap": 24.600000023841858,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "表格 / 返回 8 行",
+        "first": 14.5,
+        "ready": 31.5,
+        "maxGap": 17.699999928474426,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "表格 / 进入 3000 行",
+        "first": 11.100000023841858,
+        "ready": 46.200000047683716,
+        "maxGap": 19.300000071525574,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "表格 / 筛选 3000 行",
+        "first": 5.799999952316284,
+        "ready": 5.799999952316284,
+        "maxGap": 17.700000047683716,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "表格 / 滚动 3000 行",
+        "first": 28.299999952316284,
+        "ready": 28.299999952316284,
+        "maxGap": 28.299999952316284,
+        "animations": {}
+      },
+      {
+        "name": "表格 / 3000 行切看板",
+        "first": 13.200000047683716,
+        "ready": 13.200000047683716,
+        "maxGap": 17.700000047683716,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "表格 / 3000 行切网格",
+        "first": 27.40000009536743,
+        "ready": 27.40000009536743,
+        "maxGap": 27.40000009536743,
+        "animations": {},
+        "presentation": 64
+      },
+      {
+        "name": "表格 / 返回 8 行",
+        "first": 14.699999928474426,
+        "ready": 31.59999990463257,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "表格 / 进入 3000 行",
+        "first": 27.5,
+        "ready": 45.90000009536743,
+        "maxGap": 27.5,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "表格 / 筛选 3000 行",
+        "first": 9.200000047683716,
+        "ready": 9.200000047683716,
+        "maxGap": 17.399999976158142,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "表格 / 滚动 3000 行",
+        "first": 30.299999952316284,
+        "ready": 30.299999952316284,
+        "maxGap": 30.299999952316284,
+        "animations": {}
+      },
+      {
+        "name": "表格 / 3000 行切看板",
+        "first": 14,
+        "ready": 14,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "表格 / 3000 行切网格",
+        "first": 26,
+        "ready": 26,
+        "maxGap": 26,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "表格 / 返回 8 行",
+        "first": 13.899999976158142,
+        "ready": 30.899999976158142,
+        "maxGap": 17.5,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "表格 / 进入 3000 行",
+        "first": 11.200000047683716,
+        "ready": 46,
+        "maxGap": 19.100000023841858,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "表格 / 筛选 3000 行",
+        "first": 5.799999952316284,
+        "ready": 5.799999952316284,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 24
+      },
+      {
+        "name": "表格 / 滚动 3000 行",
+        "first": 29.699999928474426,
+        "ready": 29.699999928474426,
+        "maxGap": 29.699999928474426,
+        "animations": {}
+      },
+      {
+        "name": "表格 / 3000 行切看板",
+        "first": 13.5,
+        "ready": 13.5,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "表格 / 3000 行切网格",
+        "first": 25.799999952316284,
+        "ready": 25.799999952316284,
+        "maxGap": 25.799999952316284,
+        "animations": {},
+        "presentation": 56
+      },
+      {
+        "name": "表格 / 返回 8 行",
+        "first": 14.399999976158142,
+        "ready": 31.5,
+        "maxGap": 17.100000023841858,
+        "animations": {},
+        "presentation": 40
+      }
+    ],
+    "layouts": [],
+    "errors": [],
+    "rendererModified": true,
+    "versions": {
+      "electron": "44.9.0",
+      "chromium": "152.0.7977.167"
+    },
+    "frameBaseline": 16.699999999999932,
+    "boardDom": {
+      "cards": 9,
+      "nodes": 245
+    },
+    "gridDom": {
+      "rows": 42,
+      "nodes": 1521
+    },
+    "complete": true
+  },
+  "motion": {
+    "section": "motion",
+    "count": 6,
+    "cpu": "Apple M3 Ultra",
+    "os": "27.0.0",
+    "revision": "2b4462f",
+    "samples": [
+      {
+        "name": "阅读 / 引用下一页",
+        "first": 13.5,
+        "ready": 13.5,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "阅读 / 引用上一页",
+        "first": 13.799999952316284,
+        "ready": 13.799999952316284,
+        "maxGap": 17.699999928474426,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "阅读 / 引用下一页",
+        "first": 12.700000047683716,
+        "ready": 12.700000047683716,
+        "maxGap": 17.5,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "阅读 / 引用上一页",
+        "first": 14.299999952316284,
+        "ready": 14.299999952316284,
+        "maxGap": 17.5,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "阅读 / 引用下一页",
+        "first": 12.5,
+        "ready": 12.5,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "阅读 / 引用上一页",
+        "first": 14.299999952316284,
+        "ready": 14.299999952316284,
+        "maxGap": 17.399999976158142,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "阅读 / 引用下一页",
+        "first": 14.299999952316284,
+        "ready": 14.299999952316284,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "阅读 / 引用上一页",
+        "first": 14.300000071525574,
+        "ready": 14.300000071525574,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "阅读 / 引用下一页",
+        "first": 13.599999904632568,
+        "ready": 13.599999904632568,
+        "maxGap": 17.40000009536743,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "阅读 / 引用上一页",
+        "first": 14.799999952316284,
+        "ready": 14.799999952316284,
+        "maxGap": 17.5,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "阅读 / 引用下一页",
+        "first": 13,
+        "ready": 13,
+        "maxGap": 17.399999976158142,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "阅读 / 引用上一页",
+        "first": 15,
+        "ready": 15,
+        "maxGap": 17.699999928474426,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "引用 / 打开关联表格",
+        "first": 11.400000095367432,
+        "ready": 28.100000023841858,
+        "maxGap": 17.699999928474426,
+        "animations": {
+          "table-dialog-in": 1,
+          "fade-in": 1
+        },
+        "presentation": 48
+      },
+      {
+        "name": "编辑 / 引用下一页",
+        "first": 14.100000023841858,
+        "ready": 14.100000023841858,
+        "maxGap": 18.199999928474426,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "编辑 / 引用上一页",
+        "first": 13.900000095367432,
+        "ready": 13.900000095367432,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "编辑 / 引用下一页",
+        "first": 14.100000023841858,
+        "ready": 14.100000023841858,
+        "maxGap": 17.59999990463257,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "编辑 / 引用上一页",
+        "first": 13.5,
+        "ready": 13.5,
+        "maxGap": 17,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "编辑 / 引用下一页",
+        "first": 14.899999976158142,
+        "ready": 14.899999976158142,
+        "maxGap": 17.5,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "编辑 / 引用上一页",
+        "first": 14.399999976158142,
+        "ready": 14.399999976158142,
+        "maxGap": 17.5,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "编辑 / 引用下一页",
+        "first": 14.300000071525574,
+        "ready": 14.300000071525574,
+        "maxGap": 17.399999976158142,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "编辑 / 引用上一页",
+        "first": 13.900000095367432,
+        "ready": 13.900000095367432,
+        "maxGap": 16.800000071525574,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "编辑 / 引用下一页",
+        "first": 14.300000071525574,
+        "ready": 14.300000071525574,
+        "maxGap": 17.799999952316284,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "编辑 / 引用上一页",
+        "first": 14.100000023841858,
+        "ready": 14.100000023841858,
+        "maxGap": 17.5,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "编辑 / 引用下一页",
+        "first": 14.5,
+        "ready": 14.5,
+        "maxGap": 17.299999952316284,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "编辑 / 引用上一页",
+        "first": 14.199999928474426,
+        "ready": 14.199999928474426,
+        "maxGap": 17.5,
+        "animations": {},
+        "presentation": 40
+      }
+    ],
+    "layouts": [],
+    "errors": [],
+    "rendererModified": true,
+    "versions": {
+      "electron": "44.9.0",
+      "chromium": "152.0.7977.167"
+    },
+    "frameBaseline": 16.699999999999932,
+    "pagination": [
+      {
+        "mode": "阅读",
+        "shift": 0
+      },
+      {
+        "mode": "阅读",
+        "shift": 0
+      },
+      {
+        "mode": "阅读",
+        "shift": 0
+      },
+      {
+        "mode": "阅读",
+        "shift": 0
+      },
+      {
+        "mode": "阅读",
+        "shift": 0
+      },
+      {
+        "mode": "阅读",
+        "shift": 0
+      },
+      {
+        "mode": "编辑",
+        "shift": 0
+      },
+      {
+        "mode": "编辑",
+        "shift": 0
+      },
+      {
+        "mode": "编辑",
+        "shift": 0
+      },
+      {
+        "mode": "编辑",
+        "shift": 0
+      },
+      {
+        "mode": "编辑",
+        "shift": 0
+      },
+      {
+        "mode": "编辑",
+        "shift": 0
+      }
+    ],
+    "linkedDialog": {
+      "animation": "table-dialog-in",
+      "transition": "0s"
+    },
+    "reducedMotion": {
+      "animation": "0.001s",
+      "leaving": 0
+    },
+    "complete": true
+  },
+  "editing": {
+    "section": "editing",
+    "count": 8,
+    "cpu": "Apple M3 Ultra",
+    "os": "27.0.0",
+    "revision": "2b4462f",
+    "samples": [
+      {
+        "name": "网格 / 右键菜单",
+        "first": 16.399999976158142,
+        "ready": 16.399999976158142,
+        "maxGap": 17.299999952316284,
+        "animations": {},
+        "presentation": 16
+      },
+      {
+        "name": "网格 / 退出右键菜单",
+        "first": 9.199999928474426,
+        "ready": 9.199999928474426,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "网格 / 右键菜单",
+        "first": 10.700000047683716,
+        "ready": 10.700000047683716,
+        "maxGap": 17.5,
+        "animations": {}
+      },
+      {
+        "name": "网格 / 退出右键菜单",
+        "first": 13.600000023841858,
+        "ready": 13.600000023841858,
+        "maxGap": 17.200000047683716,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "网格 / 右键菜单",
+        "first": 12,
+        "ready": 12,
+        "maxGap": 17.5,
+        "animations": {}
+      },
+      {
+        "name": "网格 / 退出右键菜单",
+        "first": 8.700000047683716,
+        "ready": 8.700000047683716,
+        "maxGap": 17,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "网格 / 右键菜单",
+        "first": 13.600000023841858,
+        "ready": 13.600000023841858,
+        "maxGap": 17.700000047683716,
+        "animations": {}
+      },
+      {
+        "name": "网格 / 退出右键菜单",
+        "first": 9.700000047683716,
+        "ready": 9.700000047683716,
+        "maxGap": 17.399999976158142,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "网格 / 右键菜单",
+        "first": 12.899999976158142,
+        "ready": 12.899999976158142,
+        "maxGap": 17.699999928474426,
+        "animations": {}
+      },
+      {
+        "name": "网格 / 退出右键菜单",
+        "first": 7.700000047683716,
+        "ready": 7.700000047683716,
+        "maxGap": 17.200000047683716,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "网格 / 右键菜单",
+        "first": 13.699999928474426,
+        "ready": 13.699999928474426,
+        "maxGap": 17.5,
+        "animations": {}
+      },
+      {
+        "name": "网格 / 退出右键菜单",
+        "first": 8.5,
+        "ready": 8.5,
+        "maxGap": 17.300000071525574,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "网格 / 右键菜单",
+        "first": 14,
+        "ready": 14,
+        "maxGap": 17.5,
+        "animations": {}
+      },
+      {
+        "name": "网格 / 退出右键菜单",
+        "first": 10.699999928474426,
+        "ready": 10.699999928474426,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "网格 / 右键菜单",
+        "first": 14.200000047683716,
+        "ready": 14.200000047683716,
+        "maxGap": 17.399999976158142,
+        "animations": {}
+      },
+      {
+        "name": "网格 / 退出右键菜单",
+        "first": 9.200000047683716,
+        "ready": 9.200000047683716,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "看板 / 跨栏投放",
+        "first": 9.400000095367432,
+        "ready": 9.400000095367432,
+        "maxGap": 17.699999928474426,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "看板 / 撤销移动",
+        "first": 14.200000047683716,
+        "ready": 31.200000047683716,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "看板 / 跨栏投放",
+        "first": 12.5,
+        "ready": 12.5,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "看板 / 撤销移动",
+        "first": 13,
+        "ready": 29.600000023841858,
+        "maxGap": 17.799999952316284,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "看板 / 跨栏投放",
+        "first": 10.700000047683716,
+        "ready": 10.700000047683716,
+        "maxGap": 17.799999952316284,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "看板 / 撤销移动",
+        "first": 12.399999976158142,
+        "ready": 29.199999928474426,
+        "maxGap": 17.399999976158142,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "看板 / 跨栏投放",
+        "first": 12.400000095367432,
+        "ready": 12.400000095367432,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "看板 / 撤销移动",
+        "first": 11,
+        "ready": 27.90000009536743,
+        "maxGap": 17.800000071525574,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "看板 / 跨栏投放",
+        "first": 11,
+        "ready": 11,
+        "maxGap": 17.399999976158142,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "看板 / 撤销移动",
+        "first": 11.100000023841858,
+        "ready": 28.100000023841858,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "看板 / 跨栏投放",
+        "first": 10.800000071525574,
+        "ready": 10.800000071525574,
+        "maxGap": 17.200000047683716,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "看板 / 撤销移动",
+        "first": 14.699999928474426,
+        "ready": 31.59999990463257,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "看板 / 跨栏投放",
+        "first": 10.900000095367432,
+        "ready": 10.900000095367432,
+        "maxGap": 17.399999976158142,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "看板 / 撤销移动",
+        "first": 13.900000095367432,
+        "ready": 30.600000023841858,
+        "maxGap": 17.800000071525574,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "看板 / 跨栏投放",
+        "first": 10.799999952316284,
+        "ready": 10.799999952316284,
+        "maxGap": 17.299999952316284,
+        "animations": {},
+        "presentation": 32
+      },
+      {
+        "name": "看板 / 撤销移动",
+        "first": 12.799999952316284,
+        "ready": 29.5,
+        "maxGap": 17.59999990463257,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "长文档 / 输入文字",
+        "first": 12.5,
+        "ready": 12.5,
+        "maxGap": 17.300000071525574,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "长文档 / 输入文字",
+        "first": 16.199999928474426,
+        "ready": 16.199999928474426,
+        "maxGap": 17.299999952316284,
+        "animations": {},
+        "presentation": 48
+      },
+      {
+        "name": "长文档 / 输入文字",
+        "first": 16.199999928474426,
+        "ready": 16.199999928474426,
+        "maxGap": 17.399999976158142,
+        "animations": {},
+        "presentation": 48
+      },
+      {
+        "name": "长文档 / 输入文字",
+        "first": 13.100000023841858,
+        "ready": 13.100000023841858,
+        "maxGap": 17.600000023841858,
+        "animations": {},
+        "presentation": 48
+      },
+      {
+        "name": "长文档 / 输入文字",
+        "first": 12.5,
+        "ready": 12.5,
+        "maxGap": 17.59999990463257,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "长文档 / 输入文字",
+        "first": 13,
+        "ready": 13,
+        "maxGap": 17.100000023841858,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "长文档 / 输入文字",
+        "first": 13.100000023841858,
+        "ready": 13.100000023841858,
+        "maxGap": 17.300000071525574,
+        "animations": {},
+        "presentation": 40
+      },
+      {
+        "name": "长文档 / 输入文字",
+        "first": 14.099999904632568,
+        "ready": 14.099999904632568,
+        "maxGap": 17.100000023841858,
+        "animations": {},
+        "presentation": 48
+      },
+      {
+        "name": "接口 / 等待本地响应（服务端延迟 200ms）",
+        "first": 13.600000023841858,
+        "ready": 246.60000002384186,
+        "maxGap": 17.200000047683716,
+        "animations": {
+          "spin": 1,
+          "http-reveal": 1
+        },
+        "presentation": 56
+      },
+      {
+        "name": "接口 / 等待本地响应（服务端延迟 200ms）",
+        "first": 15.100000023841858,
+        "ready": 215.20000004768372,
+        "maxGap": 17.5,
+        "animations": {
+          "spin": 1,
+          "http-reveal": 1
+        },
+        "presentation": 56
+      },
+      {
+        "name": "接口 / 等待本地响应（服务端延迟 200ms）",
+        "first": 14.200000047683716,
+        "ready": 213.60000002384186,
+        "maxGap": 17.5,
+        "animations": {
+          "spin": 1,
+          "http-reveal": 1
+        },
+        "presentation": 40
+      },
+      {
+        "name": "接口 / 等待本地响应（服务端延迟 200ms）",
+        "first": 14.200000047683716,
+        "ready": 215.60000002384186,
+        "maxGap": 18.100000023841858,
+        "animations": {
+          "spin": 1,
+          "http-reveal": 1
+        },
+        "presentation": 40
+      },
+      {
+        "name": "接口 / 等待本地响应（服务端延迟 200ms）",
+        "first": 13.799999952316284,
+        "ready": 213.89999997615814,
+        "maxGap": 17.200000047683716,
+        "animations": {
+          "spin": 1,
+          "http-reveal": 1
+        },
+        "presentation": 40
+      },
+      {
+        "name": "接口 / 等待本地响应（服务端延迟 200ms）",
+        "first": 13.5,
+        "ready": 214.39999997615814,
+        "maxGap": 17.59999990463257,
+        "animations": {
+          "spin": 1,
+          "http-reveal": 1
+        },
+        "presentation": 40
+      },
+      {
+        "name": "接口 / 等待本地响应（服务端延迟 200ms）",
+        "first": 13.899999976158142,
+        "ready": 213.79999995231628,
+        "maxGap": 17,
+        "animations": {
+          "spin": 1,
+          "http-reveal": 1
+        },
+        "presentation": 40
+      },
+      {
+        "name": "接口 / 等待本地响应（服务端延迟 200ms）",
+        "first": 14.5,
+        "ready": 214.5,
+        "maxGap": 17.799999952316284,
+        "animations": {
+          "spin": 1,
+          "http-reveal": 1
+        },
+        "presentation": 40
+      }
+    ],
+    "layouts": [],
+    "errors": [],
+    "rendererModified": true,
+    "versions": {
+      "electron": "44.9.0",
+      "chromium": "152.0.7977.167"
+    },
+    "frameBaseline": 16.699999999999818,
+    "complete": true
+  }
+}

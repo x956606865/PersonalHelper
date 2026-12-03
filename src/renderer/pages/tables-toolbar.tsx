@@ -115,7 +115,6 @@ export function TablesToolbar({
     });
   };
 
-  const hasParentRows = doc.rows.some((r) => doc.rows.some((child) => child.parentId === r.id));
   const selectColumns = doc.columns.filter((c) => c.type === 'select');
 
   const copyMarkdown = () => {
@@ -254,7 +253,7 @@ export function TablesToolbar({
         </button>
 
         <div className="tbl-toolbar-right">
-          {view.kind === 'table' && hasParentRows && (
+          {view.kind === 'table' && projection.hasParentRows && (
             <div className="tbl-tree-bulk">
               <button
                 type="button"

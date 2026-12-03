@@ -69,6 +69,7 @@ export interface TableProjection {
   boardColumn: TableColumn | null;
   boardLanes: ProjectedBoardLane[];
   footerSummaries: Record<string, string>;
+  hasParentRows: boolean;
   totalRowCount: number;
   matchedRowCount: number;
 }
@@ -476,6 +477,7 @@ export function projectTableView(
     boardColumn,
     boardLanes,
     footerSummaries,
+    hasParentRows: parentIdsWithChildren.size > 0,
     totalRowCount: effectiveRows.length,
     matchedRowCount: directMatch.size,
   };

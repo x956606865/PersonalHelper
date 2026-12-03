@@ -468,6 +468,7 @@ export function TableHeaderContextMenu({
   doc,
   view,
   visibleColumns,
+  hasParentRows,
   menu,
   scrollerRef,
   onClose,
@@ -479,6 +480,7 @@ export function TableHeaderContextMenu({
   doc: TableDocument;
   view: TableView;
   visibleColumns: readonly TableColumn[];
+  hasParentRows: boolean;
   menu: HeaderContextMenuState;
   scrollerRef: RefObject<HTMLElement | null>;
   onClose: () => void;
@@ -533,7 +535,6 @@ export function TableHeaderContextMenu({
   const hiddenSet = new Set(view.hiddenColumnIds);
   const hiddenColumns = doc.columns.filter((c) => hiddenSet.has(c.id));
   const currentSort = view.sorts.find((s) => s.columnId === menu.target) ?? null;
-  const hasParentRows = doc.rows.some((r) => doc.rows.some((child) => child.parentId === r.id));
 
   const applyColumnSort = (direction: 'asc' | 'desc' | null) => {
     const nextSorts = buildColumnSortList(view.sorts, menu.target, direction ?? 'clear');

@@ -6,6 +6,7 @@ import { Icon } from '../components/icon';
 import { Dialog } from '../components/ui';
 import { RichMarkdownEditor, type MarkdownEditorHandle } from '../components/rich-markdown-editor';
 import { MarkdownReadingField } from '../components/rich-markdown-view';
+import { dismissTableSurface } from './tables-motion';
 import { CellDisplay, CellInlineEditor } from './tables-cell';
 
 export interface LongTextModalRequest {
@@ -41,6 +42,11 @@ export function TablesDrawer({
   onOpenLongText?: (req: LongTextModalRequest) => void;
   onSendRowToToday?: (rowId: string) => void;
 }) {
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!panel.current?.contains(document.activeElement)) panel.current?.focus({ preventScroll: true });
+  }, []);
+  const dismiss = () => dismissTableSurface(panel.current, onClose);
   const [titleDraft, setTitleDraft] = useState(row.title);
   const [noteDraft, setNoteDraft] = useState(row.note);
   const [noteMode, setNoteMode] = useState<'edit' | 'preview'>(() => (row.note.trim() ? 'preview' : 'edit'));
@@ -78,7 +84,13 @@ export function TablesDrawer({
   };
 
   return (
-    <aside className="tbl-drawer" aria-label="行详情">
+    <aside ref={panel} tabIndex={-1} className="tbl-drawer" aria-label="行详情"
+      onKeyDown={event => {
+        if (event.key === 'Escape' && !event.nativeEvent.isComposing && !event.defaultPrevented &&
+            !(event.target as Element).closest('input, textarea, select, [contenteditable=true]')) {
+          event.preventDefault(); event.stopPropagation(); dismiss();
+        }
+      }}>
       <header className="tbl-drawer-head">
         <div className="tbl-drawer-crumb">
           {parentRow ? (
@@ -119,7 +131,7 @@ export function TablesDrawer({
             className="btn btn-ghost btn-icon btn-sm"
             aria-label="收起详情抽屉"
             title="收起详情抽屉"
-            onClick={onClose}
+            onClick={dismiss}
           >
             <Icon name="x" size={16} />
           </button>

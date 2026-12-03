@@ -63,41 +63,43 @@ function ConnectionForm({initial,existing,projects,close,saved}:{initial:Databas
     <button className="btn btn-secondary db-test" disabled={busy || !!url.trim()} onClick={()=>void submit('test')}>测试连接</button>
     <button className="btn btn-secondary" disabled={busy} onClick={close}>取消</button>
     <button className="btn btn-primary" disabled={busy || !!url.trim()} onClick={()=>void submit('save')}>保存连接</button></>}>
-    <fieldset className="db-form" disabled={busy}>
-      <div className="db-wide"><label>从连接串填入<input className="input" type="password" autoComplete="off"
-        placeholder="粘贴 PostgreSQL 地址或 Prisma DATABASE_URL" value={url}
-        onChange={e=>{setUrl(e.target.value);setImportNote('');reset();}}
-        onPaste={e=>{e.preventDefault();importUrl(e.clipboardData.getData('text/plain'));}}
-        onKeyDown={e=>{if(e.key==='Enter' && url.trim()){e.preventDefault();importUrl(url);}}}/>
-        </label>{url.trim() && <button type="button" className="btn btn-secondary btn-sm" onClick={()=>importUrl(url)}>识别连接串</button>}
-        {importNote && <small role="status">{importNote}</small>}</div>
-      {field('连接名','name')}
-      <label>连接方式<select className="input" value={mode} onChange={e=>{setMode(e.target.value);reset();}}>
-        <option value="direct">直连</option><option value="ssh">SSH 隧道</option></select></label>
-      {mode==='ssh' && <label className="db-wide">SSH 主机<select className="input" value={sshIndex} onChange={e=>{setIndex(Number(e.target.value));reset();}}>
-        {!hosts.length && <option>请先在终端中添加 SSH 主机</option>}
-        {hosts.map((h,i)=><option key={i} value={i}>{h.name ? h.name+' · ' : ''}{sshLabel(h)}</option>)}</select></label>}
-      {field(mode==='ssh'?'数据库地址（从 SSH 主机访问）':'数据库地址','host')}
-      <label>端口<input className="input" type="number" min="1" max="65535" value={form.port||''} onChange={e=>{setForm({...form,port:Number(e.target.value)});reset();}}/></label>
-      {field('库名','database')}{field('用户名','user')}
-      <label>默认 Schema<input className="input" placeholder="数据库默认值" value={form.schema??''} onChange={e=>{setForm({...form,schema:e.target.value || undefined});reset();}}/></label>
-      <label>数据库密码<input className="input" type="password" autoComplete="new-password" value={password??''}
-        placeholder={password===''?'保存时清除密码':existing?'同一连接沿用原密码':'可选'} onChange={e=>{setPassword(e.target.value);reset();}}/></label>
-      <label>TLS 模式<select className="input" value={form.tls===true?'verify-full':form.tls===false?'disable':form.tls}
-        onChange={e=>{const tls=databaseProfile.shape.tls.parse(e.target.value==='disable'?false:e.target.value==='verify-full'?true:e.target.value);setForm({...form,tls});reset();}}>
-        <option value="disable">禁用 · disable</option><option value="allow">优先明文 · allow</option>
-        <option value="prefer">优先 TLS · prefer</option><option value="require">仅加密 · require</option>
-        <option value="verify-ca">验证 CA · verify-ca</option><option value="verify-full">验证 CA 与主机名 · verify-full</option>
-      </select></label>
-      <label>所属项目<select className="input" value={form.projectId??''} onChange={e=>setForm({...form,projectId:e.target.value||undefined})}>
-        <option value="">不关联项目</option>
-        {form.projectId && !projects.some(p=>p.id===form.projectId) && <option value={form.projectId}>已关联项目</option>}
-        {projects.map(p=><option key={p.id} value={p.id}>{p.name}{p.status==='archived'?'（已归档）':''}</option>)}
-      </select></label>
-    </fieldset>
-    <label className="db-ai-account-option"><input type="checkbox" checked={!!form.aiReadonlyAccount}
-      onChange={e=>{setForm({...form,aiReadonlyAccount:e.target.checked});reset();}}/>允许 AI 申请使用此只读账号</label>
-    {busy && <span role="status">正在处理…</span>}{tested && <span role="status">只读连接测试成功</span>}{error && <Notice tone="error">{error}</Notice>}
+    <div className="db-connection-fields">
+      <fieldset className="db-form" disabled={busy}>
+        <div className="db-wide"><label>从连接串填入<input className="input" type="password" autoComplete="off"
+          placeholder="粘贴 PostgreSQL 地址或 Prisma DATABASE_URL" value={url}
+          onChange={e=>{setUrl(e.target.value);setImportNote('');reset();}}
+          onPaste={e=>{e.preventDefault();importUrl(e.clipboardData.getData('text/plain'));}}
+          onKeyDown={e=>{if(e.key==='Enter' && url.trim()){e.preventDefault();importUrl(url);}}}/>
+          </label>{url.trim() && <button type="button" className="btn btn-secondary btn-sm" onClick={()=>importUrl(url)}>识别连接串</button>}
+          {importNote && <small role="status">{importNote}</small>}</div>
+        {field('连接名','name')}
+        <label>连接方式<select className="input" value={mode} onChange={e=>{setMode(e.target.value);reset();}}>
+          <option value="direct">直连</option><option value="ssh">SSH 隧道</option></select></label>
+        {mode==='ssh' && <label className="db-wide">SSH 主机<select className="input" value={sshIndex} onChange={e=>{setIndex(Number(e.target.value));reset();}}>
+          {!hosts.length && <option>请先在终端中添加 SSH 主机</option>}
+          {hosts.map((h,i)=><option key={i} value={i}>{h.name ? h.name+' · ' : ''}{sshLabel(h)}</option>)}</select></label>}
+        {field(mode==='ssh'?'数据库地址（从 SSH 主机访问）':'数据库地址','host')}
+        <label>端口<input className="input" type="number" min="1" max="65535" value={form.port||''} onChange={e=>{setForm({...form,port:Number(e.target.value)});reset();}}/></label>
+        {field('库名','database')}{field('用户名','user')}
+        <label>默认 Schema<input className="input" placeholder="数据库默认值" value={form.schema??''} onChange={e=>{setForm({...form,schema:e.target.value || undefined});reset();}}/></label>
+        <label>数据库密码<input className="input" type="password" autoComplete="new-password" value={password??''}
+          placeholder={password===''?'保存时清除密码':existing?'同一连接沿用原密码':'可选'} onChange={e=>{setPassword(e.target.value);reset();}}/></label>
+        <label>TLS 模式<select className="input" value={form.tls===true?'verify-full':form.tls===false?'disable':form.tls}
+          onChange={e=>{const tls=databaseProfile.shape.tls.parse(e.target.value==='disable'?false:e.target.value==='verify-full'?true:e.target.value);setForm({...form,tls});reset();}}>
+          <option value="disable">禁用 · disable</option><option value="allow">优先明文 · allow</option>
+          <option value="prefer">优先 TLS · prefer</option><option value="require">仅加密 · require</option>
+          <option value="verify-ca">验证 CA · verify-ca</option><option value="verify-full">验证 CA 与主机名 · verify-full</option>
+        </select></label>
+        <label>所属项目<select className="input" value={form.projectId??''} onChange={e=>setForm({...form,projectId:e.target.value||undefined})}>
+          <option value="">不关联项目</option>
+          {form.projectId && !projects.some(p=>p.id===form.projectId) && <option value={form.projectId}>已关联项目</option>}
+          {projects.map(p=><option key={p.id} value={p.id}>{p.name}{p.status==='archived'?'（已归档）':''}</option>)}
+        </select></label>
+      </fieldset>
+      <label className="db-ai-account-option"><input type="checkbox" checked={!!form.aiReadonlyAccount}
+        onChange={e=>{setForm({...form,aiReadonlyAccount:e.target.checked});reset();}}/>允许 AI 申请使用此只读账号</label>
+      {busy && <span role="status">正在处理…</span>}{tested && <span role="status">只读连接测试成功</span>}{error && <Notice tone="error">{error}</Notice>}
+    </div>
   </Dialog>;
 }
 

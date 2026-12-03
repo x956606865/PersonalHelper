@@ -27,6 +27,7 @@ import { Icon } from '../components/icon';
 import { Dialog, LoadError, Skeleton, ToastHost, useAction, useToast } from '../components/ui';
 import { api, errorText } from '../lib/bridge';
 import { useLive } from '../lib/live';
+import { dismissTableSurface } from './tables-motion';
 import { TablesBoard } from './tables-board';
 import { TableViewContextMenu } from './tables-context-menu';
 import type { ViewContextMenuState } from './tables-context-menu';
@@ -68,10 +69,10 @@ export function ProjectTableDialog({ tableId, navigate, onClose }: {
     return () => element.close();
   }, []);
 
-  const close = () => {
+  const close = () => dismissTableSurface(dialog.current, () => {
     dialog.current?.close();
     onClose();
-  };
+  });
 
   return (
     <dialog ref={dialog} className="tbl-project-dialog" aria-label="关联表格"
@@ -106,6 +107,15 @@ export function TablesPage({
   const [searchQuery, setSearchQuery] = useState('');
   const [drawer, setDrawer] = useState<{ rowId: string; fieldId?: string } | null>(null);
   const drawerRowId = drawer?.rowId ?? null;
+  const drawerOrigin = useRef<HTMLElement | null>(null);
+  function openDrawer(rowId: string, fieldId?: string) {
+    drawerOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setDrawer({ rowId, fieldId });
+  }
+  function closeDrawer() {
+    setDrawer(null);
+    drawerOrigin.current?.focus({ preventScroll: true });
+  }
   const [activeCell, setActiveCell] = useState<GridCellCoord | null>(null);
   const [editingCell, setEditingCell] = useState<GridCellCoord | null>(null);
 
@@ -782,7 +792,7 @@ export function TablesPage({
                     projection={projection}
                     selectedRowId={drawerRowId}
                     onCommand={dispatchCommand}
-                    onOpenRow={(rowId) => setDrawer({ rowId })}
+                    onOpenRow={openDrawer}
                   />
                 ) : (
                   <>
@@ -806,14 +816,14 @@ export function TablesPage({
                         setActiveCell(coord);
                         if (doc.columns.some(col => col.id === coord.columnId && col.type === 'text')) {
                           setEditingCell(null);
-                          setDrawer({ rowId: coord.rowId, fieldId: coord.columnId });
+                          openDrawer(coord.rowId, coord.columnId);
                         } else {
                           setEditingCell(coord);
                         }
                       }}
                       onStopEdit={() => setEditingCell(null)}
                       onCommand={dispatchCommand}
-                      onOpenRow={(rowId) => setDrawer({ rowId })}
+                      onOpenRow={openDrawer}
                       onSendRowToToday={handleSendRowToToday}
                       onOpenLink={(url) => void tablesClient.openLink(url)}
                       onCopyText={(text) => {
@@ -898,7 +908,7 @@ export function TablesPage({
                     })}/>}
                   editingFieldId={drawer?.fieldId}
                   onEditField={(fieldId) => setDrawer({ rowId: drawerRow.id, fieldId })}
-                  onClose={() => setDrawer(null)}
+                  onClose={closeDrawer}
                   onSelectRow={(rowId) => setDrawer({ rowId })}
                   onCommand={dispatchCommand}
                   onOpenLink={(url) => void tablesClient.openLink(url)}

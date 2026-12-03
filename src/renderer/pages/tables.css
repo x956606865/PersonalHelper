@@ -8,6 +8,7 @@
 }
 
 .tbl-project-dialog {
+  animation: table-dialog-in var(--dur-fast) var(--ease-out);
   position: fixed;
   inset: 0;
   margin: auto;
@@ -23,6 +24,7 @@
 }
 
 .tbl-project-dialog::backdrop {
+  animation: fade-in var(--dur-fast) var(--ease-out);
   background: rgb(0 0 0 / 32%);
 }
 
@@ -368,7 +370,7 @@
 .tbl-tree-bulk {
   display: inline-flex;
   align-items: center;
-  gap: 1px;
+  gap: 6px;
 }
 
 .tbl-config-shelf {
@@ -596,11 +598,26 @@
   font-weight: 600;
 }
 
+.tbl-virtual-cards { position: relative; }
+.tbl-virtual-cards > [data-index] { position: absolute; inset-inline: 0; }
+
+.tbl-drawer[data-leaving] { animation: table-drawer-out var(--dur-fast) ease-in forwards; }
+.tbl-project-dialog[data-leaving] { animation: table-dialog-out var(--dur-fast) ease-in forwards; }
+.tbl-project-dialog[data-leaving]::backdrop { animation: fade-out var(--dur-fast) ease-in forwards; }
+@keyframes table-drawer-in { from { opacity: 0; transform: translateX(12px); } }
+@keyframes table-drawer-out { to { opacity: 0; transform: translateX(12px); } }
+@keyframes table-dialog-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes table-dialog-out { to { opacity: 0; transform: translateY(6px); } }
+
+@media (max-width: 1100px) {
+  .tbl-page:has(> main .tbl-drawer) > .tbl-sidebar { display: none; }
+}
+
 /* Multi-level Tree Indentation Classes (CSP-safe, 0..8 levels) */
 .tbl-title-cell {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 3px;
   min-width: 0;
   height: 100%;
 }
@@ -616,9 +633,9 @@
 .tbl-depth-8 { padding-inline-start: 176px; }
 
 .tbl-tree-toggle {
-  width: 20px;
-  height: 20px;
-  flex: 0 0 20px;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
   padding: 0;
   border: 0;
   border-radius: 5px;
@@ -635,17 +652,17 @@
 }
 
 .tbl-tree-leaf {
-  width: 20px;
-  height: 20px;
-  flex: 0 0 20px;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
   position: relative;
 }
 
 .tbl-tree-leaf::after {
   content: '';
   position: absolute;
-  left: 8px;
-  top: 8px;
+  left: 10px;
+  top: 10px;
   width: 4px;
   height: 4px;
   border-radius: 50%;
@@ -983,7 +1000,8 @@
 
 /* Multi-level Group Headers */
 .tbl-group-td {
-  padding: 6px 12px;
+  height: 38px;
+  padding: 2px 12px;
   background: var(--background);
   border-bottom: 1px solid var(--border);
 }
@@ -1240,6 +1258,7 @@
 
 /* Right Side-Peek Detail Drawer */
 .tbl-drawer {
+  animation: table-drawer-in var(--dur-fast) var(--ease-out);
   width: 380px;
   flex: 0 0 380px;
   background: var(--card);
@@ -1654,9 +1673,9 @@
 
 /* M1 Drag-and-Drop Handles & 4-Sided Rounded Drop Targets (Strictly Zero Single-Side Color Bars) */
 .tbl-row-drag-handle {
-  width: 16px;
-  height: 20px;
-  flex: 0 0 16px;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
   border-radius: 4px;
   color: var(--muted-foreground);
   display: inline-flex;
@@ -2115,32 +2134,37 @@
 
 /* M2: Multi-Row Checkboxes, Floating Batch Action Bar, CSV Import & Scenario Templates */
 .tbl-row-check {
-  width: 16px;
-  height: 16px;
-  flex: 0 0 16px;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  position: relative;
   padding: 0;
+  border: 0;
   border-radius: 5px;
-  border: 1.5px solid var(--border);
-  background: var(--background);
-  color: transparent;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  background: transparent;
+  color: var(--primary-foreground);
+  display: inline-grid;
+  place-items: center;
   cursor: pointer;
   opacity: 0;
-  transition: opacity var(--dur-fast), background-color var(--dur-fast), border-color var(--dur-fast);
+  transition: opacity var(--dur-fast);
 }
-
-.tbl-row-check:hover:not(:disabled) {
-  border-color: var(--primary);
+.tbl-row-check::before {
+  content: '';
+  grid-area: 1 / 1;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--border);
+  border-radius: 5px;
+  background: var(--background);
 }
-
-.tbl-row-check.checked,
-.tbl-row-check.mixed {
+.tbl-row-check svg { grid-area: 1 / 1; position: relative; }
+.tbl-row-check:hover:not(:disabled)::before { border-color: var(--primary); }
+.tbl-row-check.checked, .tbl-row-check.mixed { opacity: 1; }
+.tbl-row-check.checked::before, .tbl-row-check.mixed::before {
   background: var(--primary);
   border-color: var(--primary);
-  color: var(--primary-foreground);
-  opacity: 1;
 }
 
 .tbl-row-check.is-head,
