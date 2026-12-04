@@ -2,6 +2,7 @@
 const {readFile, realpath, readdir, stat} = require('node:fs/promises');
 const path = require('node:path');
 const {watch} = require('node:fs');
+const {fileURLToPath} = require('node:url');
 const {createInterface} = require('node:readline');
 
 function contains(root, cwd) {
@@ -12,7 +13,7 @@ let routeCache;
 async function nearestProject(routes,cwd){
   let revision;
   try {revision=(await stat(routes,{bigint:true})).mtimeNs;}catch(error){if(error.code==='ENOENT')return;throw error;}
-  if(routeCache?.revision===revision)return routeCache.route;
+  if(routeCache?.revision===revision && routeCache.cwd===cwd)return routeCache.route;
   const names=await readdir(routes);
   const candidates=[];
   for(const name of names.filter(n=>n.endsWith('.json'))){
@@ -24,7 +25,7 @@ async function nearestProject(routes,cwd){
   candidates.sort((a,b)=>b.repository.length-a.repository.length);
   if(candidates[1]?.repository===candidates[0]?.repository && candidates.length>1)
     throw new Error('此目录有多个已启用的项目，请在工作台归档或停用重复项目。');
-  routeCache={revision,route:candidates[0]};
+  routeCache={revision,cwd,route:candidates[0]};
   return routeCache.route;
 }
 async function start() {
@@ -32,8 +33,9 @@ async function start() {
   const routes=shared?process.argv[2]:path.join(path.dirname(process.argv[2]),'projects');
   const workspace=process.env.REI_MCP_WORKSPACE;
   const cwd=await realpath(workspace && path.isAbsolute(workspace)?workspace:process.cwd());
+  const clientRoots=process.argv.includes('--client-roots');
   const initial=shared?await nearestProject(routes,cwd):JSON.parse(await readFile(process.argv[2],'utf8'));
-  if(initial && !contains(initial.repository,cwd))throw new Error('请从绑定的项目仓库启动该连接。');
+  if(!clientRoots && initial && !contains(initial.repository,cwd))throw new Error('请从绑定的项目仓库启动该连接。');
   // Codex merges trusted ancestor configs. A nested ReiPanel project owns its own MCP scope.
   if (!shared && initial.client === 'codex') {
     const project=await nearestProject(routes,cwd);
@@ -47,14 +49,40 @@ async function start() {
       }
     }
   }
-  let projectId=initial?.id;
+  let projectId=clientRoots ? undefined : initial?.id;
+  let lastWorkspace=cwd;
+  let version, supportsRoots=false, cachedRoot, rootRequest, rootSeq=0;
+  const send=message=>process.stdout.write(JSON.stringify({jsonrpc:'2.0',...message})+'\n');
+  // Antigravity can launch the bridge before the IDE supplies its workspace.
+  // Only an empty roots list uses the launch directory (the CLI case).
+  function workspaceRoot() {
+    if(!supportsRoots)return cwd;
+    if(!cachedRoot)cachedRoot=new Promise(resolve=>{
+      const id='rei-roots-'+(++rootSeq);
+      const timeout=setTimeout(()=>{rootRequest=undefined;resolve(undefined);},5000);
+      rootRequest={id,finish:roots=>{
+        clearTimeout(timeout);
+        rootRequest=undefined;
+        if(!Array.isArray(roots))return resolve(undefined);
+        if(!roots.length)return resolve(cwd);
+        try {resolve(roots.length===1?realpath(fileURLToPath(roots[0].uri)).catch(()=>undefined):undefined);}
+        catch {resolve(undefined);}
+      }};
+      send({id,method:'roots/list'});
+    });
+    return cachedRoot;
+  }
   async function currentBinding(){
-    if(!shared)return initial;
-    const route=await nearestProject(routes,cwd);
+    const workspace=await workspaceRoot();
+    if(!workspace)return;
+    if(workspace!==lastWorkspace){lastWorkspace=workspace;projectId=undefined;}
+    if(!shared && !contains(initial.repository,workspace))return;
+    if(!shared && !clientRoots && !['claude','vscode'].includes(initial.client))return initial;
+    const route=await nearestProject(routes,workspace);
+    if(!shared)return route && route.repository!==initial.repository && contains(initial.repository,route.repository)?undefined:initial;
     if(!projectId)projectId=route?.id;
     return route?.id===projectId?route:undefined;
   }
-  let version;
   const lines = createInterface({input:process.stdin, crlfDelay:Infinity});
   if(shared){
     // Routes are replaced atomically. Watch the directory so the subscription survives a rename.
@@ -71,17 +99,34 @@ async function start() {
         }catch(error){console.error(error.message);}
       },35);
     });
+    // Even when the OS cannot watch the directory, each request rechecks its revision.
+    watcher.on('error',()=>watcher.close());
     lines.once('close',()=>{clearTimeout(timer);watcher.close();});
   }
   async function relay(line) {
     let message;
     try {
       message = JSON.parse(line);
-      const binding=await currentBinding();
-      if(shared && !binding){
+      if(clientRoots && message.method==='server/discover'){
+        // Negotiate the initialize-based MCP protocol implemented by the workbench.
+        send({id:message.id,error:{code:-32601,message:'Method not found'}});return;
+      }
+      if(!message.method){
+        if(rootRequest && message.id===rootRequest.id)rootRequest.finish(message.result?.roots);
+        return;
+      }
+      if(clientRoots && message.method==='initialize')supportsRoots=Boolean(message.params?.capabilities?.roots);
+      if(supportsRoots && message.method==='notifications/roots/list_changed'){
+        rootRequest?.finish(undefined);
+        cachedRoot=undefined;
+        send({method:'notifications/tools/list_changed'});return;
+      }
+      if(supportsRoots && message.method==='notifications/initialized')return;
+      const binding=supportsRoots && message.method==='initialize'?undefined:await currentBinding();
+      if(!binding){
         if(!('id' in message))return;
         if(message.method==='initialize')version=message.params.protocolVersion;
-        const result=message.method==='initialize'?{protocolVersion:message.params.protocolVersion,capabilities:{tools:{listChanged:true}},serverInfo:{name:'rei-project',version:'1.0.0'}}:
+        const result=message.method==='initialize'?{protocolVersion:message.params.protocolVersion,capabilities:{tools:{listChanged:true}},serverInfo:{name:shared?'rei-project':'rei-database',version:'1.0.0'}}:
           message.method==='tools/list'?{tools:[]}:message.method==='ping'?{}:undefined;
         if(!result)throw new Error('当前目录没有启用项目访问。');
         process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:message.id,result})+'\n');return;

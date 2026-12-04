@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {execFileSync,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {withCodexTools} from './codex-mcp-tools.mjs';
@@ -9,6 +9,8 @@ import path from 'node:path';
 import {parse as parseToml} from 'smol-toml';
 import {parse as parseJsonc} from 'jsonc-parser';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
+import {ListRootsRequestSchema} from '@modelcontextprotocol/sdk/types.js';
+import {pathToFileURL} from 'node:url';
 import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
 import {_electron} from 'playwright-core';
 import electron from 'electron';
@@ -18,7 +20,17 @@ const home=path.join(root,'home'),codex=path.join(home,'codex'),profile=path.joi
 const front=path.join(root,'frontend'),back=path.join(root,'backend'),outside=path.join(root,'other');
 const codexUser=path.join(codex,'config.toml'),cursorUser=path.join(home,'.cursor','mcp.json');
 const configPath=(repo,client)=>client==='codex'?path.join(repo,'.codex/config.toml'):path.join(repo,'.cursor/mcp.json');
-const shots=path.resolve('docs/plans/assets/shared-project-mcp');
+const shots=path.resolve(process.env.REI_TEST_SCREENSHOTS || 'docs/plans/assets/shared-project-mcp');
+const editorShots=path.resolve('docs/plans/assets/mcp-editors');
+const claudeDir=path.join(home,'claude-profile');
+function hasCli(command) {
+  return spawnSync(command,['--version'],{stdio:'ignore'}).error?.code !== 'ENOENT';
+}
+const editors=[
+  {key:'antigravity',label:'Antigravity',user:path.join(home,'.gemini/config/mcp_config.json'),local:'.agents/mcp_config.json',servers:'mcpServers'},
+  {key:'vscode',label:'VS Code',user:path.join(home,'Library/Application Support/Code/User/mcp.json'),local:'.vscode/mcp.json',servers:'servers'},
+  {key:'claude',label:'Claude Code',user:path.join(claudeDir,'.claude.json'),local:'.mcp.json',servers:'mcpServers'},
+];
 const env={...process.env,HOME:home,CODEX_HOME:codex,USERPROFILE:home};
 const unrelated='http://127.0.0.1:1234/other',legacy='Bearer synthetic-migration-fixture';
 const oldNames=['rei-project-123456789abc','rei-database'];
@@ -29,8 +41,9 @@ const cursorOriginal={mcpServers:{other:{url:unrelated}}};
 for(const name of oldNames)cursorOriginal.mcpServers[name]={url:'http://127.0.0.1:1234/mcp',headers:{Authorization:legacy}};
 const desktopEnv={...process.env};delete desktopEnv.ELECTRON_RUN_AS_NODE;
 const clients=[];let app;
-async function connect(entry,cwd) {
-  const client=new Client({name:'repo-smoke',version:'1.0'});
+async function connect(entry,cwd,roots) {
+  const client=new Client({name:'repo-smoke',version:'1.0'},roots?{capabilities:{roots:{listChanged:true}}}:{});
+  if(roots)client.setRequestHandler(ListRootsRequestSchema,async()=>({roots:roots.map(dir=>({uri:pathToFileURL(dir).href}))}));
   const configEnv={...desktopEnv,...entry.env,HOME:home,CODEX_HOME:codex};
   if(configEnv.REI_MCP_WORKSPACE==='${workspaceFolder}')configEnv.REI_MCP_WORKSPACE=cwd;
   await client.connect(new StdioClientTransport({command:entry.command,args:entry.args,env:configEnv,cwd,stderr:'pipe'}));
@@ -49,7 +62,7 @@ async function codexTool(repo,server,tool,expected=true) {
 }
 
 try{
-  await Promise.all([front,back,outside,codex,path.dirname(cursorUser),profile,shots].map(dir=>mkdir(dir,{recursive:true})));
+  await Promise.all([front,back,outside,codex,path.dirname(cursorUser),profile,shots,editorShots].map(dir=>mkdir(dir,{recursive:true})));
   for(const dir of [front,back,outside])execFileSync('git',['init','-q',dir]);
   await Promise.all([writeFile(codexUser,codexOriginal+oldCodex),writeFile(cursorUser,JSON.stringify(cursorOriginal,null,2)),
     writeFile(path.join(profile,'navigation.json'),'["projects","database"]')]);
@@ -57,7 +70,7 @@ try{
   app=await _electron.launch({executablePath:packaged?path.resolve('out/Rei 工作台-darwin-'+process.arch+'/Rei 工作台.app/Contents/MacOS/reiPanel'):electron,
     args:[...(packaged?[]:['.']),'--core-user-data='+profile,'--use-mock-keychain'],env:desktopEnv});
   const page=await app.firstWindow();page.setDefaultTimeout(9000);
-  await app.evaluate((_,paths)=>{process.env.HOME=paths.home;process.env.USERPROFILE=paths.home;process.env.CODEX_HOME=paths.codex;},{home,codex});
+  await app.evaluate((_,paths)=>{process.env.HOME=paths.home;process.env.USERPROFILE=paths.home;process.env.CODEX_HOME=paths.codex;process.env.CLAUDE_CONFIG_DIR=paths.claudeDir;},{home,codex,claudeDir});
   const win=await app.browserWindow(page);await win.evaluate(w=>w.setContentSize(1100,740));
   await page.emulateMedia({reducedMotion:'reduce',colorScheme:'light'});
   async function create(name,repo){
@@ -110,6 +123,36 @@ try{
   await modal.getByText(/重新打开项目会话/).waitFor();
   await modal.screenshot({path:path.join(shots,'shared-installed.png')});
   assert.equal(await readFile(oldLocal,'utf8'),'# 仓库设置\n');
+  const sharedEntries=new Map();
+  const opts=modal.getByRole('combobox',{name:'AI 客户端'});
+  for(const editor of editors){
+    await mkdir(path.dirname(editor.user),{recursive:true});
+    const extra={notes:'保留用户设置',[editor.servers]:{other:{command:'echo',args:['demo']}}};
+    const comment=editor.key==='vscode'?'// 保留 VS Code 注释\n':'';
+    // Protect unrelated fields and catch an editor changing the file after preview.
+    await writeFile(editor.user,comment+JSON.stringify(extra,null,2));
+    await opts.selectOption(editor.key);
+    await modal.getByText(editor.user,{exact:true}).waitFor();
+    await writeFile(editor.user,comment+JSON.stringify({...extra,theme:'local'},null,2));
+    await button('添加到 '+editor.label).click();
+    await modal.getByRole('alert').getByText(/已变化/).waitFor();
+    await button('重新读取').click();
+    await button('添加到 '+editor.label).click();
+    await button('完成').waitFor();
+    const raw=await readFile(editor.user,'utf8');
+    const parsed=parseJsonc(raw);
+    assert.equal(parsed.theme,'local');assert.deepEqual(parsed[editor.servers].other,extra[editor.servers].other);
+    if(comment)assert.ok(raw.startsWith(comment));
+    assert.doesNotMatch(raw,/Bearer |Authorization/);
+    const entry=parsed[editor.servers]['rei-project'];
+    if(editor.key==='vscode')assert.equal(entry.type,'stdio');
+    if(editor.key==='antigravity')await modal.screenshot({path:path.join(editorShots,'antigravity.png')});
+    sharedEntries.set(editor.key,entry);
+    const reread=await page.evaluate(({id,client})=>window.reiPanel.projectAgent.setupClient(id,{client,action:'inspect'}),{id:frontId,client:editor.key});
+    assert.equal(reread.status,'configured');
+    if(editor.key==='antigravity' && hasCli('agy'))assert.match(execFileSync('agy',['mcp','list'],{cwd:front,env,encoding:'utf8'}),/rei-project\s+stdio/);
+    if(editor.key==='claude' && hasCli('claude'))assert.match(execFileSync('claude',['mcp','get','rei-project'],{cwd:front,env:{...env,CLAUDE_CONFIG_DIR:claudeDir},encoding:'utf8'}),/Connected|已连接/i);
+  }
   await button('完成').click();await button('取消').click();
   const serviceConfig=async(id,client)=>{
     await page.evaluate(async({id,client})=>{
@@ -135,6 +178,30 @@ try{
   await button('迁移并接入仓库').click();await button('完成').waitFor();
   await win.evaluate(w=>w.setContentSize(960,620));await page.waitForFunction(()=>innerWidth===960);
   await button('完成').focus();await page.screenshot({path:path.join(shots,'backend-database.png')});
+  for(const editor of editors){
+    await opts.selectOption(editor.key);
+    const local=path.join(back,editor.local);
+    await modal.getByText(local,{exact:true}).waitFor();
+    await button('添加到 '+editor.label).click();
+    await button('完成').waitFor();
+    const entry=parseJsonc(await readFile(local,'utf8'))[editor.servers]['rei-database'];
+    assert.doesNotMatch(JSON.stringify(entry),/Bearer |Authorization/);
+    const peer=await connect(entry,back);
+    assert.ok((await peer.listTools()).tools.some(t=>t.name==='list_connections'));
+    if(editor.key==='antigravity'){
+      const outsideDb=await connect(entry,front);
+      assert.deepEqual((await outsideDb.listTools()).tools,[]);
+    } else await assert.rejects(connect(entry,front));
+    if(editor.key==='vscode')await modal.screenshot({path:path.join(editorShots,'vscode-database.png')});
+  }
+  const roots=[front];
+  const rootsPeer=await connect(sharedEntries.get('antigravity'),outside,roots);
+  const allowed=async()=> (await rootsPeer.listTools()).tools.find(t=>t.name==='search_documents')?.inputSchema.properties.projectId.enum;
+  assert.deepEqual(await allowed(),[frontId]);
+  roots.push(back);await rootsPeer.notification({method:'notifications/roots/list_changed'});
+  assert.equal(await allowed(),undefined);
+  roots.shift();await rootsPeer.notification({method:'notifications/roots/list_changed'});
+  assert.deepEqual(await allowed(),[backId]);
   assert.deepEqual(effective(front),['other','rei-project']);
   assert.deepEqual(effective(back),['other','rei-database','rei-project']);
   assert.deepEqual(effective(outside),['other','rei-project']);
@@ -144,7 +211,7 @@ try{
   const codexEntry=parseToml(await readFile(codexUser,'utf8')).mcp_servers['rei-project'];
   const cursorEntry=parseJsonc(await readFile(cursorUser,'utf8')).mcpServers['rei-project'];
   for(const [repo,id,title] of [[front,frontId,'订单前端开发说明'],[back,backId,'订单后端开发说明']]){
-    for(const entry of [codexEntry,cursorEntry]){
+    for(const entry of [codexEntry,cursorEntry,...sharedEntries.values()]){
       assert.doesNotMatch(JSON.stringify(entry),/Bearer |Authorization/);
       assert.equal((await stat(path.join(entry.args[1],id+'.json'))).mode&0o777,0o600);
       const peer=await connect(entry,repo);

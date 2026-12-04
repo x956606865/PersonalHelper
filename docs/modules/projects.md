@@ -112,7 +112,23 @@
 
 ## 项目 MCP 与归档
 
-在「注入项目 Agent」中分别勾选文档、接口和数据库，核对 AGENTS.md 差异后点击「确认写入」，所选服务随即在项目 MCP 生效。Codex 或 Cursor 只需添加一次共享服务 `rei-project`。客户端按当前仓库选择已开放的项目，工具的 `projectId` 应与仓库对应。嵌套项目优先使用自己的目录，前端读取后端接口仍遵循项目组的共享规则。
+在「注入项目 Agent」中分别勾选文档、接口和数据库，核对 AGENTS.md 差异后点击「确认写入」，所选服务随即在项目 MCP 生效。Codex、Cursor、Antigravity、VS Code 和 Claude Code 各自只需添加一次共享服务 `rei-project`。客户端按当前仓库选择已开放的项目，工具的 `projectId` 应与仓库对应。嵌套项目优先使用自己的目录，前端读取后端接口仍遵循项目组的共享规则。
+
+在「连接 AI 客户端」中选择客户端，可以预览目标路径并确认写入。项目入口写入用户配置。只想在某个仓库接入独立数据库服务时，从数据库的「AI 访问」中选择仓库，写入仓库配置。这两种配置都经过本机工作台连接，数据库凭据保存在客户端配置文件之外。
+
+| 客户端 | 共享项目服务的默认用户配置（macOS） | 独立数据库的仓库配置 |
+|---|---|---|
+| Antigravity | `~/.gemini/config/mcp_config.json` | `.agents/mcp_config.json` |
+| VS Code | `~/Library/Application Support/Code/User/mcp.json` | `.vscode/mcp.json` |
+| Claude Code | `~/.claude.json`，支持自定义 `CLAUDE_CONFIG_DIR` | `.mcp.json` |
+
+Antigravity 按客户端报告的工作目录选择项目，同时打开多个根目录时，请单独打开要使用的仓库。VS Code 使用工作区变量定位项目，Claude Code 使用启动目录。写入后在对应仓库重新打开 AI 会话。配置格式见 [Antigravity](https://antigravity.google/docs/ide-mcp)、[VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) 和 [Claude Code](https://code.claude.com/docs/en/mcp)。
+
+运行 `node scripts/mcp-client-setup-smoke.mjs --packaged` 可验证客户端配置写入、保留已有配置、重复安装、仓库隔离和工具调用。
+
+![Antigravity 接入共享项目 MCP](../plans/assets/mcp-editors/antigravity.png)
+
+![VS Code 接入仓库数据库 MCP](../plans/assets/mcp-editors/vscode-database.png)
 
 勾选数据库后，可指定本项目的 QA、Dev 等连接，也可按项目实时查找。AI 通过 `rei-project` 选择连接。连接已允许 AI 按账号范围读取时，工作台自动签发 15 分钟的只读授权，期间可复用同一授权查询。按表签发临时角色仍需审批。更新需要单独申请表和字段，每条修改仍须确认。移除连接、关闭数据库服务、停用项目访问或归档项目时，工作台撤销相应的项目数据库授权。数据库页的独立 `rei-database` 入口继续供单独接入的客户端使用。审批通知直接定位到申请的连接。授权详情可独立打开读取范围，按表、视图和字段搜索当前账号的权限。
 

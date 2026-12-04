@@ -5,7 +5,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { applyEdits, modify, parse, type ParseError } from 'jsonc-parser/lib/esm/main';
 import { parse as parseToml } from 'smol-toml';
-import { mcpClientSetupInput, type McpClientName, type McpClientSetupPreview } from '../contracts/mcp-client-setup';
+import { mcpClients, mcpClientSetupInput, type McpClientName, type McpClientSetupPreview } from '../contracts/mcp-client-setup';
 
 type Settings = Record<string,unknown>;
 const object = (v:unknown):v is Settings => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -14,6 +14,23 @@ const sharedName = 'rei-project';
 const ownedName = (n:string) => n === 'rei-database' || /^rei-project-[0-9a-f]{12}$/.test(n);
 const same = (a:unknown,b:unknown) => isDeepStrictEqual(a,b,{skipPrototype:true});
 
+// Stable/default local profiles; project bindings always use the repository root.
+function clientFiles(client: McpClientName, repository: string) {
+  const home = homedir();
+  switch (client) {
+    case 'codex': return {file:path.join(repository,'.codex','config.toml'), globalFile:path.join(process.env.CODEX_HOME || path.join(home,'.codex'),'config.toml')};
+    case 'cursor': return {file:path.join(repository,'.cursor','mcp.json'), globalFile:path.join(home,'.cursor','mcp.json')};
+    case 'antigravity': return {file:path.join(repository,'.agents','mcp_config.json'), globalFile:path.join(home,'.gemini','config','mcp_config.json')};
+    case 'claude': return {file:path.join(repository,'.mcp.json'), globalFile:path.join(process.env.CLAUDE_CONFIG_DIR || home,'.claude.json')};
+    case 'vscode': {
+      const appData = process.platform === 'darwin' ? path.join(home,'Library','Application Support')
+        : process.platform === 'win32' ? process.env.APPDATA || path.join(home,'AppData','Roaming')
+        : process.env.XDG_CONFIG_HOME || path.join(home,'.config');
+      return {file:path.join(repository,'.vscode','mcp.json'), globalFile:path.join(appData,'Code','User','mcp.json')};
+    }
+  }
+}
+
 function settings(client:McpClientName, text:string, file:string) {
   let config:unknown;
   if (client==='codex') {
@@ -21,10 +38,11 @@ function settings(client:McpClientName, text:string, file:string) {
     catch { throw new Error(file+' 的 TOML 格式有误，请修正后重试。'); }
   } else {
     const errors:ParseError[]=[];
-    config=parse(text.trim()?text:'{}',errors,{allowTrailingComma:true});
+    const jsonc=client==='cursor' || client==='vscode';
+    config=parse(text.trim()?text:'{}',errors,{allowTrailingComma:jsonc,disallowComments:!jsonc});
     if(errors.length)throw new Error(file+' 的 JSON 格式有误，请修正后重试。');
   }
-  const key=client==='codex'?'mcp_servers':'mcpServers';
+  const key=client==='codex'?'mcp_servers':client==='vscode'?'servers':'mcpServers';
   if(!object(config) || (config[key] !== undefined && !object(config[key])))throw new Error(file+' 的 '+key+' 格式有误。');
   return {config, key, servers:(config[key] ?? {}) as Settings};
 }
@@ -50,10 +68,13 @@ function changeServer(client:McpClientName, text:string, file:string, name:strin
     } else throw manual();
   } else {
     if(old!==undefined) {
-      const legacy=object(old) && typeof old.url==='string' && /^http:\/\/127\.0\.0\.1:\d+\/mcp$/.test(old.url) &&
+      const legacy=client==='cursor' && object(old) && typeof old.url==='string' && /^http:\/\/127\.0\.0\.1:\d+\/mcp$/.test(old.url) &&
         object(old.headers) && Object.keys(old.headers).length===1 && typeof old.headers.Authorization==='string' &&
         Object.keys(old).every(k=>['url','headers','type'].includes(k));
-      const bridge=object(old) && Array.isArray(old.args) && typeof old.args[0]==='string' && path.basename(old.args[0])==='mcp-repository-bridge.cjs';
+      const script=object(old) && Array.isArray(old.args) ? old.args[0] : undefined;
+      const expectedScript=Array.isArray(replacement?.args) ? replacement.args[0] : undefined;
+      const bridge=typeof script==='string' && path.basename(script)==='mcp-repository-bridge.cjs' &&
+        (client==='cursor' || !replacement || script===expectedScript);
       if(!legacy && !bridge)throw manual();
     }
     const source=text.trim()?text:'{}';
@@ -117,41 +138,49 @@ export async function setupMcpClient(config:string, raw:unknown, scope:{director
   const relativePrivate=path.relative(repository,privateDir);
   if(!relativePrivate.startsWith('..'+path.sep) && relativePrivate!=='..' && !path.isAbsolute(relativePrivate))
     throw new Error('工作台凭据目录位于项目内，请绑定独立的仓库目录。');
-  const folder=input.client==='codex'?'.codex':'.cursor';
-  const filename=input.client==='codex'?'config.toml':'mcp.json';
-  const local=path.join(repository,folder);
+  const {file,globalFile}=clientFiles(input.client,repository);
+  const local=path.dirname(file);
   try { if(!(await lstat(local)).isDirectory())throw new Error(local+' 必须是仓库中的普通目录。'); }
   catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
-  const file=path.join(local,filename);
-  const globalFile=path.join(input.client==='codex' && process.env.CODEX_HOME || path.join(homedir(),folder),filename);
   if(path.resolve(globalFile)===file)throw new Error('仓库配置与用户配置指向相同文件，请绑定独立的项目目录。');
   if (input.client === 'codex') await checkAncestorServers(repository,globalFile);
   const binding=path.join(privateDir,hash(JSON.stringify([repository,name,input.client]))+'.json');
   const bridge=path.join(privateDir,'mcp-repository-bridge.cjs');
   const descriptor=JSON.stringify({repository,client:input.client,url:server.url,headers:server.headers});
-  const desired={command:process.execPath,args:[bridge,binding],env:{ELECTRON_RUN_AS_NODE:'1',...(input.client==='cursor'&&{REI_MCP_WORKSPACE:'${workspaceFolder}'})}};
+  const workspaceVariable=input.client==='cursor' || input.client==='vscode';
+  const rootArgs=input.client==='antigravity'?['--client-roots']:[];
+  const desired={...(input.client==='vscode' && {type:'stdio'}),command:process.execPath,args:[bridge,binding,...rootArgs],
+    env:{ELECTRON_RUN_AS_NODE:'1',...(workspaceVariable && {REI_MCP_WORKSPACE:'${workspaceFolder}'})}};
   const [before,globalBefore,oldBinding,oldBridge,binary]=await Promise.all([
     readConfig(file),readConfig(globalFile),readConfig(binding),readConfig(bridge),readFile(path.join(__dirname,'mcp-repository-bridge.cjs'),'utf8'),
   ]);
   const shared=scope.sharedProject===true;
   const installedName=shared?sharedName:name;
-  const globalServers=Object.keys(settings(input.client,globalBefore,globalFile).servers)
-    .filter(n=>ownedName(n) && (!shared || n!=='rei-database'));
+  const migrate=input.client==='codex' || input.client==='cursor';
+  const userEntries=settings(input.client,globalBefore,globalFile).servers;
+  const globalServers=Object.keys(userEntries)
+    .filter(n=>migrate && ownedName(n) && (!shared || n!=='rei-database'));
   let globalAfter=globalBefore;
   for(const legacy of globalServers)globalAfter=changeServer(input.client,globalAfter,globalFile,legacy);
   const existing=settings(input.client,before,file).servers;
   let after=before;
   let destination=desired;
   if(shared){
-    for(const legacy of Object.keys(existing).filter(n=>ownedName(n) && n!=='rei-database'))
+    for(const legacy of Object.keys(existing).filter(n=>migrate && ownedName(n) && n!=='rei-database'))
       after=changeServer(input.client,after,file,legacy);
-    destination={...desired,args:[bridge,path.join(privateDir,'projects'),'--projects']};
+    destination={...desired,args:[bridge,path.join(privateDir,'projects'),'--projects',...rootArgs]};
+    if(!migrate && Object.hasOwn(existing,installedName) && !same(existing[installedName],destination))
+      throw new Error('仓库文件 '+file+' 已定义同名服务 '+installedName+'，请先核对该配置。');
     globalAfter=changeServer(input.client,globalAfter,globalFile,installedName,destination);
-  }else after=changeServer(input.client,before,file,name,desired);
+  }else {
+    if(!migrate && Object.hasOwn(userEntries,name))
+      throw new Error('客户端文件 '+globalFile+' 已定义同名服务 '+name+'，请先核对该配置。');
+    after=changeServer(input.client,before,file,name,desired);
+  }
   const revisionOf=(contents:string,global:string,secret:string,runner:string)=>hash(JSON.stringify([file,globalFile,contents,global,secret,runner,shared?installedName:descriptor,destination]));
   const revision=revisionOf(before,globalBefore,oldBinding,oldBridge);
   const configured=after===before && (shared || oldBinding===descriptor) && oldBridge===binary && globalBefore===globalAfter;
-  const preview:McpClientSetupPreview={file:shared?globalFile:file,globalFile,globalServers,server:installedName,shared,revision,status:configured?'configured':(shared?before!==after:existing[name])?'update':'add'};
+  const preview:McpClientSetupPreview={file:shared?globalFile:file,globalFile,globalServers,server:installedName,shared,revision,status:configured?'configured':(shared?before!==after || Object.hasOwn(userEntries,installedName):Object.hasOwn(existing,name))?'update':'add'};
   if(input.action==='inspect')return preview;
   if(input.revision!==revision || writing.has(globalFile))throw new Error('客户端配置已变化，请重新读取。');
   if(configured){if(shared)await scope.prepareShared?.();return preview;}
@@ -183,11 +212,11 @@ export async function saveProjectRoute(userData:string,id:string,directory:strin
 export async function removeProjectRoute(userData:string,id:string){
   await unlink(path.join(projectRoutes(userData),id+'.json')).catch(error=>{if(error.code!=='ENOENT')throw error;});
 }
-export async function removeProjectClientBindings(userData:string,directory:string,name:string,clients:readonly McpClientName[]=['codex','cursor']){
+export async function removeProjectClientBindings(userData:string,directory:string,name:string,clients:readonly McpClientName[]=mcpClients){
   const repository=await realpath(directory),privateDir=path.join(userData,'mcp-client-bindings');
   for(const client of clients){
-    const folder=path.join(repository,client==='codex'?'.codex':'.cursor');
-    const file=path.join(folder,client==='codex'?'config.toml':'mcp.json');
+    const {file}=clientFiles(client,repository);
+    const folder=path.dirname(file);
     const binding=path.join(privateDir,hash(JSON.stringify([repository,name,client]))+'.json');
     await unlink(binding).catch(error=>{if(error.code!=='ENOENT')throw error;});
     const info=await lstat(folder).catch(error=>{if(error.code!=='ENOENT')throw error;return undefined;});

@@ -1,6 +1,10 @@
 import { z } from 'zod';
 
-const client = z.enum(['codex', 'cursor']);
+export const mcpClients = ['codex', 'cursor', 'antigravity', 'vscode', 'claude'] as const;
+export const mcpClientLabels: Record<typeof mcpClients[number], string> = {
+  codex: 'Codex', cursor: 'Cursor', antigravity: 'Antigravity', vscode: 'VS Code', claude: 'Claude Code',
+};
+const client = z.enum(mcpClients);
 export const mcpClientSetupInput = z.discriminatedUnion('action', [
   z.strictObject({ client, action: z.literal('inspect') }),
   z.strictObject({ client, action: z.literal('install'), revision: z.string().regex(/^[a-f0-9]{64}$/) }),

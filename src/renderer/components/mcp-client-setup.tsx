@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
-import type { McpClientName, McpClientSetupInput, McpClientSetupPreview } from '../../contracts/mcp-client-setup';
+import { mcpClients, mcpClientLabels as names, type McpClientName, type McpClientSetupInput, type McpClientSetupPreview } from '../../contracts/mcp-client-setup';
 import { Dialog, Notice, Spinner } from './ui';
 import './mcp-client-setup.css';
 
-const names = {codex:'Codex',cursor:'Cursor'};
 const messageOf = (error:unknown) => error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') : String(error);
 
 export function McpClientSetupDialog({scope, setup, close, projects}:{
@@ -49,13 +48,13 @@ export function McpClientSetupDialog({scope, setup, close, projects}:{
       </select></label>}
       <label className="field-label">AI 客户端<select className="select" value={client} disabled={busy} onChange={event=>{
         setPreview(undefined); setClient(event.target.value as McpClientName);
-      }}><option value="codex">Codex</option><option value="cursor">Cursor</option></select></label>
+      }}>{mcpClients.map(id=><option key={id} value={id}>{names[id]}</option>)}</select></label>
       {error ? <Notice tone="error" actions={<button type="button" className="btn btn-secondary btn-sm"
         onClick={()=>setRefresh(n=>n+1)}>重新读取</button>}>{error}</Notice>
         : preview ? <><dl><dt>服务</dt><dd>{preview.server}</dd><dt>{preview.shared?'客户端配置':'仓库配置'}</dt><dd>{preview.file}</dd></dl>
         {preview.globalServers.length>0 && <p className="caption">{preview.shared?'将替换旧项目连接':'将从 '+preview.globalFile+' 移除以下全局连接'}：{preview.globalServers.join('、')}。</p>}
         <p role="status"  className="caption">{configured
-          ? (preview.shared?'重新打开项目会话即可使用同一个连接。':client==='codex'?'在 Codex 中信任此仓库后，重新打开会话即可使用。':'重新打开此仓库的 Cursor 会话即可使用。')
+          ? (preview.shared?'重新打开项目会话即可使用同一个连接。':client==='codex'?'在 Codex 中信任此仓库后，重新打开会话即可使用。':'重新打开此仓库的 '+names[client]+' 会话即可使用。')
           : preview.shared ? '每个客户端只需添加一次。已接入项目的旧连接将迁移到 rei-project。' : preview.status === 'update' ? '将更新本仓库的客户端连接。' : '访问凭据保存在工作台的本机用户目录。'}</p></>
         : needsProject && !target ? null : <span className="field-row muted" role="status"><Spinner/>正在读取配置…</span>}
     </div>
