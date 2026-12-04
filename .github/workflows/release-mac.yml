@@ -1,0 +1,30 @@
+name: Release macOS
+on:
+  push:
+    branches: [release/mac]
+    tags: ['v*']
+concurrency:
+  group: macos-release
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.20.0'
+      - name: Install locked dependencies
+        env:
+          npm_config_registry: https://registry.npmjs.org
+          npm_config_replace_registry_host: always
+        run: npm run setup
+      - name: Build, test and publish the disk image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npm run release:mac

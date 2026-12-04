@@ -10,12 +10,20 @@ const output = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8' }).trim
 const run = (cmd, args) => execFileSync(cmd, args, { stdio: 'inherit' });
 const pkg = JSON.parse(await readFile('package.json', 'utf8'));
 const repo = 'x956606865/PersonalHelper';
-if (process.platform !== 'darwin' || process.arch !== 'arm64') throw Error('请在 Apple 芯片 Mac 上构建当前官网提供的 arm64 安装包。');
 const tag = 'v' + pkg.version;
 const commit = output('git', ['rev-parse', 'HEAD']);
-const branch = output('git', ['branch', '--show-current']);
-const remote = output('git', ['ls-remote', 'origin', 'refs/heads/' + branch]);
-if (!branch || remote.split(/\s+/)[0] !== commit) throw Error('请先把当前提交推送到 origin，使 Release 可以定位到打包的源代码。');
+if (process.env.GITHUB_ACTIONS !== 'true') {
+  const branch = output('git', ['branch', '--show-current']);
+  const remote = output('git', ['ls-remote', 'origin', 'refs/heads/' + branch]);
+  if (!branch || remote.split(/\s+/)[0] !== commit) throw Error('请先把当前提交推送到 origin，再启动云端构建。');
+  run('git', ['push', 'origin', 'HEAD:refs/heads/release/mac']);
+  console.log('查看 macOS 构建与发布：https://github.com/' + repo + '/actions/workflows/release-mac.yml');
+  process.exit(0);
+}
+if (process.env.GITHUB_SHA !== commit || process.env.GITHUB_REPOSITORY !== repo ||
+    !['refs/heads/release/mac', 'refs/tags/' + tag].includes(process.env.GITHUB_REF))
+  throw Error('发布来源与仓库、版本号或提交不匹配。');
+if (process.platform !== 'darwin' || process.arch !== 'arm64') throw Error('请在 Apple 芯片 macOS runner 上构建。');
 const changes = output('git', ['status', '--porcelain', '--', 'package.json', 'package-lock.json', 'src', 'scripts', 'build', 'LICENSE']);
 if (changes) throw Error('打包输入存在未提交的改动。请先提交再发布。');
 const existingTag = output('git', ['ls-remote', '--tags', 'origin', 'refs/tags/' + tag]);
@@ -27,6 +35,7 @@ if ((existing && (!existing.isDraft || existing.targetCommitish !== commit)) || 
 
 run('npm', ['run', 'package']);
 run('npm', ['run', 'test:packaged']);
+run(process.execPath, ['scripts/desktop-smoke.mjs', '--packaged']);
 const file = 'ReiPanel-macOS-arm64.dmg';
 const releaseDir = path.resolve('out', 'releases', tag);
 await mkdir(releaseDir, {recursive:true});
