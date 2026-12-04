@@ -27,7 +27,7 @@ import { DatabasePage } from './pages/database';
 import { DatabaseAccessDialog } from './pages/database-access';
 import { HttpPage } from './pages/http-projects';
 import { PinboardPage } from './pages/pinboard';
-import { CreateProjectDialog, ProjectsPage } from './pages/projects';
+import { ProjectsPage } from './pages/projects';
 import { RssPage } from './pages/rss';
 import { SettingsPage } from './pages/settings';
 import { TableReferenceContext } from './components/table-reference';
@@ -125,7 +125,7 @@ export function App({ initialWorkspace }: { initialWorkspace: TerminalWorkspace 
 }
 
 function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | null }) {
-  const { enabled, order, folded } = useContext(NavigationContext);
+  const { enabled, order, folded, workspace: workspaceLayout } = useContext(NavigationContext);
   const toast = useToast();
   const [perspective, setPerspective] = useState<PerspectiveMode>(readSavedPerspective);
   const [requested, setRoute] = useState<Route>(() => ({
@@ -141,7 +141,6 @@ function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | n
     return (savedTarget && readSavedWorkspaceTab(workspaceScopeKey(savedTarget))) ?? 'overview';
   });
   const [switcherOpen, setSwitcherOpen] = useState(false);
-  const [creatingServiceProject, setCreatingServiceProject] = useState(false);
   const [groupDialog, setGroupDialog] = useState<{ group?: ProjectGroup; sharing?: boolean } | null>(null);
   const launchSeq = useRef(0);
   const [pendingDirLaunch, setPendingDirLaunch] = useState<WorkspaceDirectoryLaunchRequest | null>(null);
@@ -430,7 +429,8 @@ function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | n
           onOpenSettings={() => setRoute({ page: 'settings' })}
           settingsActive={settingsActive}
           workspace={resolvedWorkspace}
-          workspaceTabs={workspaceVisibleTabs}
+          workspaceTabs={workspaceLayout.order.filter(tab => workspaceVisibleTabs.includes(tab))}
+          workspaceFolded={workspaceLayout.folded}
           activeWorkspaceTab={activeWorkspaceTab}
           onSelectWorkspaceTab={selectWorkspaceTab}
           onEnterWorkspacePerspective={handleRailEnterWorkspace}
@@ -442,6 +442,7 @@ function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | n
           <SettingsPage
             initialSection={route.section}
             nav={orderedNav}
+            initialPerspective={inWorkspace ? 'workspace' : 'feature'}
             theme={theme}
             onTheme={(t) => {
               setTheme(t);
@@ -482,18 +483,7 @@ function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | n
               <TablesPage key="tables" requestedTableId={route.tableId} navigate={navigate} />
             )}
             {route.page === 'pinboard' && <PinboardPage navigate={navigate} />}
-            {route.page === 'services' && (activeProjects[0]
-              ? <ServicesDirectory global projects={activeProjects} primaryProjectId={activeProjects[0].id} title="后台服务" />
-              : <main className="ws-page"><div className="ws-inner">
-                <h1 className="page-title">后台服务</h1>
-                <div className="empty card">
-                  {projectsState.error ? <button className="btn" onClick={projectsState.reload}>重新读取项目</button> : projectsState.data ? <>
-                    <p>创建项目后，就可以为它添加后台服务。</p>
-                    <button className="btn btn-primary" onClick={() => setCreatingServiceProject(true)}>新建项目</button>
-                  </> : <p>正在读取项目…</p>}
-                </div>
-              </div></main>)}
-            {creatingServiceProject && <CreateProjectDialog onClose={() => setCreatingServiceProject(false)} onCreated={() => setCreatingServiceProject(false)} />}
+            {route.page === 'services' && <ServicesDirectory global projects={activeProjects} primaryProjectId={null} title="后台服务" />}
             {route.page === 'rss' && <RssPage />}
             {route.page === 'database' && <DatabasePage key="db:global" openAccess={setAccessProfile} />}
             {route.page === 'tools' && <ToolsPage key="tools" zone={zone} />}

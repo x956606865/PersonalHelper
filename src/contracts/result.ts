@@ -21,7 +21,7 @@ export type TaskError =
   | (Rejected & { code: 'VALIDATION_ERROR'; issues: FieldIssue[] })
   | (Rejected & { code: 'SERVICE_NOT_FOUND' | 'SERVICE_ALREADY_EXISTS' | 'SERVICE_PROJECT_ARCHIVED' | 'SERVICE_NOT_RUNNING'; serviceId: string })
   | (Rejected & { code: 'SERVICE_CONFLICT'; serviceId: string; expectedRevision: number; currentRevision: number })
-  | (Rejected & { code: 'SERVICE_ORDER_CONFLICT'; projectId: string })
+  | (Rejected & { code: 'SERVICE_ORDER_CONFLICT'; projectId: string | null })
   | (Rejected & { code: 'RELEASE_SOURCE_MISSING' })
   | (Rejected & { code: 'DIDA_UNAVAILABLE'; reason: DidaUnavailableReason })
   | (Rejected & { code: 'GIT_REPOSITORY_NOT_FOUND' | 'GIT_REPOSITORY_EXISTS'; repositoryId: string })
@@ -79,7 +79,7 @@ export const taskErrorSchema: z.ZodType<TaskError> = z.discriminatedUnion('code'
     .map(code => z.strictObject({ ...rejectedFields, code: z.literal(code), serviceId: taskIdSchema })),
   z.strictObject({ ...rejectedFields, code: z.literal('SERVICE_CONFLICT'), serviceId: taskIdSchema,
     expectedRevision: revisionSchema, currentRevision: revisionSchema }),
-  z.strictObject({ ...rejectedFields, code: z.literal('SERVICE_ORDER_CONFLICT'), projectId: taskIdSchema }),
+  z.strictObject({ ...rejectedFields, code: z.literal('SERVICE_ORDER_CONFLICT'), projectId: taskIdSchema.nullable() }),
   z.strictObject({ ...rejectedFields, code: z.literal('RELEASE_SOURCE_MISSING') }),
   z.strictObject({ ...rejectedFields, code: z.literal('DIDA_UNAVAILABLE'), reason: z.enum(didaUnavailableReasons) }),
   z.strictObject({ ...rejectedFields, code: z.literal('GIT_REPOSITORY_NOT_FOUND'), repositoryId: taskIdSchema }),

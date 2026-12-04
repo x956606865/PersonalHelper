@@ -1,3 +1,4 @@
+import { tunnelLaunch } from '../contracts/service-tunnel';
 import { z } from 'zod';
 import { success, taskIdSchema, validate } from '../contracts/result';
 import type { Result, TaskError } from '../contracts/result';
@@ -8,7 +9,7 @@ import type { ServiceRunPlan, ServiceRunRecord } from '../contracts/services-wir
 import type { ResourcePorts } from './project-resource-ports';
 
 interface ServiceRow {
-  id: string; project_id: string; name: string; start_command: string; stop_command: string | null;
+  tunnel_json: string | null; id: string; project_id: string | null; linked_project_id: string | null; name: string; start_command: string; stop_command: string | null;
   directory: string; ports_json: string; position: number; revision: number;
   auto_start: number; kind: string; status_command: string | null; env_json: string;
 }
@@ -42,7 +43,7 @@ export class ServiceStore {
       const list = groups.get(action.service_id) ?? []; list.push({ id: action.id, name: action.name, command: action.command });
       groups.set(action.service_id, list);
     }
-    return rows.map(row => serviceDefinitionSchema.parse({ id: row.id, projectId: row.project_id, name: row.name, kind: row.kind, autoStart: Boolean(row.auto_start),
+    return rows.map(row => serviceDefinitionSchema.parse({ id: row.id, projectId: row.project_id, ...(row.linked_project_id ? { linkedProjectId: row.linked_project_id } : {}), ...(row.tunnel_json ? { tunnel: JSON.parse(row.tunnel_json) } : {}), name: row.name, kind: row.kind, autoStart: Boolean(row.auto_start),
       startCommand: row.start_command, stopCommand: row.stop_command, statusCommand: row.status_command, directory: row.directory,
       ports: JSON.parse(row.ports_json), environment: JSON.parse(row.env_json), actions: groups.get(row.id) ?? [],
       position: row.position, revision: row.revision }));
@@ -56,8 +57,8 @@ export class ServiceStore {
     return success(this.definitions([row])[0]!);
   }
 
-  private projectRows(projectId: string): ServiceRow[] {
-    return this.ports.db.prepare('SELECT * FROM services WHERE project_id = ? ORDER BY position, id').all(projectId) as ServiceRow[];
+  private projectRows(projectId: string | null): ServiceRow[] {
+    return this.ports.db.prepare('SELECT * FROM services WHERE project_id IS ? ORDER BY position, id').all(projectId) as ServiceRow[];
   }
 
   private runs(serviceId: string): RunRow[] {
@@ -86,14 +87,14 @@ export class ServiceStore {
   list(input: unknown): Result<ServiceDefinition[]> {
     const parsed = validate(listServicesSchema, input); if (!parsed.ok) return parsed;
     return this.ports.read(() => {
-      const project = this.ports.findProject(parsed.value.projectId); if (!project.ok) return project;
+      if (parsed.value.projectId) { const project = this.ports.findProject(parsed.value.projectId); if (!project.ok) return project; }
       return success(this.definitions(this.projectRows(parsed.value.projectId)));
     });
   }
 
   listAutoStart(): Result<ServiceDefinition[]> {
     return this.ports.read(() => {
-      const rows = this.ports.db.prepare(`SELECT s.* FROM services s JOIN projects p ON p.id = s.project_id
+      const rows = this.ports.db.prepare(`SELECT s.* FROM services s LEFT JOIN projects p ON p.id = coalesce(s.project_id, s.linked_project_id)
         WHERE s.auto_start = 1 AND p.archived_at IS NULL ORDER BY s.project_id, s.position, s.id`).all() as ServiceRow[];
       return success(this.definitions(rows));
     });
@@ -106,19 +107,21 @@ export class ServiceStore {
 
   create(input: unknown): Result<ServiceDefinition> {
     const parsed = validate(createServiceCoreSchema, input); if (!parsed.ok) return parsed;
-    const value = parsed.value;
+    const value = parsed.value.tunnel ? { ...parsed.value, ...tunnelLaunch(parsed.value.tunnel) } : parsed.value;
     return this.ports.transaction((markWrite, events) => {
       if (this.ports.db.prepare('SELECT 1 FROM services WHERE id = ?').get(value.id)) return reject({ ...rejected,
         code: 'SERVICE_ALREADY_EXISTS', serviceId: value.id, message: '服务 ID 已存在，请读取现有服务。' });
-      const project = this.ports.findProject(value.projectId); if (!project.ok) return project;
+      if (value.projectId && value.linkedProjectId) return invalid('linkedProjectId', '只有独立后台服务可以关联项目。');
+      const owner = value.projectId ?? value.linkedProjectId;
+      if (owner) { const project = this.ports.findProject(owner); if (!project.ok) return project; }
       const owned = this.checkActionOwnership(value.id, value.actions); if (!owned.ok) return owned;
-      const { next } = this.ports.db.prepare('SELECT coalesce(max(position) + 1, 0) AS next FROM services WHERE project_id = ?')
+      const { next } = this.ports.db.prepare('SELECT coalesce(max(position) + 1, 0) AS next FROM services WHERE project_id IS ?')
         .get(value.projectId) as { next: number };
       markWrite();
       this.ports.db.prepare(`INSERT INTO services (id, project_id, name, kind, start_command, stop_command, status_command, directory,
-        ports_json, env_json, auto_start, position, revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`).run(value.id, value.projectId, value.name,
+        ports_json, env_json, auto_start, position, linked_project_id, tunnel_json, revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`).run(value.id, value.projectId, value.name,
         value.kind, value.startCommand, value.stopCommand, value.statusCommand, value.directory, JSON.stringify(value.ports),
-        JSON.stringify(value.environment), Number(value.autoStart), next);
+        JSON.stringify(value.environment), Number(value.autoStart), next, value.linkedProjectId ?? null, value.tunnel ? JSON.stringify(value.tunnel) : null);
       this.writeActions(value.id, value.actions);
       events.push({ type: 'services.changed', projectId: value.projectId, serviceId: value.id, reason: 'created' });
       return this.find(value.id);
@@ -131,15 +134,20 @@ export class ServiceStore {
     return this.ports.transaction((markWrite, events) => {
       const found = this.find(id, expectedRevision); if (!found.ok) return found;
       const current = found.value;
+      const linkedProjectId = changes.linkedProjectId === undefined ? current.linkedProjectId ?? null : changes.linkedProjectId;
+      if (linkedProjectId && current.projectId) return invalid('linkedProjectId', '只有独立后台服务可以关联项目。');
+      if (linkedProjectId) { const project = this.ports.findProject(linkedProjectId); if (!project.ok) return project; }
+      const tunnel = changes.tunnel ?? current.tunnel;
       const next = {
         autoStart: changes.autoStart ?? current.autoStart, name: changes.name ?? current.name, kind: changes.kind ?? current.kind, startCommand: changes.startCommand ?? current.startCommand,
         stopCommand: changes.stopCommand === undefined ? current.stopCommand : changes.stopCommand,
         statusCommand: changes.statusCommand === undefined ? current.statusCommand : changes.statusCommand,
         directory: changes.directory ?? current.directory, ports: changes.ports ?? current.ports,
         environment: changes.environment ?? current.environment, actions: changes.actions ?? current.actions,
+        ...(tunnel ? tunnelLaunch(tunnel) : {}),
       };
       const { id: _id, projectId: _project, position: _position, revision: _revision, ...unchanged } = current;
-      if (JSON.stringify(next) === JSON.stringify({ autoStart: unchanged.autoStart, name: unchanged.name, kind: unchanged.kind, startCommand: unchanged.startCommand,
+      if (JSON.stringify(tunnel) === JSON.stringify(current.tunnel) && linkedProjectId === (current.linkedProjectId ?? null) && JSON.stringify(next) === JSON.stringify({ autoStart: unchanged.autoStart, name: unchanged.name, kind: unchanged.kind, startCommand: unchanged.startCommand,
         stopCommand: unchanged.stopCommand, statusCommand: unchanged.statusCommand, directory: unchanged.directory, ports: unchanged.ports,
         environment: unchanged.environment, actions: unchanged.actions })) return found;
       // SERVICE-R39 applies to the merged definition, not just the fields that changed.
@@ -154,8 +162,8 @@ export class ServiceStore {
         return busy(id, 'action_running', '自定义操作仍在运行或有遗留进程，请先停止后再删除。');
       requireNextRevision(current.revision); markWrite();
       const saved = this.ports.db.prepare(`UPDATE services SET name = ?, kind = ?, start_command = ?, stop_command = ?, status_command = ?,
-        directory = ?, ports_json = ?, env_json = ?, auto_start = ?, revision = revision + 1 WHERE id = ? AND revision = ?`).run(next.name, next.kind,
-        next.startCommand, next.stopCommand, next.statusCommand, next.directory, JSON.stringify(next.ports), JSON.stringify(next.environment), Number(next.autoStart),
+        directory = ?, ports_json = ?, env_json = ?, auto_start = ?, linked_project_id = ?, tunnel_json = ?, revision = revision + 1 WHERE id = ? AND revision = ?`).run(next.name, next.kind,
+        next.startCommand, next.stopCommand, next.statusCommand, next.directory, JSON.stringify(next.ports), JSON.stringify(next.environment), Number(next.autoStart), linkedProjectId, tunnel ? JSON.stringify(tunnel) : null,
         id, expectedRevision);
       if (saved.changes !== 1) throw new Error('Service revision guard failed.');
       this.writeActions(id, next.actions);
@@ -164,7 +172,7 @@ export class ServiceStore {
     });
   }
 
-  delete(input: unknown): Result<{ id: string; projectId: string }> {
+  delete(input: unknown): Result<{ id: string; projectId: string | null }> {
     const parsed = validate(deleteServiceSchema, input); if (!parsed.ok) return parsed;
     const { id, expectedRevision } = parsed.value;
     return this.ports.transaction((markWrite, events) => {
@@ -184,7 +192,7 @@ export class ServiceStore {
     const parsed = validate(reorderServicesSchema, input); if (!parsed.ok) return parsed;
     const { projectId, services } = parsed.value;
     return this.ports.transaction((markWrite, events) => {
-      const project = this.ports.findProject(projectId); if (!project.ok) return project;
+      if (projectId) { const project = this.ports.findProject(projectId); if (!project.ok) return project; }
       const rows = this.projectRows(projectId), byId = new Map(rows.map(row => [row.id, row]));
       if (rows.length !== services.length || services.some(item => byId.get(item.id)?.revision !== item.expectedRevision))
         return reject({ ...rejected, code: 'SERVICE_ORDER_CONFLICT', projectId, message: '服务列表已发生变化，请重新读取后排序。' });
@@ -205,8 +213,9 @@ export class ServiceStore {
     return this.ports.read(() => {
       const found = this.find(serviceId); if (!found.ok) return found;
       const service = found.value;
-      const project = this.ports.findProject(service.projectId); if (!project.ok) return project;
-      if (project.value.status === 'archived') return reject({ ...rejected, code: 'SERVICE_PROJECT_ARCHIVED', serviceId,
+      const owner = service.projectId ?? service.linkedProjectId;
+      const project = owner ? this.ports.findProject(owner) : null; if (project && !project.ok) return project;
+      if (project?.value.status === 'archived') return reject({ ...rejected, code: 'SERVICE_PROJECT_ARCHIVED', serviceId,
         message: '项目已归档，不能启动其中的服务。' });
       if (this.runs(serviceId).some(run => run.session_id !== sessionId))
         return busy(serviceId, 'orphaned', '上次运行遗留的进程尚未处理，请先停止或不再管理。');

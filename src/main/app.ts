@@ -452,11 +452,11 @@ const quit = new QuitCoordinator({
     if (!servicesHost) return terminalSessions;
     const names = new Map<string, string>();
     const owned = await servicesHost.ownedSummary();
-    for (const { projectId } of owned) if (!names.has(projectId) && core) {
+    for (const { projectId } of owned) if (projectId && !names.has(projectId) && core) {
       const project = await core.request('projects.get', { id: projectId });
       names.set(projectId, project.ok && 'name' in project.value ? String(project.value.name) : '未知项目');
     }
-    return owned.map(item => ({ projectName: names.get(item.projectId) ?? '未知项目', name: item.name, orphan: item.orphan })).concat(terminalSessions);
+    return owned.map(item => ({ projectName: item.projectId ? names.get(item.projectId) ?? '未知项目' : '后台服务', name: item.name, orphan: item.orphan })).concat(terminalSessions);
   },
   confirm: async owned => {
     const focused = BrowserWindow.getFocusedWindow();

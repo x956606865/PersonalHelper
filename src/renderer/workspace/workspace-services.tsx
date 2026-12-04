@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { success } from '../../contracts/result';
 import type { ServiceDefinition, ServiceRuntime } from '../../contracts/services';
-import { filterBySubproject } from '../../core/project-workspace';
-import type { ProjectScopedEntry, ResolvedWorkspace } from '../../core/project-workspace';
+import type { ResolvedWorkspace } from '../../core/project-workspace';
 import { Icon } from '../components/icon';
 import { LoadError, Skeleton } from '../components/ui';
 import { api, errorText } from '../lib/bridge';
@@ -10,7 +9,7 @@ import { useLive } from '../lib/live';
 import { active, ServiceDialog, serviceStatus, ServiceView, useStatusWatch } from '../pages/services';
 import { SubprojectFilterChips, SubprojectTargetSelect } from './workspace-subproject-bar';
 
-function MemberStatusWatcher({ projectId }: { projectId: string }) {
+function MemberStatusWatcher({ projectId }: { projectId: string | null }) {
   useStatusWatch(projectId, true);
   return null;
 }
@@ -20,11 +19,11 @@ export function WorkspaceServices({ workspace }: { workspace: ResolvedWorkspace 
 }
 
 export function ServicesDirectory({ projects, primaryProjectId, title, global = false }: {
-  projects: ResolvedWorkspace['projects']; primaryProjectId: string; title: string; global?: boolean;
+  projects: ResolvedWorkspace['projects']; primaryProjectId: string | null; title: string; global?: boolean;
 }) {
-  const isGroup = projects.length > 1;
-  const projectIdsSet = useMemo(() => new Set(projects.map((p) => p.id)), [projects]);
-  const projectIdsKey = projects.map((p) => p.id).join(',');
+  const isGroup = !global && projects.length > 1;
+  const projectIdsSet = useMemo(() => new Set<string | null>(global ? [null] : projects.map(p => p.id)), [global, projects]);
+  const projectIdsKey = global ? 'background' : projects.map(p => p.id).join(',');
   const projectNameById = useMemo(
     () => new Map(projects.map((p) => [p.id, p.name])),
     [projects],
@@ -42,18 +41,12 @@ export function ServicesDirectory({ projects, primaryProjectId, title, global = 
   const defsState = useLive(
     async () => {
       const results = await Promise.all(
-        projects.map(async (p) => {
-          const r = await api.services.list({ projectId: p.id });
-          return { projectId: p.id, res: r };
-        }),
+        [...projectIdsSet].map(projectId => api.services.list({ projectId })),
       );
-      const failed = results.find((x) => !x.res.ok);
-      if (failed && !failed.res.ok) return failed.res;
-      const entries: Array<ProjectScopedEntry<ServiceDefinition>> = [];
-      for (const bucket of results) {
-        if (bucket.res.ok) {
-          for (const def of bucket.res.value) entries.push({ projectId: bucket.projectId, item: def });
-        }
+      const entries: ServiceDefinition[] = [];
+      for (const result of results) {
+        if (!result.ok) return result;
+        entries.push(...result.value);
       }
       return success(entries);
     },
@@ -73,7 +66,7 @@ export function ServicesDirectory({ projects, primaryProjectId, title, global = 
   useEffect(() => {
     reloadRuntime.current = () => {
       const mine = ++generation.current;
-      void Promise.all(projects.map((p) => api.services.getRuntime({ projectId: p.id }))).then(
+      void Promise.all([...projectIdsSet].map(projectId => api.services.getRuntime({ projectId }))).then(
         (results) => {
           if (mine !== generation.current) return;
           const next = new Map<string, ServiceRuntime>();
@@ -112,28 +105,22 @@ export function ServicesDirectory({ projects, primaryProjectId, title, global = 
   }, [projectIdsKey]);
 
   const visibleEntries = useMemo(
-    () => filterBySubproject(defsState.data ?? [], subprojectFilter),
+    () => (defsState.data ?? []).filter(def => !subprojectFilter || def.projectId === subprojectFilter),
     [defsState.data, subprojectFilter],
   );
   const currentEntry =
-    visibleEntries.find((entry) => entry.item.id === selectedServiceId) ?? visibleEntries[0];
+    visibleEntries.find((entry) => entry.id === selectedServiceId) ?? visibleEntries[0];
 
   return (
     <main className="ws-page">
       {Array.from(new Set(visibleEntries.map(entry => entry.projectId))).map(projectId => (
-        <MemberStatusWatcher key={projectId} projectId={projectId} />
+        <MemberStatusWatcher key={projectId ?? 'background'} projectId={projectId} />
       ))}
       <div className="ws-inner">
         <header className="ws-header">
           <div className="ws-header-main">
             <h1 className="page-title">{title}</h1>
-            {isGroup && global && (
-              <select className="select compact-select" aria-label="筛选项目" value={subprojectFilter ?? ''} onChange={e => setSubprojectFilter(e.target.value || null)}>
-                <option value="">全部项目</option>
-                {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
-              </select>
-            )}
-            {isGroup && !global && (
+            {isGroup && primaryProjectId && (
               <SubprojectFilterChips
                 projects={projects}
                 primaryProjectId={primaryProjectId}
@@ -143,10 +130,10 @@ export function ServicesDirectory({ projects, primaryProjectId, title, global = 
             )}
           </div>
           <div className="head-actions">
-            {isGroup && subprojectFilter === null && (
+            {isGroup && primaryProjectId && effectiveCreateProjectId && subprojectFilter === null && (
               <SubprojectTargetSelect
                 projects={projects}
-                primaryProjectId={global ? '' : primaryProjectId}
+                primaryProjectId={primaryProjectId}
                 value={effectiveCreateProjectId}
                 label="新服务归属"
                 onChange={setCreateTargetId}
@@ -162,16 +149,17 @@ export function ServicesDirectory({ projects, primaryProjectId, title, global = 
         <div className="ws-split">
           <aside className="ws-split-side" aria-label="本地服务列表">
             {defsState.error && <LoadError message={errorText(defsState.error)} onRetry={defsState.reload} />}
-            {visibleEntries.map(({ projectId, item: d }) => {
+            {visibleEntries.map(d => {
               const rt = runtimeMap.get(d.id);
               const st = rt ? serviceStatus(rt) : { tone: '', text: '…' };
-              const projectLabel = global || isGroup ? (projectNameById.get(projectId) ?? '项目') : undefined;
+              const association = global ? d.linkedProjectId : isGroup ? d.projectId : null;
+              const projectLabel = association ? projectNameById.get(association) ?? '已归档项目' : undefined;
               return (
                 <button
                   key={d.id}
                   type="button"
                   className="target-btn ws-target-btn"
-                  aria-current={currentEntry?.item.id === d.id}
+                  aria-current={currentEntry?.id === d.id}
                   onClick={() => setSelectedServiceId(d.id)}
                 >
                   <span className="ws-target-head">
@@ -202,7 +190,7 @@ export function ServicesDirectory({ projects, primaryProjectId, title, global = 
             {defsState.data && !currentEntry && (
               <div className="empty card">
                 <Icon name="server" size={40} />
-                <p>当前范围还没有服务</p>
+                <p>{global ? '还没有后台服务' : '当前范围还没有服务'}</p>
                 <button type="button" className="btn btn-sm btn-primary" onClick={() => setEditing('new')}>
                   <Icon name="plus" size={14} />
                   新建服务
@@ -210,12 +198,12 @@ export function ServicesDirectory({ projects, primaryProjectId, title, global = 
               </div>
             )}
             {currentEntry && (
-              <div key={currentEntry.item.id} className="swap-in stack-16">
+              <div key={currentEntry.id} className="swap-in stack-16">
                 <ServiceView
-                  def={currentEntry.item}
-                  rt={runtimeMap.get(currentEntry.item.id)}
-                  archived={false}
-                  onEdit={() => setEditing(currentEntry.item)}
+                  def={currentEntry}
+                  rt={runtimeMap.get(currentEntry.id)}
+                  archived={Boolean(currentEntry.linkedProjectId && !projectNameById.has(currentEntry.linkedProjectId))}
+                  onEdit={() => setEditing(currentEntry)}
                   onReload={() => {
                     defsState.reload();
                     reloadRuntime.current();
@@ -229,6 +217,7 @@ export function ServicesDirectory({ projects, primaryProjectId, title, global = 
         {editing && (
           <ServiceDialog
             projectId={editing === 'new' ? effectiveCreateProjectId : editing.projectId}
+            projects={projects}
             def={editing === 'new' ? undefined : editing}
             running={
               editing !== 'new' &&

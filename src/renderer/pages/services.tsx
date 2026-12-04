@@ -1,3 +1,5 @@
+import { legacyServiceTunnel, tunnelLaunch } from '../../contracts/service-tunnel';
+import { ServiceTunnelFields, parseTunnelDraft, tunnelDraft } from '../components/service-tunnel-fields';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { PRODUCT_NAME } from '../../contracts/product';
 import { newTaskId } from '../../contracts/result';
@@ -90,7 +92,7 @@ export function useRuntime(projectId: string) {
 }
 
 /** KTD7: port and status checks only run while a visible window watches the project. */
-export function useStatusWatch(projectId: string, enabled = true) {
+export function useStatusWatch(projectId: string | null, enabled = true) {
   useEffect(() => {
     if (!enabled) return;
     let close: (() => Promise<void>) | undefined, gone = false;
@@ -175,6 +177,7 @@ export function ServiceView({ def, rt, archived, onEdit, onReload }: { def: Serv
   const anyPending = pending.start || pending.stop || pending.restart || pending.status || bgBusy;
   const call = (key: string, action: () => Promise<Result<ServiceRuntime>>, success?: string) => run(key, action, { success, onFail: onReload });
   const svc = { serviceId: def.id };
+  const tunnel = configuredTunnel(def);
   // Tabs only list actions that have output this session, plus the one just started.
   const logActions = def.actions.filter((a) => actionRuns.has(a.id) || a.id === logTab);
 
@@ -235,7 +238,10 @@ export function ServiceView({ def, rt, archived, onEdit, onReload }: { def: Serv
 
 
       <dl className="props service-props">
-        <dt>运行目录</dt><dd className="mono service-directory" title={def.directory}>{def.directory}</dd>
+        {tunnel ? <>
+          <dt>SSH 主机</dt><dd className="mono">{tunnel.user && tunnel.user + '@'}{tunnel.host}{tunnel.port && ' · ' + tunnel.port}</dd>
+          <dt>转发目标</dt><dd className="mono">{tunnel.targetHost} · {tunnel.targetPort}</dd>
+        </> : <><dt>运行目录</dt><dd className="mono service-directory" title={def.directory}>{def.directory}</dd>
         <dt>启动命令</dt><dd><pre className="cmd">{def.startCommand}</pre></dd>
         <dt>停止命令</dt><dd>{def.stopCommand ? <pre className="cmd">{def.stopCommand}</pre> : <span className="muted">未设置，直接发送停止信号</span>}</dd>
         {def.kind === 'background' && <><dt>状态命令</dt><dd>{def.statusCommand ? <pre className="cmd">{def.statusCommand}</pre> : <span className="muted">未设置，按端口判断</span>}</dd></>}
@@ -243,7 +249,8 @@ export function ServiceView({ def, rt, archived, onEdit, onReload }: { def: Serv
           {def.environment.variables.map((v) => <span key={v.name} className="badge badge-outline mono" title="值不在这里显示">{v.name}</span>)}</dd></>}
         {def.environment.path.length > 0 && <><dt>PATH</dt><dd className="field-row" style={{ gap: 6 }}>
           {def.environment.path.map((entry) => <span key={entry} className="badge badge-outline mono">{entry}</span>)}<span className="caption muted">加在前面</span></dd></>}
-        <dt>端口</dt><dd>{def.ports.length === 0 ? <span className="muted">未设置</span> : <span className="field-row" style={{ gap: 6 }}>
+        </>}
+        <dt>{tunnel ? '本地转发端口' : '端口'}</dt><dd>{def.ports.length === 0 ? <span className="muted">未设置</span> : <span className="field-row" style={{ gap: 6 }}>
           {def.ports.map((p) => { const ps = rt?.ports.find((x) => x.port === p); const s = ps ? portStatus(ps, bg ? bg.status !== 'stopped' : r.state === 'running') : { tone: '' as Tone, text: '检查中' };
             return <span key={p} className="badge badge-outline port-badge"><span className={`status-dot ${s.tone}`} /><span className="mono">{p}</span>{s.text}</span>; })}
         </span>}</dd>
@@ -415,7 +422,7 @@ function parsePorts(text: string): number[] | string {
 }
 
 function PackageScriptPicker({ projectId, selectionId, start, onPick }: {
-  projectId: string; selectionId: string | null; start: string; onPick: (script: PackageScript) => void;
+  projectId: string | null; selectionId: string | null; start: string; onPick: (script: PackageScript) => void;
 }) {
   const scripts = useLive(() => api.services.listPackageScripts({ projectId, directorySelectionId: selectionId }), [], [projectId, selectionId]);
   if (scripts.error) return <p className="caption muted">{errorText(scripts.error)}</p>;
@@ -428,37 +435,27 @@ function PackageScriptPicker({ projectId, selectionId, start, onPick }: {
     </select></div>;
 }
 
-function TunnelPreset({ onApply }: { onApply: (command: string, port: string, host: string) => void }) {
-  const [host, setHost] = useState('');
-  const [local, setLocal] = useState('');
-  const [target, setTarget] = useState('127.0.0.1');
-  const [remote, setRemote] = useState('');
-  const validPort = (value: string) => /^\d{1,5}$/.test(value) && Number(value) >= 1 && Number(value) <= 65535;
-  const valid = /^(?:[a-zA-Z0-9_][\w.-]*@)?[a-zA-Z0-9][\w.-]*$/.test(host)
-    && /^[a-zA-Z0-9][\w.-]*$/.test(target) && validPort(local) && validPort(remote);
-  return <div className="service-tunnel-preset">
-    <label className="field">SSH 主机<input className="input" placeholder="SSH 配置别名或 user@host" value={host} onChange={e => setHost(e.target.value.trim())} /></label>
-    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit, minmax(110px, 1fr))',gap:12}}>
-      <label className="field">本地端口<input className="input full" inputMode="numeric" value={local} onChange={e => setLocal(e.target.value)} /></label>
-      <label className="field">目标主机<input className="input full" value={target} onChange={e => setTarget(e.target.value.trim())} /></label>
-      <label className="field">目标端口<input className="input full" inputMode="numeric" value={remote} onChange={e => setRemote(e.target.value)} /></label>
-    </div>
-    <button type="button" className="btn btn-sm btn-secondary" disabled={!valid} onClick={() => onApply(
-      `ssh -NTv -o BatchMode=yes -o ExitOnForwardFailure=yes -L 127.0.0.1:${Number(local)}:${target}:${Number(remote)} ${host}`, String(Number(local)), host
-    )}>填入命令和端口</button>
-  </div>;
+function configuredTunnel(def?: ServiceDefinition) {
+  if (!def || def.tunnel) return def?.tunnel;
+  if (def.kind !== 'foreground' || def.stopCommand || def.statusCommand || def.actions.length
+    || def.environment.variables.length || def.environment.path.length) return undefined;
+  return legacyServiceTunnel(def.startCommand, def.ports);
 }
 
-export function ServiceDialog({ projectId, def, running, onClose, onSaved, onReload }: { projectId: string; def?: ServiceDefinition; running: boolean;
+export function ServiceDialog({ projectId, projects = [], def, running, onClose, onSaved, onReload }: { projectId: string | null; projects?: readonly {id: string; name: string}[]; def?: ServiceDefinition; running: boolean;
   onClose: () => void; onSaved: (id: string) => void; onReload: () => void }) {
   const toast = useToast();
   const { run, pending } = useAction();
   // The create id is generated once so a retry can never create a second service.
   const [id] = useState(() => def?.id ?? newTaskId());
+  const [linkedProjectId, setLinkedProjectId] = useState(def?.linkedProjectId ?? null);
+  const directoryProject = projectId ?? linkedProjectId;
   const [openedRevision] = useState(def?.revision);
   const [name, setName] = useState(def?.name ?? '');
   const [autoStart, setAutoStart] = useState(def?.autoStart ?? false);
-  const [tunnel, setTunnel] = useState(false);
+  const [initialTunnel] = useState(() => configuredTunnel(def));
+  const [isTunnel, setIsTunnel] = useState(!!initialTunnel);
+  const [tunnelForm, setTunnelForm] = useState(() => tunnelDraft(initialTunnel));
   const [start, setStart] = useState(def?.startCommand ?? '');
   const [stop, setStop] = useState(def?.stopCommand ?? '');
   const [ports, setPorts] = useState(def?.ports.join(', ') ?? '');
@@ -474,15 +471,16 @@ export function ServiceDialog({ projectId, def, running, onClose, onSaved, onRel
   // PROJECT-R32: a new service runs in the project's home directory unless another one is chosen.
   const [home, setHome] = useState<string>();
   useEffect(() => {
-    if (def) return;
+    setHome(undefined);
+    if (def || !directoryProject) return;
     let gone = false;
-    void api.projectDirectory.get({ id: projectId }).then((r) => { if (!gone && r.ok && r.value.state === 'ok' && r.value.directory) setHome(r.value.directory); });
+    void api.projectDirectory.get({ id: directoryProject }).then((r) => { if (!gone && r.ok && r.value.state === 'ok' && r.value.directory) setHome(r.value.directory); });
     return () => { gone = true; };
-  }, [def, projectId]);
+  }, [def, directoryProject]);
   const stale = def && openedRevision !== undefined && def.revision !== openedRevision;
 
   const choose = async () => {
-    const r = await run('choose', () => api.services.chooseDirectory({ projectId }));
+    const r = await run('choose', () => api.services.chooseDirectory({ projectId: directoryProject ?? undefined }));
     if (r && !r.canceled && r.selectionId && r.displayPath) {
       if (pickedScript.current && r.displayPath !== (dir?.displayPath ?? home)) {
         if (name === pickedScript.current.name.slice(0, 80)) setName('');
@@ -495,24 +493,29 @@ export function ServiceDialog({ projectId, def, running, onClose, onSaved, onRel
   const setAction = (i: number, patch: Partial<ActionDraft>) => setActions((list) => list.map((a, j) => j === i ? { ...a, ...patch } : a));
 
   const save = async () => {
-    const parsed = parsePorts(ports);
-    const cleanActions: ServiceAction[] = actions.filter((a) => a.name.trim() || a.command.trim()).map((a) => ({ id: a.id, name: a.name.trim(), command: a.command }));
-    const environment = parseEnvironment(variables, pathText);
-    const statusCommand = kind === 'background' && status.trim() ? status : null;
-    const issue = !name.trim() ? '请填写服务名称。' : !start.trim() ? '请填写启动命令。' : !def && !dir && !home ? '请选择运行目录。'
+    const tunnel = isTunnel ? parseTunnelDraft(tunnelForm) : undefined;
+    if (typeof tunnel === 'string') { setProblem(tunnel); return; }
+    const launch = tunnel ? tunnelLaunch(tunnel) : undefined;
+    const startCommand = launch?.startCommand ?? start;
+    const runKind = launch?.kind ?? kind;
+    const parsed = launch?.ports ?? parsePorts(ports);
+    const cleanActions: ServiceAction[] = isTunnel ? [] : actions.filter((a) => a.name.trim() || a.command.trim()).map((a) => ({ id: a.id, name: a.name.trim(), command: a.command }));
+    const environment = isTunnel ? { variables: [], path: [] } : parseEnvironment(variables, pathText);
+    const statusCommand = runKind === 'background' && status.trim() ? status : null;
+    const issue = !name.trim() ? '请填写服务名称。' : !startCommand.trim() ? '请填写启动命令。' : !isTunnel && !def && !dir && !home ? '请选择运行目录。'
       : typeof parsed === 'string' ? parsed : cleanActions.some((a) => !a.name || !a.command.trim()) ? '每个自定义操作都需要名称和命令。'
-      : kind === 'background' && !stop.trim() ? '后台服务需要停止命令。'
-      : kind === 'background' && !statusCommand && parsed.length === 0 ? '后台服务需要端口或状态命令，用来判断它是否在运行。'
+      : runKind === 'background' && !stop.trim() ? '后台服务需要停止命令。'
+      : runKind === 'background' && !statusCommand && parsed.length === 0 ? '后台服务需要端口或状态命令，用来判断它是否在运行。'
       : typeof environment === 'string' ? environment : undefined;
     setProblem(issue);
     if (issue || typeof parsed === 'string' || typeof environment === 'string') return;
-    const stopCommand = stop.trim() ? stop : null;
+    const stopCommand = !isTunnel && stop.trim() ? stop : null;
 
     if (!def) {
       if (creating) return;
       setCreating(true);
-      const r = await api.services.create({ id, projectId, name: name.trim(), kind, autoStart, startCommand: start, stopCommand, statusCommand,
-        directorySelectionId: dir?.selectionId ?? null, ports: parsed, environment, actions: cleanActions });
+      const r = await api.services.create({ id, projectId, ...(linkedProjectId ? {linkedProjectId} : {}), name: name.trim(), kind: runKind, autoStart, ...(tunnel ? { tunnel } : {}), startCommand, stopCommand, statusCommand,
+        directorySelectionId: isTunnel ? null : dir?.selectionId ?? null, ports: parsed, environment, actions: cleanActions });
       setCreating(false);
       if (r.ok) { toast('success', '服务已创建'); onSaved(id); return; }
       if (r.error.code === 'SELECTION_EXPIRED') { setDir(undefined); setProblem('目录选择已失效，请重新选择运行目录。'); return; }
@@ -526,14 +529,16 @@ export function ServiceDialog({ projectId, def, running, onClose, onSaved, onRel
     }
 
     const changes: Record<string, unknown> = {};
+    if (linkedProjectId !== (def.linkedProjectId ?? null)) changes.linkedProjectId = linkedProjectId;
     if (name.trim() !== def.name) changes.name = name.trim();
-    if (start !== def.startCommand) changes.startCommand = start;
+    if (tunnel && JSON.stringify(tunnel) !== JSON.stringify(def.tunnel)) changes.tunnel = tunnel;
+    if (startCommand !== def.startCommand) changes.startCommand = startCommand;
     if (stopCommand !== def.stopCommand) changes.stopCommand = stopCommand;
     if (autoStart !== def.autoStart) changes.autoStart = autoStart;
-    if (kind !== def.kind) changes.kind = kind;
+    if (runKind !== def.kind) changes.kind = runKind;
     if (statusCommand !== def.statusCommand) changes.statusCommand = statusCommand;
     if (JSON.stringify(environment) !== JSON.stringify(def.environment)) changes.environment = environment;
-    if (dir) changes.directorySelectionId = dir.selectionId;
+    if (!isTunnel && dir) changes.directorySelectionId = dir.selectionId;
     if (parsed.join(',') !== def.ports.join(',')) changes.ports = parsed;
     if (JSON.stringify(cleanActions) !== JSON.stringify(def.actions)) changes.actions = cleanActions;
     if (Object.keys(changes).length === 0) { onClose(); return; }
@@ -549,15 +554,27 @@ export function ServiceDialog({ projectId, def, running, onClose, onSaved, onRel
     <div className="service-config-body">
       {stale && <Notice tone="warning">这个服务刚在其他地方改过。保存会以你现在填写的内容为准。</Notice>}
       {running && <Notice tone="info">服务正在运行，修改会在下次启动或重启后生效。</Notice>}
+      {!def && <div className="segmented" role="group" aria-label="服务配置方式" style={{ alignSelf: 'flex-start' }}>
+        <button type="button" aria-pressed={!isTunnel} onClick={() => { setIsTunnel(false); setProblem(undefined); }}>脚本服务</button>
+        <button type="button" aria-pressed={isTunnel} onClick={() => { setIsTunnel(true); setProblem(undefined); }}>SSH 隧道</button>
+      </div>}
       <div className="field"><label className="field-label" htmlFor="svc-name">名称</label>
-        <input id="svc-name" className="input full" maxLength={80} placeholder="例如：前端开发服务器" value={name} onChange={(e) => setName(e.target.value)} /></div>
+        <input id="svc-name" className="input full" maxLength={80} placeholder={isTunnel ? '例如：开发库隧道' : '例如：前端开发服务器'} value={name} onChange={(e) => setName(e.target.value)} /></div>
+      {projectId === null && <label className="field"><span className="field-label">关联项目</span>
+        <select className="select" value={linkedProjectId ?? ''} onChange={e => setLinkedProjectId(e.target.value || null)}>
+          <option value="">不关联项目</option>
+          {linkedProjectId && !projects.some(p => p.id === linkedProjectId) && <option value={linkedProjectId}>已归档项目</option>}
+          {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select></label>}
+      <label className="field-row"><input type="checkbox" checked={autoStart} onChange={e => setAutoStart(e.target.checked)} />随软件启动</label>
+      {isTunnel ? <ServiceTunnelFields draft={tunnelForm} change={setTunnelForm} /> : <>
       <div className="field"><span className="field-label">运行目录</span>
         <div className="field-row">
           <span className="mono grow" style={{ fontSize: 13, minWidth: 0, overflowWrap: 'anywhere' }} title={dir?.displayPath ?? def?.directory ?? home}>{dir?.displayPath ?? def?.directory ?? home ?? <span className="muted">还没有选择</span>}
             {!def && !dir && home && <span className="caption muted" style={{ fontFamily: 'var(--font-sans)' }}>（项目目录）</span>}</span>
           <button type="button" className="btn btn-sm btn-secondary" disabled={pending.choose} onClick={() => void choose()}>{pending.choose ? <Spinner /> : <Icon name="folder" size={14} />}{def || dir || home ? '更换' : '选择目录'}</button>
         </div></div>
-      <label className="field-row"><input type="checkbox" checked={autoStart} onChange={e => setAutoStart(e.target.checked)} />随软件启动</label>
+
       {autoStart && !ports.trim() && kind === 'foreground' && <span className="caption muted">如需识别从其他工具启动的服务，请填写监听端口。</span>}
       <div className="field"><span className="field-label">类型</span>
         <div className="segmented" role="group" aria-label="服务类型" style={{ alignSelf: 'flex-start' }}>
@@ -566,18 +583,12 @@ export function ServiceDialog({ projectId, def, running, onClose, onSaved, onRel
         </div>
         <span className="caption muted">{kind === 'foreground' ? `启动命令一直运行（如 npm run dev），由 ${PRODUCT_NAME} 管理进程，退出 ${PRODUCT_NAME} 时会停止。`
           : `启动命令把服务交给后台进程后就结束（如 ./tunnels.sh start）。${PRODUCT_NAME} 只执行启动、停止和状态命令，退出时不停止它。`}{running && '服务运行中，不能切换类型。'}</span></div>
-      {!def && (dir || home) && <PackageScriptPicker key={dir?.selectionId ?? projectId} projectId={projectId}
+      {!def && (dir || home) && <PackageScriptPicker key={dir?.selectionId ?? directoryProject ?? 'global'} projectId={directoryProject}
         selectionId={dir?.selectionId ?? null} start={start} onPick={script => {
           if (!name.trim() || name === pickedScript.current?.name.slice(0, 80)) setName(script.name.slice(0, 80));
           setStart(script.command);
           pickedScript.current = script;
         }} />}
-      {!def && kind === 'foreground' && <div className="field">
-        <button type="button" className="btn btn-sm btn-secondary" style={{alignSelf:'flex-start'}} aria-expanded={tunnel} onClick={() => setTunnel(!tunnel)}>SSH 隧道模板</button>
-        {tunnel && <TunnelPreset onApply={(command, port, host) => {
-          setStart(command); setPorts(port); if (!name.trim()) setName(host + ' 隧道'); setTunnel(false);
-        }} />}
-      </div>}
       <div className="field"><label className="field-label" htmlFor="svc-start">启动命令</label>
         <textarea id="svc-start" className="textarea code-area cmd-input" placeholder="npm run dev" value={start} onChange={(e) => setStart(e.target.value)} spellCheck={false} /></div>
       <div className="field"><label className="field-label" htmlFor="svc-stop">停止命令{kind === 'foreground' && '（可选）'}</label>
@@ -587,7 +598,7 @@ export function ServiceDialog({ projectId, def, running, onClose, onSaved, onRel
         <span className="caption muted">配置了端口时按端口判断是否在运行；没有端口时按这个命令的退出码判断（0 表示运行中）。“查看状态”会显示它的输出。</span></div>}
       <div className="field"><label className="field-label" htmlFor="svc-ports">端口{kind === 'foreground' && '（可选）'}</label>
         <input id="svc-ports" className="input full mono" placeholder="3000, 5173" value={ports} onChange={(e) => setPorts(e.target.value)} />
-        <span className="caption muted">只检查本机端口是否在监听。SSH 隧道填本地转发的端口。</span></div>
+        <span className="caption muted">检查本机端口是否在监听。</span></div>
       <div className="field"><span className="field-label">环境变量（可选）</span>
         {variables.map((v, i) => <div key={v.key} className="field-row" style={{ flexWrap: 'nowrap' }}>
           <input className="input mono" style={{ flex: '0 0 180px' }} aria-label="变量名" placeholder="NODE_ENV" value={v.name} spellCheck={false}
@@ -609,6 +620,7 @@ export function ServiceDialog({ projectId, def, running, onClose, onSaved, onRel
         </div>)}
         <div><button type="button" className="btn btn-xs btn-ghost" disabled={actions.length >= 32} onClick={() => setActions((list) => [...list, { id: newTaskId(), name: '', command: '' }])}><Icon name="plus" size={12} />添加操作</button></div>
       </div>
+      </>}
       {problem && <Notice tone="error">{problem}</Notice>}
     </div>
   </Dialog>;

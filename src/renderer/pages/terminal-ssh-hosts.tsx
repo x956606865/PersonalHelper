@@ -1,5 +1,6 @@
+import { SshFileField } from '../components/ssh-file-field';
 import { useEffect, useState, type FormEvent } from 'react';
-import { sshEndpoint, sshHostSchema, sshLabel, type SshHost,type SshFileKind } from '../../contracts/ssh';
+import { sshEndpoint, sshHostSchema, sshLabel, type SshHost } from '../../contracts/ssh';
 import { Icon } from '../components/icon';
 import { Dialog } from '../components/ui';
 import { useLive } from '../lib/live';
@@ -42,16 +43,6 @@ function initialForm(host?:SshHost,hosts:SshHost[]=[]) {
   return {jumpIndex:host?.jump?String(hosts.findIndex(h=>h.id===host.jump?.id)):'',name:host?.name ?? '',address:second ?? first,user:second ? first : '',port:host?.port?.toString() ?? '',
     method,password:'',projectId:host?.projectId ?? '',environment:host?.environment ?? '',
     identity:key?.identity ?? '',certificate:key?.certificate ?? '',config:host?.config ?? ''};
-}
-function FileField({kind,label,value,change,optional}:{kind:SshFileKind;label:string;value:string;change:(path:string)=>void;optional?:boolean}) {
-  const [error,setError] = useState('');
-  return <label className="ssh-field">{label}<span className="ssh-file">
-    <input className="input" aria-label={label} placeholder={optional ? '可选' : '选择文件或输入绝对路径'} value={value} onChange={e=>change(e.target.value)}/>
-    <button className="btn btn-secondary btn-sm" type="button" aria-label={'选择'+label} onClick={async () => {
-      try { const selected=await api.terminal!.chooseSshFile(kind); if (selected) change(selected); setError(''); }
-      catch { setError('无法打开文件选择器。'); }
-    }}><Icon name="folder" size={14}/>选择</button>
-  </span>{error && <span role="alert">{error}</span>}</label>;
 }
 export function SshHostsDialog({connect,close}:{connect:(host:SshHost)=>void;close:()=>void}) {
   const projects=useLive(listAllProjects,[listener=>api.projects.subscribe(listener)],[]);
@@ -195,10 +186,10 @@ export function SshHostsDialog({connect,close}:{connect:(host:SshHost)=>void;clo
         <input type="radio" name="ssh-auth" checked={form.method===method} onChange={()=>setForm(current=>({...current,method,password:''}))}/>{methods[method]}</label>)}</div></fieldset>
       {form.method==='password' && <label className="ssh-field">密码<input className="input" type="password" autoComplete="new-password" value={form.password}
         placeholder={oldCredential ? '保留已保存的密码' : '保存后用于登录'} onChange={e=>update('password',e.target.value)}/></label>}
-      {form.method==='key' && <><FileField kind="identity" label="私钥文件" value={form.identity} change={v=>update('identity',v)}/>
-        <FileField kind="certificate" label="OpenSSH 证书" optional value={form.certificate} change={v=>update('certificate',v)}/><small>保存时会将私钥和证书复制到工作台的凭据目录。</small></>}
+      {form.method==='key' && <><SshFileField kind="identity" label="私钥文件" value={form.identity} change={v=>update('identity',v)}/>
+        <SshFileField kind="certificate" label="OpenSSH 证书" optional value={form.certificate} change={v=>update('certificate',v)}/><small>保存时会将私钥和证书复制到工作台的凭据目录。</small></>}
       <details className="ssh-advanced" open={form.method==='config' || undefined} key={form.method}><summary>SSH 配置文件</summary>
-        <FileField kind="config" label="配置文件路径" optional value={form.config} change={v=>update('config',v)}/></details>
+        <SshFileField kind="config" label="配置文件路径" optional value={form.config} change={v=>update('config',v)}/></details>
     </form>}
     {error && <p role="alert" className="danger-text">{error}</p>}
   </Dialog>;

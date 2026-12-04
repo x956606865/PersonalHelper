@@ -1,3 +1,4 @@
+import { serviceTunnelSchema } from './service-tunnel';
 import { z } from 'zod';
 import { resultSchema, taskIdSchema, validate } from './result';
 import type { Result } from './result';
@@ -34,7 +35,7 @@ export const servicesChannels = Object.fromEntries(servicesOperationNames
 export const SERVICES_CHANGED_CHANNEL = 'services:changed';
 export const SERVICES_LOG_CHANNEL = 'services:log';
 
-const deletedSchema = z.strictObject({ id: taskIdSchema, projectId: taskIdSchema });
+const deletedSchema = z.strictObject({ id: taskIdSchema, projectId: taskIdSchema.nullable() });
 export const servicesOutputSchemas = {
   'services.list': z.array(services.serviceDefinitionSchema),
   'services.listPackageScripts': z.array(services.packageScriptSchema),
@@ -78,6 +79,7 @@ export function parseServicesReply(operation: ServicesWireOperation, input: unkn
   if (!reply.ok) {
     const error = reply.error as unknown as Record<string, unknown>;
     const expected: Record<string, unknown> = { ...req, serviceId };
+    if (operation === 'services.create' && error.code === 'PROJECT_NOT_FOUND') expected.projectId = req.projectId ?? req.linkedProjectId;
     return errorIds.every(key => error[key] === undefined || expected[key] === undefined || error[key] === expected[key])
       ? reply : undefined;
   }
@@ -140,7 +142,7 @@ export const createServiceCoreSchema = services.serviceBackgroundRules(services.
 export const updateServiceCoreSchema = z.strictObject({
   id: taskIdSchema, expectedRevision: services.updateServiceSchema.shape.expectedRevision,
   changes: z.strictObject({
-    name: services.serviceNameSchema.optional(), kind: services.serviceKindSchema.optional(), autoStart: z.boolean().optional(), startCommand: services.serviceCommandSchema.optional(),
+    linkedProjectId: taskIdSchema.nullable().optional(), tunnel: serviceTunnelSchema.optional(), name: services.serviceNameSchema.optional(), kind: services.serviceKindSchema.optional(), autoStart: z.boolean().optional(), startCommand: services.serviceCommandSchema.optional(),
     stopCommand: services.serviceCommandSchema.nullable().optional(), statusCommand: services.serviceCommandSchema.nullable().optional(),
     directory: services.serviceDirectorySchema.optional(), ports: services.servicePortsSchema.optional(),
     environment: services.serviceEnvironmentSchema.optional(), actions: services.serviceActionsSchema.optional(),
@@ -148,7 +150,7 @@ export const updateServiceCoreSchema = z.strictObject({
 });
 export const prepareServiceRunSchema = z.strictObject({ serviceId: taskIdSchema, actionId: taskIdSchema.nullable(), sessionId: taskIdSchema });
 export const serviceRunPlanSchema = z.strictObject({
-  serviceId: taskIdSchema, projectId: taskIdSchema, actionId: taskIdSchema.nullable(), kind: services.serviceKindSchema,
+  serviceId: taskIdSchema, projectId: taskIdSchema.nullable(), actionId: taskIdSchema.nullable(), kind: services.serviceKindSchema,
   command: services.serviceCommandSchema, stopCommand: services.serviceCommandSchema.nullable(), directory: services.serviceDirectorySchema,
   environment: services.serviceEnvironmentSchema,
 });

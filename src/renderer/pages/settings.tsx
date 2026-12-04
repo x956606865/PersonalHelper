@@ -1,6 +1,7 @@
 import { useContext, useEffect, useState } from 'react';
 import type { DragShelfClient } from '../../contracts/desktop';
 import type { NavigationChange, NavigationPage } from '../../contracts/navigation';
+import { WORKSPACE_TAB_META, type PerspectiveMode } from '../workspace/workspace-meta';
 import type { Theme } from '../app';
 import { Icon, type IconName } from '../components/icon';
 import { Notice, Spinner, useAction } from '../components/ui';
@@ -37,14 +38,14 @@ function ShelfOption({ shelf }: { shelf: DragShelfClient }) {
   </label>;
 }
 
-export function SettingsPage({ theme, onTheme, zone, nav, initialSection }: {
-  initialSection?: Section;
+export function SettingsPage({ theme, onTheme, zone, nav, initialSection, initialPerspective }: {
+  initialSection?: Section; initialPerspective: PerspectiveMode;
   theme: Theme; onTheme: (t: Theme) => void; zone: string;
   nav: Array<{ page: NavigationPage; label: string; icon: IconName }>;
 }) {
-  const { enabled, folded } = useContext(NavigationContext);
-  const [dragging, setDragging] = useState<NavigationPage>();
-  const [over, setOver] = useState<NavigationPage>();
+  const { enabled, folded, workspace } = useContext(NavigationContext);
+  const [perspective, setPerspective] = useState(initialPerspective);
+  const apply = (change: NavigationChange) => void run('navigation', () => api.navigation.configure(change));
   const prefs = useLive(() => api.env.getPreferences(), [(l) => api.env.subscribe(l)], []);
   const year = Number(todayIn(zone).slice(0, 4));
   const holidays = useLive(() => api.holidays.query({ startDate: `${year}-01-01`, endDate: `${year}-12-31` }), [(l) => api.holidays.subscribe(l)], [year]);
@@ -74,47 +75,20 @@ export function SettingsPage({ theme, onTheme, zone, nav, initialSection }: {
           </div>
           <div className="field" role="group" aria-labelledby="navigation-label">
             <span className="field-label" id="navigation-label">功能模块</span>
-            <div className="module-order">
-              {nav.map(({ page, label, icon }, index) => {
-                const checked = enabled.includes(page);
-                const apply = (change: NavigationChange) => void run('navigation', () => api.navigation.configure(change));
-                const move = (target: NavigationPage, position: 'before' | 'after') => apply({ kind: 'move', page, target, position });
-                return <div className="module-row" key={page} data-drop={dragging !== page && over === page || undefined}
-                  onDragOver={event => {
-                    if (!dragging) return;
-                    event.preventDefault(); event.dataTransfer.dropEffect = 'move'; setOver(page);
-                  }}
-                  onDrop={event => {
-                    if (!dragging) return;
-                    event.preventDefault();
-                    if (dragging !== page) apply({ kind: 'move', page: dragging, target: page,
-                      position: nav.findIndex(item => item.page === dragging) < index ? 'after' : 'before' });
-                    setDragging(undefined); setOver(undefined);
-                  }}>
-                  <span className="module-grip" draggable={!pending.navigation} title={`拖动排序：${label}`}
-                    onDragStart={event => {
-                      event.dataTransfer.setData('text/plain', page); event.dataTransfer.effectAllowed = 'move';
-                      event.dataTransfer.setDragImage(event.currentTarget.parentElement!, 18, 16); setDragging(page);
-                    }} onDragEnd={() => { setDragging(undefined); setOver(undefined); }}><Icon name="grip" size={14} /></span>
-                  <label className="module-toggle">
-                    <input type="checkbox" checked={checked} disabled={pending.navigation || (checked && enabled.length === 1)}
-                      onChange={event => apply({ kind: 'enable', page, enabled: event.currentTarget.checked })} />
-                    <Icon name={icon} size={16} /><span>{label}</span>
-                  </label>
-                  <select className="select module-position" aria-label={label + '展示位置'} value={folded.includes(page) ? 'more' : 'rail'}
-                    disabled={!checked || pending.navigation} onChange={event => apply({ kind: 'fold', page, folded: event.target.value === 'more' })}>
-                    <option value="rail">导航栏</option><option value="more">更多</option>
-                  </select>
-                  <div className="module-arrows">
-                    <button className="btn btn-icon btn-sm btn-ghost" aria-label={'上移' + label} disabled={!index || pending.navigation}
-                      onClick={() => move(nav[index - 1]!.page, 'before')}><Icon name="chevronUp" size={14} /></button>
-                    <button className="btn btn-icon btn-sm btn-ghost" aria-label={'下移' + label} disabled={index === nav.length - 1 || pending.navigation}
-                      onClick={() => move(nav[index + 1]!.page, 'after')}><Icon name="chevronDown" size={14} /></button>
-                  </div>
-                </div>;
-              })}
+            <div className="segmented" role="group" aria-label="导航视角">
+              <button type="button" aria-pressed={perspective === 'feature'} onClick={() => setPerspective('feature')}>功能视角</button>
+              <button type="button" aria-pressed={perspective === 'workspace'} onClick={() => setPerspective('workspace')}>项目视角</button>
             </div>
-            {enabled.length === 1 && <span className="caption muted">至少保留一个导航页面</span>}
+            {perspective === 'feature'
+              ? <ModuleOrder key="feature" nav={nav} enabled={enabled} folded={folded} busy={pending.navigation}
+                  toggle={(page, enabled) => apply({ kind: 'enable', page, enabled })}
+                  fold={(page, folded) => apply({ kind: 'fold', page, folded })}
+                  move={(page, target, position) => apply({ kind: 'move', page, target, position })} />
+              : <ModuleOrder key="workspace" nav={workspace.order.map(page => ({page, ...WORKSPACE_TAB_META[page]}))}
+                  folded={workspace.folded} busy={pending.navigation}
+                  fold={(page, folded) => apply({ kind: 'workspaceFold', page, folded })}
+                  move={(page, target, position) => apply({ kind: 'workspaceMove', page, target, position })} />}
+            {perspective === 'feature' && enabled.length === 1 && <span className="caption muted">至少保留一个导航页面</span>}
           </div>
           {api.shelf && <div className="field"><ShelfOption shelf={api.shelf} /></div>}
           {portableVersion && <div className="field">
@@ -161,4 +135,53 @@ export function SettingsPage({ theme, onTheme, zone, nav, initialSection }: {
     {managing && <ReleaseManager onClose={() => setManaging(false)} />}
     {importing && <DidaImportManager onClose={() => setImporting(false)} />}
   </main>;
+}
+
+
+function ModuleOrder<T extends string>({ nav, enabled, folded, busy, toggle, fold, move }: {
+  nav: {page: T; label: string; icon: IconName}[]; enabled?: T[]; folded: T[]; busy?: boolean;
+  toggle?: (page: T, enabled: boolean) => void; fold: (page: T, folded: boolean) => void;
+  move: (page: T, target: T, position: 'before' | 'after') => void;
+}) {
+  const [dragging, setDragging] = useState<T>();
+  const [over, setOver] = useState<T>();
+  return (
+    <div className="module-order">
+      {nav.map(({ page, label, icon }, index) => {
+        const checked = enabled?.includes(page) ?? true;
+        return <div className="module-row" key={page} data-drop={dragging !== page && over === page || undefined}
+          onDragOver={event => {
+            if (!dragging) return;
+            event.preventDefault(); event.dataTransfer.dropEffect = 'move'; setOver(page);
+          }}
+          onDrop={event => {
+            if (!dragging) return;
+            event.preventDefault();
+            if (dragging !== page) move(dragging, page, nav.findIndex(item => item.page === dragging) < index ? 'after' : 'before');
+            setDragging(undefined); setOver(undefined);
+          }}>
+          <span className="module-grip" draggable={!busy} title={`拖动排序：${label}`}
+            onDragStart={event => {
+              event.dataTransfer.setData('text/plain', page); event.dataTransfer.effectAllowed = 'move';
+              event.dataTransfer.setDragImage(event.currentTarget.parentElement!, 18, 16); setDragging(page);
+            }} onDragEnd={() => { setDragging(undefined); setOver(undefined); }}><Icon name="grip" size={14} /></span>
+          <label className="module-toggle">
+            {toggle && <input type="checkbox" checked={checked} disabled={busy || (checked && enabled?.length === 1)}
+              onChange={event => toggle(page, event.currentTarget.checked)} />}
+            <Icon name={icon} size={16} /><span>{label}</span>
+          </label>
+          <select className="select module-position" aria-label={label + '展示位置'} value={folded.includes(page) ? 'more' : 'rail'}
+            disabled={!checked || busy} onChange={event => fold(page, event.target.value === 'more')}>
+            <option value="rail">导航栏</option><option value="more">更多</option>
+          </select>
+          <div className="module-arrows">
+            <button className="btn btn-icon btn-sm btn-ghost" aria-label={'上移' + label} disabled={!index || busy}
+              onClick={() => move(page, nav[index - 1]!.page, 'before')}><Icon name="chevronUp" size={14} /></button>
+            <button className="btn btn-icon btn-sm btn-ghost" aria-label={'下移' + label} disabled={index === nav.length - 1 || busy}
+              onClick={() => move(page, nav[index + 1]!.page, 'after')}><Icon name="chevronDown" size={14} /></button>
+          </div>
+        </div>;
+      })}
+    </div>
+  );
 }

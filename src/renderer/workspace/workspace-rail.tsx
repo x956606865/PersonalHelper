@@ -8,15 +8,15 @@ import type { IconName } from '../components/icon';
 import { WORKSPACE_TAB_META } from './workspace-meta';
 import type { PerspectiveMode } from './workspace-meta';
 
-export interface FeatureNavItem {
-  page: NavigationPage;
+export interface FeatureNavItem<T extends string = NavigationPage> {
+  page: T;
   label: string;
   icon: IconName;
   key?: string;
 }
 
-function MoreModules({ items, active, select }: {
-  items: readonly FeatureNavItem[]; active: string; select: (page: NavigationPage) => void;
+function MoreModules<T extends string>({ items, active, select }: {
+  items: readonly FeatureNavItem<T>[]; active: string; select: (page: T) => void;
 }) {
   const [mode, setMode] = useState<'hover' | 'pinned' | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -87,6 +87,7 @@ export function WorkspaceRail({
   settingsActive,
   workspace,
   workspaceTabs,
+  workspaceFolded = [],
   activeWorkspaceTab,
   onSelectWorkspaceTab,
   onEnterWorkspacePerspective,
@@ -102,6 +103,7 @@ export function WorkspaceRail({
   settingsActive: boolean;
   workspace: ResolvedWorkspace | null;
   workspaceTabs: readonly WorkspaceTab[];
+  workspaceFolded?: readonly WorkspaceTab[];
   activeWorkspaceTab: WorkspaceTab;
   onSelectWorkspaceTab: (tab: WorkspaceTab) => void;
   onEnterWorkspacePerspective: () => void;
@@ -110,6 +112,8 @@ export function WorkspaceRail({
 }) {
   const inWorkspace = mode === 'workspace' && workspace !== null;
 
+  const foldedTabs = workspaceTabs.filter(tab => workspaceFolded.includes(tab)).map(tab =>
+    ({ page: tab, ...WORKSPACE_TAB_META[tab], key: WORKSPACE_TAB_META[tab].shortcut }));
   return (
     <nav className="rail ws-rail" aria-label={inWorkspace ? `项目导航：${workspace.name}` : '主导航'}>
       <img className="rail-logo ws-rail-logo" src="./logo.png" alt={PRODUCT_NAME} width={44} height={44} draggable={false} />
@@ -144,7 +148,7 @@ export function WorkspaceRail({
 
       <div className="rail-scroll">
         {inWorkspace
-          ? workspaceTabs.map((tab) => {
+          ? workspaceTabs.filter(tab => !workspaceFolded.includes(tab)).map((tab) => {
               const meta = WORKSPACE_TAB_META[tab];
               return (
                 <button
@@ -176,6 +180,7 @@ export function WorkspaceRail({
       </div>
 
       <div className="rail-foot">
+        {inWorkspace && foldedTabs.length > 0 && <MoreModules items={foldedTabs} active={settingsActive ? 'settings' : activeWorkspaceTab} select={onSelectWorkspaceTab} />}
         {!inWorkspace && moreNav.length > 0 && <MoreModules items={moreNav} active={activeFeaturePage} select={onSelectFeaturePage} />}
         {inWorkspace && (
           <button

@@ -1,3 +1,4 @@
+import { homedir } from 'node:os';
 import {matchHistory,historyLimit,type HistoryQuery,type HistoryRow} from '../contracts/runtime-history';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -62,7 +63,7 @@ export class ServicesHost {
   private readonly statusChecks = new Map<string, number>();
   private readonly selections = new Map<string, { windowId: number; directory: string }>();
   private readonly subscriptions = new Map<string, LogSubscription>();
-  private readonly watches = new Map<string, { windowId: number; projectId: string }>();
+  private readonly watches = new Map<string, { windowId: number; projectId: string | null }>();
   private timer: NodeJS.Timeout | undefined;
   private ticking = false;
 
@@ -123,7 +124,7 @@ export class ServicesHost {
   }
 
   /** Everything the quit confirmation must list (SERVICE-R35, A3), read at the moment quitting starts. */
-  async ownedSummary(): Promise<{ projectId: string; name: string; orphan: boolean }[]> {
+  async ownedSummary(): Promise<{ projectId: string | null; name: string; orphan: boolean }[]> {
     const runs = [...this.runner.liveRuns().map(run => ({ ...run, orphan: false })), ...this.runner.orphanRuns().map(run => ({ ...run, orphan: true }))];
     const summary = [];
     for (const run of runs) summary.push({ projectId: run.projectId, name: await this.label(run.serviceId, run.actionId), orphan: run.orphan });
@@ -166,16 +167,18 @@ export class ServicesHost {
       case 'services.chooseDirectory': return this.chooseDirectory(windowId, value.projectId as string | undefined);
       case 'services.listPackageScripts': {
         if (value.directorySelectionId === null) {
-          const home = await this.ports.projectDirectory?.(value.projectId as string);
+          const home = value.projectId ? await this.ports.projectDirectory?.(value.projectId as string) : undefined;
           return home ? readPackageScripts(home) : success([]);
         }
         const selected = this.selections.get(value.directorySelectionId as string);
         return selected?.windowId === windowId ? readPackageScripts(selected.directory) : expired();
       }
-      case 'services.list': return this.refresh(value.projectId as string);
+      case 'services.list': return this.refresh(value.projectId as string | null);
       case 'services.create': {
         const { directorySelectionId, ...rest } = value;
-        const directory = directorySelectionId === null ? await this.ports.projectDirectory?.(value.projectId as string)
+        const homeProject = value.projectId ?? value.linkedProjectId;
+        const directory = directorySelectionId === null && value.tunnel ? homedir()
+          : directorySelectionId === null ? (homeProject ? await this.ports.projectDirectory?.(homeProject as string) : undefined)
           : this.consume(windowId, directorySelectionId as string);
         if (!directory) return directorySelectionId === null ? noProjectDirectory() : expired();
         return this.remember(await this.core('services.create', { ...rest, directory }));
@@ -187,7 +190,7 @@ export class ServicesHost {
         return this.remember(await this.core('services.update', { ...value, changes: directory ? { ...changes, directory } : changes }));
       }
       case 'services.delete': {
-        const deleted = await this.core<{ id: string; projectId: string }>('services.delete', value);
+        const deleted = await this.core<{ id: string; projectId: string | null }>('services.delete', value);
         if (deleted.ok) { this.definitions.delete(deleted.value.id); this.statuses.delete(deleted.value.id); }
         return deleted;
       }
@@ -197,7 +200,7 @@ export class ServicesHost {
         return reordered;
       }
       case 'services.getRuntime': {
-        const listed = await this.refresh(value.projectId as string); if (!listed.ok) return listed;
+        const listed = await this.refresh(value.projectId as string | null); if (!listed.ok) return listed;
         return success(listed.value.map(definition => this.complete(definition)));
       }
       case 'services.start': return this.operate(await this.runner.start(value.serviceId as string));
@@ -221,9 +224,9 @@ export class ServicesHost {
       }
       case 'services.watchStatus': {
         const watchId = randomUUID();
-        this.watches.set(watchId, { windowId, projectId: value.projectId as string });
+        this.watches.set(watchId, { windowId, projectId: value.projectId as string | null });
         this.schedule();
-        void this.checkProject(value.projectId as string);
+        void this.checkProject(value.projectId as string | null);
         return success({ watchId });
       }
       case 'services.unwatchStatus': {
@@ -267,7 +270,7 @@ export class ServicesHost {
     return result;
   }
 
-  private async refresh(projectId: string): Promise<Result<ServiceDefinition[]>> {
+  private async refresh(projectId: string | null): Promise<Result<ServiceDefinition[]>> {
     const listed = await this.core<ServiceDefinition[]>('services.list', { projectId });
     if (!listed.ok) return listed;
     const ids = new Set(listed.value.map(definition => definition.id));
@@ -306,7 +309,7 @@ export class ServicesHost {
     return success(this.complete(definition));
   }
 
-  private announce(serviceId: string, projectId: string): void {
+  private announce(serviceId: string, projectId: string | null): void {
     if (this.closing) return;
     const definition = this.definitions.get(serviceId);
     const runtime = definition ? this.complete(definition) : this.runner.runtime(serviceId, projectId);
@@ -376,7 +379,7 @@ export class ServicesHost {
     finally { this.ticking = false; }
   }
 
-  private async checkProject(projectId: string): Promise<void> {
+  private async checkProject(projectId: string | null): Promise<void> {
     const listed = await this.refresh(projectId);
     if (listed.ok) await Promise.all(listed.value.map(definition => this.checkService(definition)));
   }

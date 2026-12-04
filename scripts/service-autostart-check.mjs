@@ -39,6 +39,15 @@ async function until(read) {
   }
   throw new Error('Startup condition timed out', { cause: last });
 }
+function forwarded(port) {
+  return new Promise(resolve => {
+    const socket = net.connect(port, '127.0.0.1');
+    const done = ok => { socket.destroy(); resolve(ok); };
+    socket.setTimeout(1200, () => done(false));
+    socket.once('error', () => done(false));
+    socket.once('data', data => done(data.toString().startsWith('SSH-2.0-')));
+  });
+}
 async function listen() {
   const server = net.createServer(socket => socket.end());
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -65,52 +74,70 @@ try {
 
   await launch();
   await app.evaluate(({ dialog }, directory) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] }); }, project);
+  const directoryButton = () => page.getByRole('button', { name: '后台服务', exact: true });
+  await directoryButton().click();
+  await page.getByRole('button', {name:'新建服务',exact:true}).first().click();
+  const standalone = page.getByRole('dialog', {name:'新建服务'});
+  assert.equal(await standalone.getByLabel('关联项目').inputValue(), '');
+  await standalone.getByLabel('名称', {exact:true}).fill('手动同步');
+  await standalone.getByRole('button', {name:'选择目录'}).click();
+  await standalone.getByLabel('启动命令', {exact:true}).fill('touch unwanted');
+  await standalone.getByRole('button', {name:'创建',exact:true}).click();
+  await standalone.waitFor({state:'hidden'});
   const ids = await page.evaluate(async occupied => {
     const api = window.reiPanel;
     const take = r => { if (!r.ok) throw Error(JSON.stringify(r.error)); return r.value; };
     const project = take(await api.projects.create({ id: crypto.randomUUID(), name: '开发环境', category: 'software' }));
     const selection = take(await api.projectDirectory.choose({ projectId: project.id }));
     take(await api.projectDirectory.set({ id: project.id, expectedRevision: project.revision, selectionId: selection.selectionId }));
-    const add = async (name, config) => take(await api.services.create({ id: crypto.randomUUID(), projectId: project.id, name,
+    const add = async (name, config) => take(await api.services.create({ id: crypto.randomUUID(), projectId: null, linkedProjectId: project.id, name,
       directorySelectionId: null, stopCommand: null, actions: [], ports: [], ...config }));
     await add('本地索引', { kind: 'background', autoStart: true, startCommand: 'echo start >> starts.log && touch index.running && echo "本地索引已就绪"',
       statusCommand: 'test -f index.running', stopCommand: 'unlink index.running' });
     await add('开发代理', { autoStart: true, startCommand: 'touch duplicate', ports: [occupied] });
-    await add('手动同步', { startCommand: 'touch unwanted' });
+    const preset = 'ssh -NTv -o BatchMode=yes -o ExitOnForwardFailure=yes -L 127.0.0.1:15432:127.0.0.1:5432 tester@dev-gateway';
+    await add('旧模板隧道', {startCommand:preset, ports:[15432]});
+    await add('手写隧道脚本', {startCommand:preset + ' -v', ports:[15432]});
+    await add('项目开发服务', { projectId: project.id, linkedProjectId: null, startCommand: 'echo project' });
     return { projectId: project.id };
   }, reserved.address().port);
 
-  const directoryButton = () => page.getByRole('button', { name: '后台服务', exact: true });
-  await directoryButton().click();
+  await page.getByRole('button',{name:/本地索引/}).waitFor();
+  assert.equal(await page.getByRole('button',{name:/项目开发服务/}).count(), 0);
   await page.getByRole('button', { name: '新建服务', exact: true }).first().click();
   const dialog = page.getByRole('dialog', { name: '新建服务' });
+  await dialog.getByLabel('关联项目').selectOption(ids.projectId);
   await dialog.getByLabel('名称', { exact: true }).fill('开发环境 SSH 隧道');
   await dialog.getByLabel('随软件启动').check();
-  await dialog.getByRole('button', { name: 'SSH 隧道模板' }).click();
-  await dialog.getByLabel('SSH 主机').fill('dev-gateway');
-  await dialog.getByLabel('本地端口').fill(String(localPort));
-  await dialog.getByLabel('目标端口').fill('22');
-  await dialog.getByRole('button', { name: '填入命令和端口' }).focus();
-  await page.screenshot({ path: path.join(shots, 'ssh-template.png'), animations: 'disabled' });
-  await dialog.getByRole('button', { name: '填入命令和端口' }).click();
-  const commandBox = dialog.getByLabel('启动命令', { exact: true });
-  const command = await commandBox.inputValue();
-  assert.match(command, new RegExp('127.0.0.1:' + localPort + ':127.0.0.1:22 dev-gateway$'));
-  // Point OpenSSH at the disposable client's keys and pinned host key.
-  await commandBox.fill(command.replace('ssh ', 'ssh -F ssh_config '));
+  await dialog.getByRole('button', { name: 'SSH 隧道', exact:true }).click();
+  for (const label of ['前台', '后台', '启动命令', '停止命令（可选）', '端口（可选）', '运行目录', 'package.json 脚本'])
+    assert.equal(await dialog.getByText(label, {exact:true}).count(), 0);
+  await dialog.getByLabel('关联项目').selectOption('');
+  await dialog.getByLabel('SSH 主机', { exact:true }).fill('dev-gateway');
+  await dialog.getByLabel('SSH 端口', {exact:true}).fill(sshPort);
+  await dialog.getByLabel('用户名', {exact:true}).fill('tester');
+  await dialog.getByLabel('本地转发端口', {exact:true}).fill('65536');
+  await dialog.getByLabel('目标端口', {exact:true}).fill('22');
+  await dialog.getByRole('button', {name:'创建',exact:true}).click();
+  await dialog.getByText('本地转发端口需要填写 1 至 65535 的整数。').waitFor();
+  await dialog.getByLabel('本地转发端口', {exact:true}).fill(String(localPort));
+  await dialog.getByRole('button', { name: '脚本服务' }).click();
+  await dialog.getByRole('button', { name: 'SSH 隧道', exact:true }).click();
+  assert.equal(await dialog.getByLabel('SSH 主机',{exact:true}).inputValue(), 'dev-gateway');
+  await dialog.screenshot({ path: path.join(shots, 'ssh-template.png'), animations: 'disabled' });
+  await dialog.getByLabel('认证方式').selectOption('key');
+  await dialog.getByRole('button', {name:'创建',exact:true}).click();
+  await dialog.getByText('请选择私钥文件，或填写文件的绝对路径。').waitFor();
+  await dialog.getByLabel('私钥文件',{exact:true}).fill(path.join(project,'key'));
+  await dialog.getByText('自定义 SSH 配置文件',{exact:true}).click();
+  await dialog.getByLabel('SSH 配置文件',{exact:true}).fill(path.join(project,'ssh_config'));
   await dialog.getByRole('button', { name: '创建', exact: true }).click();
   await dialog.waitFor({ state: 'hidden' });
   await close();
 
   await launch();
   await until(async () => (await readFile(path.join(project, 'starts.log'), 'utf8')) === 'start\n');
-  await until(() => new Promise(resolve => {
-    const socket = net.connect(localPort, '127.0.0.1');
-    const done = ok => { socket.destroy(); resolve(ok); };
-    socket.setTimeout(1200, () => done(false));
-    socket.once('error', () => done(false));
-    socket.once('data', data => done(data.toString().startsWith('SSH-2.0-')));
-  }));
+  await until(() => forwarded(localPort));
   await directoryButton().click();
   const service = name => page.getByRole('complementary', { name: '本地服务列表' }).getByRole('button', { name: new RegExp(name) });
   await service('本地索引').click();
@@ -126,9 +153,25 @@ try {
   await service('开发环境 SSH 隧道').click();
   await page.getByRole('button', {name:'编辑服务'}).click();
   const edit = page.getByRole('dialog', { name:'编辑服务' });
+  assert.equal(await edit.getByLabel('SSH 主机',{exact:true}).inputValue(),'dev-gateway');
+  assert.equal(await edit.getByLabel('认证方式').inputValue(),'key');
+  assert.equal(await edit.getByLabel('SSH 配置文件',{exact:true}).inputValue(),path.join(project,'ssh_config'));
+  assert.equal(await edit.getByLabel('私钥文件',{exact:true}).inputValue(),path.join(project,'key'));
+  assert.equal(await edit.getByLabel('SSH 端口',{exact:true}).inputValue(),sshPort);
+  const newSocket = await listen(), secondPort = newSocket.address().port;
+  await new Promise(resolve=>newSocket.close(resolve));
+  await edit.getByLabel('本地转发端口',{exact:true}).fill(String(secondPort));
+  await edit.getByLabel('认证方式').selectOption('config');
   await edit.getByLabel('随软件启动').uncheck();
   await edit.getByRole('button', {name:'保存',exact:true}).click();
   await edit.waitFor({state:'hidden'});
+  const updated = await page.evaluate(async () => (await window.reiPanel.services.list({projectId:null})).value.find(s=>s.name==='开发环境 SSH 隧道'));
+  assert.deepEqual(updated.ports,[secondPort]);
+  assert.equal(updated.tunnel.localPort,secondPort);
+  await page.getByRole('button',{name:'启动',exact:true}).click();
+  await until(() => forwarded(secondPort));
+  await page.getByRole('button',{name:'停止',exact:true}).click();
+  await service('开发环境 SSH 隧道').getByText(/已停止/).waitFor();
   await close();
 
   await launch();
@@ -137,9 +180,32 @@ try {
   await page.getByText('启动检查发现服务已在运行，已跳过启动。').waitFor();
   assert.equal(await readFile(path.join(project,'starts.log'),'utf8'), 'start\n');
   for (const file of ['unwanted','duplicate']) await assert.rejects(readFile(path.join(project,file)), {code:'ENOENT'});
-  const states = await page.evaluate(async projectId => (await window.reiPanel.services.getRuntime({projectId})).value, ids.projectId);
+  const states = await page.evaluate(async () => (await window.reiPanel.services.getRuntime({projectId:null})).value);
+  const scoped = await page.evaluate(async projectId => (await window.reiPanel.services.list({projectId})).value.map(s=>s.name), ids.projectId);
+  assert.deepEqual(scoped, ['项目开发服务']);
+  await page.getByRole('button',{name:'编辑服务'}).click();
+  const relink = page.getByRole('dialog',{name:'编辑服务'});
+  await relink.getByLabel('关联项目').selectOption('');
+  await relink.getByRole('button',{name:'保存',exact:true}).click();
+  await relink.waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(async () => (await window.reiPanel.services.list({projectId:null})).value.find(s=>s.name==='本地索引').linkedProjectId ?? null), null);
   assert.equal(states.filter(s => s.startupMessage).length, 2);
-  console.log('Verified cold start, live SSH forwarding, log output, occupied port, opt-out and no duplicate daemon start.');
+  for (const [name, legacy] of [['旧模板隧道',true],['手写隧道脚本',false]]) {
+    await service(name).click();
+    await page.getByRole('button',{name:'编辑服务'}).click();
+    const form = page.getByRole('dialog',{name:'编辑服务'});
+    if (legacy) {
+      assert.equal(await form.getByLabel('SSH 主机',{exact:true}).inputValue(),'dev-gateway');
+      assert.equal(await form.getByLabel('用户名',{exact:true}).inputValue(),'tester');
+      assert.equal(await form.getByLabel('本地转发端口',{exact:true}).inputValue(),'15432');
+      await form.getByRole('button',{name:'保存',exact:true}).click();
+    } else {
+      assert.match(await form.getByLabel('启动命令',{exact:true}).inputValue(), / -v$/);
+      await form.getByRole('button',{name:'取消',exact:true}).click();
+    }
+    await form.waitFor({state:'hidden'});
+  }
+  console.log('Verified old presets, custom scripts, changing the forwarded port, both authentication modes, cold start, live SSH forwarding, log output, occupied port, opt-out and no duplicate daemon start.');
 } finally {
   await close();
   reserved?.close();

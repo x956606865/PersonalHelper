@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { revisionSchema, taskIdSchema } from './result';
 import type { Result } from './result';
+import { serviceTunnelSchema } from './service-tunnel';
 import { instantSchema } from './task-dates';
 
 export const SERVICES_CONTRACT_VERSION = '0.2.0' as const;
@@ -51,7 +52,7 @@ const backgroundRules = <T extends z.ZodType<{ kind: ServiceKind; stopCommand: s
 export { backgroundRules as serviceBackgroundRules };
 
 export const serviceDefinitionSchema = z.strictObject({
-  id: taskIdSchema, projectId: taskIdSchema, name: serviceNameSchema, kind: serviceKindSchema, autoStart: z.boolean().default(false), startCommand: serviceCommandSchema,
+  id: taskIdSchema, projectId: taskIdSchema.nullable(), linkedProjectId: taskIdSchema.nullable().optional(), tunnel: serviceTunnelSchema.optional(), name: serviceNameSchema, kind: serviceKindSchema, autoStart: z.boolean().default(false), startCommand: serviceCommandSchema,
   stopCommand: serviceCommandSchema.nullable(), statusCommand: serviceCommandSchema.nullable(), directory: serviceDirectorySchema,
   ports: servicePortsSchema, environment: serviceEnvironmentSchema,
   actions: serviceActionsSchema, position: z.number().int().nonnegative(), revision: revisionSchema,
@@ -97,7 +98,7 @@ export const serviceBackgroundStateSchema = z.strictObject({
 });
 export type ServiceBackgroundState = z.infer<typeof serviceBackgroundStateSchema>;
 export const serviceRuntimeSchema = z.strictObject({
-  serviceId: taskIdSchema, projectId: taskIdSchema, run: serviceRunStateSchema,
+  serviceId: taskIdSchema, projectId: taskIdSchema.nullable(), run: serviceRunStateSchema,
   startupMessage: z.string().optional(),
   actions: z.array(serviceActionRunSchema), orphans: z.array(serviceOrphanSchema), ports: z.array(servicePortStatusSchema),
   /** Null for foreground services; their `run` carries the state. Background services keep `run` idle. */
@@ -127,7 +128,7 @@ export const serviceLogBatchSchema = z.strictObject({
 export type ServiceLogBatch = z.infer<typeof serviceLogBatchSchema>;
 
 export const servicesChangedSchema = z.strictObject({
-  type: z.literal('services.changed'), projectId: taskIdSchema, serviceId: taskIdSchema.nullable(),
+  type: z.literal('services.changed'), projectId: taskIdSchema.nullable(), serviceId: taskIdSchema.nullable(),
   reason: z.enum(['created', 'updated', 'deleted', 'reordered']),
 });
 export type ServicesChanged = z.infer<typeof servicesChangedSchema>;
@@ -140,9 +141,9 @@ export const serviceDirectorySelectionSchema = z.strictObject({
   : value.selectionId !== null && value.displayPath !== null);
 export type ServiceDirectorySelection = z.infer<typeof serviceDirectorySelectionSchema>;
 
-export const listServicesSchema = z.strictObject({ projectId: taskIdSchema });
+export const listServicesSchema = z.strictObject({ projectId: taskIdSchema.nullable() });
 const createFields = {
-  id: taskIdSchema, projectId: taskIdSchema, name: serviceNameSchema, kind: serviceKindSchema.default('foreground'), autoStart: z.boolean().default(false),
+  id: taskIdSchema, projectId: taskIdSchema.nullable(), linkedProjectId: taskIdSchema.nullable().optional(), tunnel: serviceTunnelSchema.optional(), name: serviceNameSchema, kind: serviceKindSchema.default('foreground'), autoStart: z.boolean().default(false),
   startCommand: serviceCommandSchema, stopCommand: serviceCommandSchema.nullable(),
   statusCommand: serviceCommandSchema.nullable().default(null), ports: servicePortsSchema,
   environment: serviceEnvironmentSchema.default(EMPTY_SERVICE_ENVIRONMENT), actions: serviceActionsSchema,
@@ -154,7 +155,7 @@ export const createServiceFieldsSchema = z.strictObject(createFields);
 export const updateServiceSchema = z.strictObject({
   id: taskIdSchema, expectedRevision: revisionSchema,
   changes: z.strictObject({
-    name: serviceNameSchema.optional(), kind: serviceKindSchema.optional(), autoStart: z.boolean().optional(), startCommand: serviceCommandSchema.optional(),
+    linkedProjectId: taskIdSchema.nullable().optional(), tunnel: serviceTunnelSchema.optional(), name: serviceNameSchema.optional(), kind: serviceKindSchema.optional(), autoStart: z.boolean().optional(), startCommand: serviceCommandSchema.optional(),
     stopCommand: serviceCommandSchema.nullable().optional(), statusCommand: serviceCommandSchema.nullable().optional(),
     directorySelectionId: taskIdSchema.optional(), ports: servicePortsSchema.optional(),
     environment: serviceEnvironmentSchema.optional(), actions: serviceActionsSchema.optional(),
@@ -162,7 +163,7 @@ export const updateServiceSchema = z.strictObject({
 });
 export const deleteServiceSchema = z.strictObject({ id: taskIdSchema, expectedRevision: revisionSchema });
 export const reorderServicesSchema = z.strictObject({
-  projectId: taskIdSchema,
+  projectId: taskIdSchema.nullable(),
   services: z.array(z.strictObject({ id: taskIdSchema, expectedRevision: revisionSchema }))
     .refine(items => new Set(items.map(item => item.id)).size === items.length, '服务不能重复。'),
 });
@@ -170,10 +171,10 @@ export const serviceRefSchema = z.strictObject({ serviceId: taskIdSchema });
 export const serviceActionRefSchema = z.strictObject({ serviceId: taskIdSchema, actionId: taskIdSchema });
 export const serviceOrphanRefSchema = z.strictObject({ serviceId: taskIdSchema, runId: taskIdSchema });
 export const unsubscribeServiceLogSchema = z.strictObject({ subscriptionId: taskIdSchema });
-export const watchServiceStatusSchema = z.strictObject({ projectId: taskIdSchema });
+export const watchServiceStatusSchema = z.strictObject({ projectId: taskIdSchema.nullable() });
 export const unwatchServiceStatusSchema = z.strictObject({ watchId: taskIdSchema });
 
-export const listPackageScriptsSchema = z.strictObject({ projectId: taskIdSchema, directorySelectionId: taskIdSchema.nullable() });
+export const listPackageScriptsSchema = z.strictObject({ projectId: taskIdSchema.nullable(), directorySelectionId: taskIdSchema.nullable() });
 export const packageScriptSchema = z.strictObject({ name: z.string(), command: z.string() });
 export type PackageScript = z.infer<typeof packageScriptSchema>;
 
@@ -183,7 +184,7 @@ export interface ServicesClient {
   chooseDirectory(input?: { projectId?: string }): Promise<Result<ServiceDirectorySelection>>;
   create(input: z.input<typeof createServiceSchema>): Promise<Result<ServiceDefinition>>;
   update(input: z.input<typeof updateServiceSchema>): Promise<Result<ServiceDefinition>>;
-  delete(input: z.input<typeof deleteServiceSchema>): Promise<Result<{ id: string; projectId: string }>>;
+  delete(input: z.input<typeof deleteServiceSchema>): Promise<Result<{ id: string; projectId: string | null }>>;
   reorder(input: z.input<typeof reorderServicesSchema>): Promise<Result<ServiceDefinition[]>>;
   getRuntime(input: z.input<typeof listServicesSchema>): Promise<Result<ServiceRuntime[]>>;
   start(input: z.input<typeof serviceRefSchema>): Promise<Result<ServiceRuntime>>;

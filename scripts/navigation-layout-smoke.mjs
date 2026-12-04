@@ -91,6 +91,55 @@ try {
   await menu().waitFor({state:'hidden'});
   await page.keyboard.press('Meta+4');
   await page.getByRole('heading',{name:'项目',exact:true}).first().waitFor();
+  await (await app.browserWindow(page)).evaluate(w => w.setContentSize(1060, 760));
+  await app.evaluate(({ dialog }, directory) => { dialog.showOpenDialog = async () => ({canceled:false,filePaths:[directory]}); }, profile);
+  await page.evaluate(async () => {
+    const api = window.reiPanel;
+    const take = r => { if (!r.ok) throw Error(r.error.message); return r.value; };
+    const make = async name => take(await api.projects.create({id:crypto.randomUUID(),name,category:'software'})).id;
+    const fe = await make('前端开发'), be = await make('接口服务');
+    take(await api.projectGroups.create({id:crypto.randomUUID(),name:'开发组',primaryProjectId:fe,projectIds:[fe,be],hiddenTabs:['git']}));
+    const selection = take(await api.services.chooseDirectory());
+    take(await api.services.create({id:crypto.randomUUID(),projectId:fe,name:'前端预览',directorySelectionId:selection.selectionId,
+      startCommand:'echo preview',stopCommand:null,actions:[],ports:[]}));
+  });
+  const switchTo = async (name, list) => {
+    await page.getByRole('dialog',{name:'选择项目工作空间'}).getByRole('region',{name:list})
+      .locator('.ws-switcher-main').filter({hasText:name}).click();
+    await page.getByRole('navigation',{name:'项目导航：'+name}).waitFor();
+  };
+  await rail().getByRole('button',{name:'项目视角'}).click();
+  await switchTo('前端开发','单个项目列表');
+  await button('设置').click();
+  const modes = page.getByRole('group',{name:'导航视角'});
+  assert.equal(await modes.getByRole('button',{name:'项目视角'}).getAttribute('aria-pressed'),'true');
+  await button('上移任务').click();
+  await page.waitForFunction(() => document.querySelector('.rail-scroll button').textContent === '任务');
+  const workspaceRow = label => page.locator('.module-row').filter({has:position(label)});
+  await workspaceRow('文档').locator('.module-grip').dragTo(workspaceRow('服务'));
+  for (const label of ['文档','Git']) await folded(label,'more');
+  await page.screenshot({path:path.join(shots,'workspace-settings.png'),animations:'disabled'});
+  await button('服务').click();
+  await page.getByRole('complementary',{name:'本地服务列表'}).getByRole('button',{name:/前端预览/}).waitFor();
+  await button('更多').hover();
+  await item('文档').click();
+  await page.keyboard.press('Meta+4');
+  await page.getByRole('heading',{name:'前端开发 · 本地服务'}).waitFor();
+  await page.getByRole('button',{name:/切换工作空间/}).click();
+  await switchTo('开发组','项目组列表');
+  await button('更多').hover();
+  assert.deepEqual(await menu().locator('button span').allTextContents(), ['文档']);
+  await page.screenshot({path:path.join(shots,'workspace-more.png'),animations:'disabled'});
+  await app.close(); app = undefined;
+  await launch();
+  await page.getByRole('navigation',{name:'项目导航：开发组'}).waitFor();
+  assert.equal(await page.locator('.rail-scroll button').first().textContent(),'任务');
+  await button('更多').focus();
+  await page.keyboard.press('ArrowDown');
+  await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'menuitem');
+  await page.keyboard.press('Enter');
+  await page.getByRole('button',{name:'更多',exact:true}).waitFor();
+  assert.equal(await button('更多').getAttribute('data-active'),'true');
   console.log('Navigation layout verified: migration, enable, keyboard and drag reorder, hover, focus, folded shortcuts, restart, empty and all-folded states.');
 } finally {
   await app?.close();

@@ -31,7 +31,7 @@ export interface ServiceRunnerPorts {
   environment(shell: string): NodeJS.ProcessEnv;
   now(): string;
   newId(): string;
-  onRuntime(serviceId: string, projectId: string): void;
+  onRuntime(serviceId: string, projectId: string | null): void;
   /** `reset` starts a new run for the target: drop entries of the previous runId. */
   onLog(target: ServiceLogTarget, runId: string, entries: ServiceLogEntry[], reset: boolean, directory?:string): void;
   timings?: Partial<ServiceTimings>;
@@ -50,7 +50,7 @@ interface Track {
   buffer: ServiceLogBuffer | null;
   owned: Owned | null;
 }
-interface Slot { serviceId: string; projectId: string; main: Track; actions: Map<string, Track>; background: Background | null }
+interface Slot { serviceId: string; projectId: string | null; main: Track; actions: Map<string, Track>; background: Background | null }
 /**
  * SERVICE-R38: what reiPanel knows about a background service. Nothing here is owned: the daemon its start command left
  * behind is never recorded, signalled or stopped at quit (SERVICE-R40).
@@ -63,9 +63,9 @@ interface Background {
 }
 type BackgroundCommand = 'start' | 'stop' | 'status';
 /** The parts of a definition a background command needs. */
-interface BackgroundTarget { serviceId: string; projectId: string; directory: string; environment: ServiceEnvironment }
+interface BackgroundTarget { serviceId: string; projectId: string | null; directory: string; environment: ServiceEnvironment }
 /** A group recorded by an earlier session that still passed the KTD6 identity check at startup. */
-interface Orphan { record: ServiceRunRecord; projectId: string; directory: string; stopping: boolean }
+interface Orphan { record: ServiceRunRecord; projectId: string | null; directory: string; stopping: boolean }
 type Failure = Extract<ServiceRunState, { state: 'start_failed' }>['reason'];
 
 const reject = <T>(error: TaskError): Result<T> => ({ ok: false, error });
@@ -98,7 +98,7 @@ export class ServiceRunner {
   /** SERVICE-R37: once quitting is confirmed no new process may start. */
   setQuitting(quitting: boolean): void { this.quitting = quitting; }
 
-  runtime(serviceId: string, projectId: string): ServiceRuntime {
+  runtime(serviceId: string, projectId: string | null): ServiceRuntime {
     const slot = this.slots.get(serviceId);
     const orphans = [...this.orphans.values()].filter(orphan => orphan.record.serviceId === serviceId);
     return { serviceId, projectId: slot?.projectId ?? orphans[0]?.projectId ?? projectId, run: slot?.main.state ?? { state: 'idle' },
@@ -120,7 +120,7 @@ export class ServiceRunner {
   }
 
   /** Every process group this session still owns, for quit confirmation. */
-  liveRuns(): { serviceId: string; projectId: string; actionId: string | null; runId: string }[] {
+  liveRuns(): { serviceId: string; projectId: string | null; actionId: string | null; runId: string }[] {
     const runs = [];
     for (const slot of this.slots.values()) for (const track of [slot.main, ...slot.actions.values()])
       if (track.owned) runs.push({ serviceId: slot.serviceId, projectId: slot.projectId, actionId: track.target.actionId, runId: track.owned.runId });
@@ -149,7 +149,7 @@ export class ServiceRunner {
   }
 
   /** Orphans awaiting the user's decision; they still count as ours when quitting (A3). */
-  orphanRuns(): { serviceId: string; projectId: string; actionId: string | null; runId: string; startedAt: string }[] {
+  orphanRuns(): { serviceId: string; projectId: string | null; actionId: string | null; runId: string; startedAt: string }[] {
     return [...this.orphans.values()].map(({ record, projectId }) =>
       ({ serviceId: record.serviceId, projectId, actionId: record.actionId, runId: record.runId, startedAt: record.startedAt }));
   }
@@ -466,7 +466,7 @@ export class ServiceRunner {
     while (track.owned === owned) await delay(this.timings.pollMs / 4);
   }
 
-  private slotFor(target: { serviceId?: string; id?: string; projectId: string }): Slot {
+  private slotFor(target: { serviceId?: string; id?: string; projectId: string | null }): Slot {
     const serviceId = target.serviceId ?? target.id!;
     let slot = this.slots.get(serviceId);
     if (!slot) { slot = { serviceId, projectId: target.projectId, main: newTrack(serviceId, null), actions: new Map(), background: null }; this.slots.set(serviceId, slot); }

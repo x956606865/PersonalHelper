@@ -1,3 +1,4 @@
+import { tunnelLaunch } from '../contracts/service-tunnel';
 import { z } from 'zod';
 import { success, validate } from '../contracts/result';
 import type { Result, TaskError } from '../contracts/result';
@@ -51,7 +52,7 @@ export function createMockServicesWorkspace(options: MockServicesOptions) {
   const lastCommand = new Map<string, NonNullable<ServiceRuntime['background']>['last']>();
 
   const emit = (event: Event) => { for (const listener of [...listeners]) try { listener(structuredClone(event)); } catch {} };
-  const ordered = (projectId: string) => [...definitions.values()].filter(item => item.projectId === projectId)
+  const ordered = (projectId: string | null) => [...definitions.values()].filter(item => item.projectId === projectId)
     .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
   const main = (serviceId: string) => { let track = mains.get(serviceId); if (!track) mains.set(serviceId, track = { state: { state: 'idle' }, log: null }); return track; };
   const actionTracks = (serviceId: string) => { let map = actions.get(serviceId); if (!map) actions.set(serviceId, map = new Map()); return map; };
@@ -82,9 +83,17 @@ export function createMockServicesWorkspace(options: MockServicesOptions) {
     for (const item of logListeners) if (item.target.serviceId === target.serviceId && item.target.actionId === target.actionId)
       try { item.listener({ type: 'services.log', subscriptionId: item.subscriptionId, runId: current.runId, reset, entries: structuredClone(entries) }); } catch {}
   }
+  function checkAssociation(projectId: string | null, linkedProjectId?: string | null): Result<null> {
+    if (!linkedProjectId) return success(null);
+    if (projectId) return reject({ ...rejected, code: 'VALIDATION_ERROR', message: '请检查输入内容。',
+      issues: [{ field: 'linkedProjectId', message: '只有独立后台服务可以关联项目。' }] });
+    const project = options.getProject(linkedProjectId);
+    return project.ok ? success(null) : project;
+  }
   function startable(definition: ServiceDefinition): Result<null> {
-    const project = options.getProject(definition.projectId); if (!project.ok) return project;
-    if (project.value.status === 'archived') return reject({ ...rejected, code: 'SERVICE_PROJECT_ARCHIVED', serviceId: definition.id,
+    const owner = definition.projectId ?? definition.linkedProjectId;
+    const project = owner ? options.getProject(owner) : null; if (project && !project.ok) return project;
+    if (project?.value.status === 'archived') return reject({ ...rejected, code: 'SERVICE_PROJECT_ARCHIVED', serviceId: definition.id,
       message: '项目已归档，不能启动其中的服务。' });
     return orphansOf(definition.id).length ? busy(definition.id, 'orphaned', '上次运行遗留的进程尚未处理，请先停止或不再管理。') : success(null);
   }
@@ -130,11 +139,11 @@ export function createMockServicesWorkspace(options: MockServicesOptions) {
 
     return {
       list: input => call(services.listServicesSchema, input, value => {
-        const project = options.getProject(value.projectId); if (!project.ok) return project;
+        if (value.projectId) { const project = options.getProject(value.projectId); if (!project.ok) return project; }
         return success(ordered(value.projectId));
       }),
       listPackageScripts: input => call(services.listPackageScriptsSchema, input, value => {
-        const directory = value.directorySelectionId === null ? options.projectDirectory?.(value.projectId) : selections.get(value.directorySelectionId);
+        const directory = value.directorySelectionId === null ? (value.projectId ? options.projectDirectory?.(value.projectId) : undefined) : selections.get(value.directorySelectionId);
         if (!directory && value.directorySelectionId !== null) return expired<services.PackageScript[]>();
         return success(directory ? options.packageScripts?.[directory] ?? [] : []);
       }),
@@ -147,12 +156,15 @@ export function createMockServicesWorkspace(options: MockServicesOptions) {
       }),
       create: input => call(services.createServiceSchema, input, value => {
         if (definitions.has(value.id)) return reject({ ...rejected, code: 'SERVICE_ALREADY_EXISTS', serviceId: value.id, message: '服务 ID 已存在。' });
-        const project = options.getProject(value.projectId); if (!project.ok) return project;
+        if (value.projectId) { const project = options.getProject(value.projectId); if (!project.ok) return project; }
+        const association = checkAssociation(value.projectId, value.linkedProjectId);
+        if (!association.ok) return association;
         if (claimed(value.id, value.actions)) return invalidActions();
-        const directory = value.directorySelectionId === null ? options.projectDirectory?.(value.projectId) : directoryOf(value.directorySelectionId);
+        const owner = value.projectId ?? value.linkedProjectId;
+        const directory = value.tunnel && value.directorySelectionId === null ? '/mock/home' : value.directorySelectionId === null ? (owner ? options.projectDirectory?.(owner) : undefined) : directoryOf(value.directorySelectionId);
         if (!directory) return value.directorySelectionId === null ? reject({ ...rejected, code: 'VALIDATION_ERROR', message: '请检查输入内容。', issues: [{ field: 'directorySelectionId', message: '项目目录不存在，请选择运行目录。' }] }) : expired();
         const { directorySelectionId: _selection, ...fields } = value;
-        const definition: ServiceDefinition = { ...fields, directory, position: ordered(value.projectId).length
+        const definition: ServiceDefinition = { ...fields, ...(fields.tunnel ? tunnelLaunch(fields.tunnel) : {}), directory, position: ordered(value.projectId).length
           ? Math.max(...ordered(value.projectId).map(item => item.position)) + 1 : 0, revision: 1 };
         definitions.set(definition.id, definition);
         emit({ type: 'services.changed', projectId: definition.projectId, serviceId: definition.id, reason: 'created' });
@@ -166,6 +178,9 @@ export function createMockServicesWorkspace(options: MockServicesOptions) {
         let directory = current.directory;
         if (directorySelectionId !== undefined) { const chosen = directoryOf(directorySelectionId); if (!chosen) return expired(); directory = chosen; }
         const next: ServiceDefinition = { ...current, ...Object.fromEntries(Object.entries(rest).filter(([, item]) => item !== undefined)), directory };
+        if (next.tunnel) Object.assign(next, tunnelLaunch(next.tunnel));
+        const association = checkAssociation(next.projectId, next.linkedProjectId);
+        if (!association.ok) return association;
         if (JSON.stringify(next) === JSON.stringify(current)) return success(current);
         // Same rules as the store: SERVICE-R39 on the merged definition, and no kind switch while a foreground run is live.
         const rules = validate(services.serviceBackgroundRules(z.custom<ServiceDefinition>()), next); if (!rules.ok) return rules;
@@ -191,7 +206,7 @@ export function createMockServicesWorkspace(options: MockServicesOptions) {
         return success({ id, projectId: current.projectId });
       }),
       reorder: input => call(services.reorderServicesSchema, input, ({ projectId, services: order }) => {
-        const project = options.getProject(projectId); if (!project.ok) return project;
+        if (projectId) { const project = options.getProject(projectId); if (!project.ok) return project; }
         const rows = ordered(projectId);
         if (rows.length !== order.length || order.some(item => definitions.get(item.id)?.projectId !== projectId
           || definitions.get(item.id)?.revision !== item.expectedRevision))
@@ -202,7 +217,7 @@ export function createMockServicesWorkspace(options: MockServicesOptions) {
         return success(ordered(projectId));
       }),
       getRuntime: input => call(services.listServicesSchema, input, value => {
-        const project = options.getProject(value.projectId); if (!project.ok) return project;
+        if (value.projectId) { const project = options.getProject(value.projectId); if (!project.ok) return project; }
         return success(ordered(value.projectId).map(runtime));
       }),
       start: withService(services.serviceRefSchema, (_value, definition) => {

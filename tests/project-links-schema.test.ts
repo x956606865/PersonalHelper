@@ -13,7 +13,7 @@ test('schema 18 gives existing projects an empty link list and only stores JSON 
     db.prepare("INSERT INTO projects(id,name,category,created_at,updated_at) VALUES(?,?,'software',?,?)").run(id(1), 'Panel', now, now);
     const before = db.prepare('SELECT * FROM projects').all();
     migrateTaskDatabase(db);
-    assert.equal(db.pragma('user_version', { simple: true }), 22);
+    assert.equal(db.pragma('user_version', { simple: true }), 24);
     assert.deepEqual(db.prepare('SELECT * FROM projects').all(), before.map(row => ({ ...(row as object), links_json: '[]' })));
     const update = db.prepare('UPDATE projects SET links_json = ? WHERE id = ?');
     assert.throws(() => update.run('{}', id(1)), /CHECK/);
