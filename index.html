@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fbfaf8">
+  <title>Rei 工作台 · 个人开发者的 macOS 工作空间</title>
+  <meta name="description" content="在 Mac 上整理待办和灵感，把项目文档、接口、数据库与本地服务放在同一个工作空间。浏览真实界面，下载 Rei 工作台。">
+  <link rel="icon" href="./assets/rei.webp"><link rel="stylesheet" href="./style.css"><script src="./site.js" defer></script>
+</head>
+<body>
+<header class="top"><div class="shell top-inner">
+  <a class="brand" href="#home"><img src="./assets/rei.webp" width="38" height="38" alt="">Rei 工作台</a>
+  <nav aria-label="主导航"><a href="#tour">界面导览</a><a href="#features">特色功能</a><a class="github" href="https://github.com/x956606865/PersonalHelper">GitHub ↗</a></nav>
+</div></header>
+<main id="home">
+<section class="shell hero">
+  <div class="intro">
+    <p class="platform"><span aria-hidden="true"></span> 为 macOS 打造</p>
+    <h1>从一个想法，<br>到一个<span>项目。</span></h1>
+    <p class="lead">把灵感贴到墙上，把今天要做的事排好。打开项目，就能接着写文档、调接口、看服务日志。</p>
+    <div class="actions"><a class="primary download" href="https://github.com/x956606865/PersonalHelper/releases/latest/download/ReiPanel-macOS-arm64.dmg"><span aria-hidden="true">↓</span> 下载 Mac 版</a><a class="tour-link" href="#tour">看实际界面 <span aria-hidden="true">↘</span></a></div>
+    <p class="compat">Apple 芯片 · macOS 13 及以上</p>
+  </div>
+  <div class="studio">
+    <div class="window feature-window"><div class="bar"><i></i><i></i><i></i><span>Rei 工作台 / 便利贴墙</span></div><button class="zoom" data-image="pinboard" aria-label="放大便利贴墙截图"><img src="./assets/pinboard.webp" alt="便利贴墙上用图钉固定的照片和工作笔记" fetchpriority="high"></button></div>
+    <div class="window doc-window"><div class="bar dark"><i></i><i></i><i></i><span>项目文档</span></div><button class="zoom" data-image="documents" aria-label="放大项目文档截图"><img src="./assets/documents.webp" alt="深色阅读模式下的项目文档和目录树"></button></div>
+  </div>
+</section>
+<section class="tour" id="tour"><div class="shell">
+  <h2>打开工作台，看看里面。</h2>
+  <div class="gallery">
+    <div class="tour-controls"><div class="switches" role="tablist" aria-label="产品截图" aria-orientation="vertical">
+      <button id="tab-workspace" aria-controls="preview" role="tab" aria-selected="true" data-view="workspace">项目空间 <span>↗</span></button>
+      <button id="tab-pinboard" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="pinboard">便利贴墙 <span>↗</span></button>
+      <button id="tab-documents" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="documents">项目文档 <span>↗</span></button>
+      <button id="tab-api" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="api">接口调试 <span>↗</span></button>
+      <button id="tab-tunnel" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="tunnel">SSH 隧道 <span>↗</span></button>
+    </div></div>
+    <figure id="preview" role="tabpanel" aria-labelledby="tab-workspace" tabindex="0"><button class="gallery-image zoom" data-image="workspace" aria-label="放大项目空间截图"><img id="screen" src="./assets/workspace.webp" alt="前后端项目组的概览页面"></button><figcaption><span id="caption">从项目组概览进入前端和后端，共用任务、文档和接口上下文。</span><button class="enlarge" aria-label="查看大图">放大 ↗</button></figcaption></figure>
+  </div>
+</div></section>
+<section id="features" class="shell features"><h2>从安排一天，到交付项目。</h2><div class="cards">
+  <article><div class="symbol rose" aria-hidden="true">☑</div><h3>把计划落到今天</h3><p>在日历里安排日程和重复任务。把表格条目转成今日待办，进度和项目一起推进。</p></article>
+  <article><div class="symbol sage" aria-hidden="true">⌘</div><h3>让 Agent 读懂项目</h3><p>通过 MCP 查询项目文档和接口，记录需求与修复。前端可读取后端共享的接口，数据库修改由你审批。</p></article>
+  <article><div class="symbol butter" aria-hidden="true">›_</div><h3>把开发现场留在手边</h3><p>在项目里用 Git、终端和数据库联调。为常用命令或 SSH 隧道开启随软件启动，随时查看运行状态。</p></article>
+</div></section>
+<section class="shell" id="download"><div class="download-band"><div><img src="./assets/rei.webp" width="60" height="60" alt=""><h2>把 Rei 带到你的 Mac。</h2><p>适用于 Apple 芯片，macOS 13 或更高版本。</p></div><div class="get"><a class="primary download" href="https://github.com/x956606865/PersonalHelper/releases/latest/download/ReiPanel-macOS-arm64.dmg">↓　下载 Mac 版</a><a href="https://github.com/x956606865/PersonalHelper/releases">版本记录 ↗</a></div></div>
+<details class="install"><summary>安装说明</summary><p>打开下载的 DMG，将「Rei 工作台」拖入「应用程序」。当前版本使用临时签名，尚未经过 Apple 公证，首次打开时 macOS 可能会拦截。Release 附有 SHA-256 校验文件。</p></details></section>
+</main>
+<footer class="shell"><a class="brand" href="#home">Rei 工作台</a><a href="https://github.com/x956606865/PersonalHelper">GitHub ↗</a></footer>
+<dialog id="lightbox" aria-label="产品界面大图"><div class="viewer-tools"><strong id="light-title"></strong><button autofocus class="close" aria-label="关闭大图">关闭 ×</button></div><img id="light-image" alt=""></dialog>
+</body></html>
