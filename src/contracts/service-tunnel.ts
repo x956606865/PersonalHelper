@@ -16,7 +16,8 @@ export type ServiceTunnel = z.infer<typeof serviceTunnelSchema>;
 
 export function tunnelLaunch(tunnel: ServiceTunnel) {
   const { host, user, port, config, identity, localPort, targetHost, targetPort } = tunnel;
-  const args = ['ssh', '-NTv', '-o', 'BatchMode=yes', '-o', 'ExitOnForwardFailure=yes'];
+  const args = ['ssh', '-NTv', '-o', 'BatchMode=yes', '-o', 'ExitOnForwardFailure=yes',
+    '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3'];
   if (config) args.push('-F', quoteShellArgument(config));
   if (identity) args.push('-o', 'IdentitiesOnly=yes', '-i', quoteShellArgument(identity));
   if (port) args.push('-p', String(port));

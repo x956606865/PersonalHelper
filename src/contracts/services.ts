@@ -99,7 +99,7 @@ export const serviceBackgroundStateSchema = z.strictObject({
 export type ServiceBackgroundState = z.infer<typeof serviceBackgroundStateSchema>;
 export const serviceRuntimeSchema = z.strictObject({
   serviceId: taskIdSchema, projectId: taskIdSchema.nullable(), run: serviceRunStateSchema,
-  startupMessage: z.string().optional(),
+  startupMessage: z.string().optional(), recoveryMessage: z.string().optional(), retryPending: z.boolean().optional(),
   actions: z.array(serviceActionRunSchema), orphans: z.array(serviceOrphanSchema), ports: z.array(servicePortStatusSchema),
   /** Null for foreground services; their `run` carries the state. Background services keep `run` idle. */
   background: serviceBackgroundStateSchema.nullable(),
@@ -132,7 +132,7 @@ export const servicesChangedSchema = z.strictObject({
   reason: z.enum(['created', 'updated', 'deleted', 'reordered']),
 });
 export type ServicesChanged = z.infer<typeof servicesChangedSchema>;
-export const serviceRuntimeChangedSchema = z.strictObject({ type: z.literal('services.runtime'), runtime: serviceRuntimeSchema });
+export const serviceRuntimeChangedSchema = z.strictObject({ type: z.literal('services.runtime'), runtime: serviceRuntimeSchema, notice: z.string().optional() });
 export type ServiceRuntimeChanged = z.infer<typeof serviceRuntimeChangedSchema>;
 
 export const serviceDirectorySelectionSchema = z.strictObject({

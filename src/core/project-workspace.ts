@@ -79,6 +79,7 @@ export function resolveWorkspace(
 }
 
 const optionalTabPage: Partial<Record<WorkspaceTab, NavigationPage>> = {
+  backgroundServices: 'services',
   http: 'http',
   database: 'database',
   terminal: 'terminal',

@@ -193,6 +193,7 @@ export function ServiceView({ def, rt, archived, onEdit, onReload }: { def: Serv
             {def.autoStart && <span>· 随软件启动</span>}
             {bg && <span>· 后台服务{bg.checkedAt ? ` · ${clock(bg.checkedAt)} 检查` : ''}</span>}
           </p>
+          {rt?.recoveryMessage && <p className="caption" role="status">{rt.recoveryMessage}</p>}
           {rt?.startupMessage && <p className="caption muted" style={{ marginTop: 6 }}>{rt.startupMessage}</p>}
         </div>
         {bg ? <div className="head-actions">
@@ -211,8 +212,8 @@ export function ServiceView({ def, rt, archived, onEdit, onReload }: { def: Serv
           {!isActive && <button type="button" className="btn btn-sm btn-primary" disabled={blocked || anyPending}
             title={archived ? '项目已归档，不能启动' : orphans.length ? '先处理上次运行遗留的进程' : undefined}
             onClick={() => void call('start', () => api.services.start(svc))}>{pending.start ? <Spinner /> : <Icon name="play" size={14} />}启动</button>}
-          {isActive && <button type="button" className="btn btn-sm btn-secondary" disabled={r.state === 'stopping' || anyPending}
-            onClick={() => void call('stop', () => api.services.stop(svc))}>{pending.stop || r.state === 'stopping' ? <Spinner /> : <Icon name="square" size={14} />}{r.state === 'stop_failed' ? '再次停止' : '停止'}</button>}
+          {(isActive || rt?.retryPending) && <button type="button" className="btn btn-sm btn-secondary" disabled={r.state === 'stopping' || anyPending}
+            onClick={() => void call('stop', () => api.services.stop(svc))}>{pending.stop || r.state === 'stopping' ? <Spinner /> : <Icon name="square" size={14} />}{!isActive && rt?.retryPending ? '取消自动重启' : r.state === 'stop_failed' ? '再次停止' : '停止'}</button>}
           {r.state === 'running' && <button type="button" className="btn btn-sm btn-secondary" disabled={anyPending || archived}
             onClick={() => void call('restart', () => api.services.restart(svc))}>{pending.restart ? <Spinner /> : <Icon name="rotate" size={14} />}重启</button>}
           <button type="button" className="btn btn-sm btn-ghost btn-icon" aria-label="编辑服务" title="编辑" onClick={onEdit}><Icon name="pencil" size={14} /></button>
@@ -442,13 +443,13 @@ function configuredTunnel(def?: ServiceDefinition) {
   return legacyServiceTunnel(def.startCommand, def.ports);
 }
 
-export function ServiceDialog({ projectId, projects = [], def, running, onClose, onSaved, onReload }: { projectId: string | null; projects?: readonly {id: string; name: string}[]; def?: ServiceDefinition; running: boolean;
+export function ServiceDialog({ projectId, defaultLinkedProjectId = null, projects = [], def, running, onClose, onSaved, onReload }: { projectId: string | null; defaultLinkedProjectId?: string | null; projects?: readonly {id: string; name: string}[]; def?: ServiceDefinition; running: boolean;
   onClose: () => void; onSaved: (id: string) => void; onReload: () => void }) {
   const toast = useToast();
   const { run, pending } = useAction();
   // The create id is generated once so a retry can never create a second service.
   const [id] = useState(() => def?.id ?? newTaskId());
-  const [linkedProjectId, setLinkedProjectId] = useState(def?.linkedProjectId ?? null);
+  const [linkedProjectId, setLinkedProjectId] = useState(def ? def.linkedProjectId ?? null : defaultLinkedProjectId);
   const directoryProject = projectId ?? linkedProjectId;
   const [openedRevision] = useState(def?.revision);
   const [name, setName] = useState(def?.name ?? '');

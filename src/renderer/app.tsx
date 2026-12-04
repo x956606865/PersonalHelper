@@ -127,6 +127,9 @@ export function App({ initialWorkspace }: { initialWorkspace: TerminalWorkspace 
 function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | null }) {
   const { enabled, order, folded, workspace: workspaceLayout } = useContext(NavigationContext);
   const toast = useToast();
+  useEffect(() => api.services.subscribe(event => {
+    if (event.type === 'services.runtime' && event.notice && document.hasFocus()) toast('error', event.notice);
+  }), [toast]);
   const [perspective, setPerspective] = useState<PerspectiveMode>(readSavedPerspective);
   const [requested, setRoute] = useState<Route>(() => ({
     page: perspective === 'feature' && initialWorkspace?.visible && enabled.includes('terminal') ? 'terminal' : enabled[0]!,
@@ -529,6 +532,10 @@ function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | n
             )}
             {activeWorkspaceTab === 'services' && (
               <WorkspaceServices key={`services:${resolvedWorkspace.key}`} workspace={resolvedWorkspace} />
+            )}
+            {activeWorkspaceTab === 'backgroundServices' && (
+              <ServicesDirectory key={'background:' + resolvedWorkspace.key} background projects={resolvedWorkspace.projects}
+                primaryProjectId={resolvedWorkspace.primaryProject.id} title={resolvedWorkspace.name + ' · 后台服务'} />
             )}
             {activeWorkspaceTab === 'env' && (
               <WorkspaceEnv key={`env:${resolvedWorkspace.key}`} workspace={resolvedWorkspace} />

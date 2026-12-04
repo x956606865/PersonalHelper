@@ -27,6 +27,7 @@ export interface ServicesHostPorts {
   anyWindowVisible(): boolean;
   send(windowId: number, channel: string, payload: unknown): void;
   broadcast(channel: string, payload: unknown): void;
+  notifyFailure?(name: string, message: string): void;
   sessionId: string;
   shell(): string | null;
   environment(shell: string): NodeJS.ProcessEnv;
@@ -36,6 +37,14 @@ export interface ServicesHostPorts {
   now?(): string;
   timings?: Partial<ServiceTimings> & { statusIntervalMs?: number; statusCommandIntervalMs?: number; logBatchMs?: number };
 }
+const retryDelays = [5000, 15000, 30000] as const;
+interface ServiceWatch {
+  attempts: number[];
+  retryAt: number | null;
+  startedAt: number;
+  incident: boolean;
+}
+
 interface LogSubscription {
   windowId: number; target: ServiceLogTarget;
   pending: { runId: string; reset: boolean; entries: ServiceLogEntry[] } | null; timer: NodeJS.Timeout | undefined;
@@ -54,6 +63,9 @@ const sameStates = (a: readonly ServicePortStatus[], b: readonly ServicePortStat
 export class ServicesHost {
   readonly runner: ServiceRunner;
   private closing = false;
+  private quitting = false;
+  private readonly supervised = new Map<string, ServiceWatch>();
+  private readonly recovery = new Map<string, string>();
   private readonly startupMessages = new Map<string, string>();
   private readonly logOrigins=new Map<string,{run:string;cwd:string;title:string}>();
   private recentLog:(HistoryRow & {cwd:string})[]=[];
@@ -104,13 +116,19 @@ export class ServicesHost {
     const runtime = this.complete(definition);
     if (runtime.orphans.length) return '上次运行的进程仍在，已跳过启动。';
     if (runtime.run.state !== 'idle' || (runtime.background && runtime.background.phase !== 'idle')) return '本次运行已处理此服务。';
-    if (runtime.ports.some(port => port.state === 'listening')) return '启动检查发现端口已在监听，已跳过启动。';
+    if (runtime.ports.some(port => port.state === 'listening')) {
+      this.supervise(definition);
+      return '启动检查发现端口已在监听，已跳过启动。';
+    }
     if (runtime.ports.some(port => port.state === 'unknown') || runtime.background?.status === 'unknown') return '无法确认服务状态，已跳过启动。';
-    if (runtime.background?.status === 'running') return '启动检查发现服务已在运行，已跳过启动。';
+    if (runtime.background?.status === 'running') {
+      this.supervise(definition);
+      return '启动检查发现服务已在运行，已跳过启动。';
+    }
     const latest = await this.core<ServiceDefinition>('services.get', { serviceId: definition.id });
     if (!latest.ok) return latest.error.message;
     if (this.closing || !latest.value.autoStart || latest.value.revision !== definition.revision) return '配置已变更或应用正在退出，已跳过启动。';
-    const started = await this.operate(await this.runner.start(definition.id));
+    const started = await this.startService(definition.id, false);
     if (!started.ok) return started.error.message;
     return started.value.run.state === 'start_failed' ? started.value.run.message : '本次已自动执行启动命令。';
   }
@@ -139,7 +157,13 @@ export class ServicesHost {
     return action ? `${service.value.name} · ${action.name}` : service.value.name;
   }
 
+  setQuitting(quitting: boolean): void {
+    this.quitting = quitting;
+    this.runner.setQuitting(quitting);
+  }
+
   close(): void {
+    this.supervised.clear();
     this.closing = true;
     clearInterval(this.timer); this.timer = undefined;
     for (const subscription of this.subscriptions.values()) clearTimeout(subscription.timer);
@@ -191,7 +215,7 @@ export class ServicesHost {
       }
       case 'services.delete': {
         const deleted = await this.core<{ id: string; projectId: string | null }>('services.delete', value);
-        if (deleted.ok) { this.definitions.delete(deleted.value.id); this.statuses.delete(deleted.value.id); }
+        if (deleted.ok) { this.disarm(deleted.value.id); this.definitions.delete(deleted.value.id); this.statuses.delete(deleted.value.id); }
         return deleted;
       }
       case 'services.reorder': {
@@ -203,9 +227,20 @@ export class ServicesHost {
         const listed = await this.refresh(value.projectId as string | null); if (!listed.ok) return listed;
         return success(listed.value.map(definition => this.complete(definition)));
       }
-      case 'services.start': return this.operate(await this.runner.start(value.serviceId as string));
-      case 'services.stop': return this.operate(await this.runner.stop(value.serviceId as string));
-      case 'services.restart': return this.operate(await this.runner.restart(value.serviceId as string));
+      case 'services.start': return this.startService(value.serviceId as string, false);
+      case 'services.restart': return this.startService(value.serviceId as string, true);
+      case 'services.stop': {
+        const id = value.serviceId as string;
+        const watched = this.supervised.has(id);
+        this.disarm(id);
+        const stopped = await this.runner.stop(id);
+        const definition = this.definitions.get(id);
+        if (watched && definition && !stopped.ok && stopped.error.code === 'SERVICE_NOT_RUNNING') {
+          this.announce(id, definition.projectId);
+          return success(this.complete(definition));
+        }
+        return this.operate(stopped);
+      }
       case 'services.checkStatus': return this.operate(await this.runner.checkStatus(value.serviceId as string), false);
       case 'services.runAction': return this.operate(await this.runner.runAction(value.serviceId as string, value.actionId as string));
       case 'services.abortAction': return this.operate(await this.runner.abortAction(value.serviceId as string, value.actionId as string));
@@ -275,7 +310,7 @@ export class ServicesHost {
     if (!listed.ok) return listed;
     const ids = new Set(listed.value.map(definition => definition.id));
     for (const [id, definition] of this.definitions)
-      if (definition.projectId === projectId && !ids.has(id)) { this.definitions.delete(id); this.statuses.delete(id); }
+      if (definition.projectId === projectId && !ids.has(id)) { this.disarm(id); this.definitions.delete(id); this.statuses.delete(id); }
     for (const definition of listed.value) this.definitions.set(definition.id, definition);
     return listed;
   }
@@ -284,6 +319,7 @@ export class ServicesHost {
     const known = this.statuses.get(definition.id) ?? [];
     const ports = definition.ports.map(port => known.find(item => item.port === port) ?? { port, state: 'unknown' as const, checkedAt: null });
     return { ...this.runner.runtime(definition.id, definition.projectId), ports, startupMessage: this.startupMessages.get(definition.id),
+      recoveryMessage: this.recovery.get(definition.id), retryPending: this.supervised.get(definition.id)?.incident || undefined,
       background: definition.kind === 'background' ? this.backgroundStatus(definition, ports) : null };
   }
 
@@ -309,11 +345,11 @@ export class ServicesHost {
     return success(this.complete(definition));
   }
 
-  private announce(serviceId: string, projectId: string | null): void {
+  private announce(serviceId: string, projectId: string | null, notice?: string): void {
     if (this.closing) return;
     const definition = this.definitions.get(serviceId);
     const runtime = definition ? this.complete(definition) : this.runner.runtime(serviceId, projectId);
-    this.ports.broadcast(SERVICES_CHANGED_CHANNEL, { type: 'services.runtime', runtime });
+    this.ports.broadcast(SERVICES_CHANGED_CHANNEL, { type: 'services.runtime', runtime, ...(notice ? {notice} : {}) });
   }
 
   logHistory(cwd:string,q:HistoryQuery) {
@@ -366,17 +402,123 @@ export class ServicesHost {
     }
   }
 
-  /** KTD7: poll only while some window watches a project and is visible. */
+  private supervise(definition: ServiceDefinition): void {
+    if (definition.projectId !== null || this.closing) return;
+    this.supervised.set(definition.id, {attempts: [], retryAt: null, startedAt: Date.now(), incident: false});
+    this.recovery.delete(definition.id);
+    this.schedule();
+  }
+
+  private disarm(id: string): void {
+    this.supervised.delete(id);
+    this.recovery.delete(id);
+    this.schedule();
+  }
+
+  private async startService(id: string, restart: boolean): Promise<Result<ServiceRuntime>> {
+    const started = await (restart ? this.runner.restart(id) : this.runner.start(id));
+    const result = await this.operate(started);
+    if (result.ok) {
+      const definition = this.definitions.get(id);
+      if (definition) {
+        this.supervise(definition);
+        this.announce(id, definition.projectId);
+        return success(this.complete(definition));
+      }
+    }
+    return result;
+  }
+
+  private report(def: ServiceDefinition, message: string, notify = false): void {
+    this.recovery.set(def.id, message);
+    this.announce(def.id, def.projectId, notify ? def.name + ' · ' + message : undefined);
+    if (notify) this.ports.notifyFailure?.(def.name, message);
+  }
+
+  private async superviseTick(def: ServiceDefinition, watch: ServiceWatch, visibleCheck: boolean): Promise<void> {
+    if (this.quitting || this.closing || this.supervised.get(def.id) !== watch) return;
+    const run = this.runner.runtime(def.id, def.projectId).run;
+    const needsProbe = def.kind === 'background' || run.state !== 'running';
+    if (needsProbe && !visibleCheck) await this.checkService(def);
+    if (this.quitting || this.closing || this.supervised.get(def.id) !== watch || this.definitions.get(def.id)?.revision !== def.revision) return;
+    const runtime = this.complete(def);
+    if (runtime.orphans.length || (runtime.background && runtime.background.phase !== 'idle')) return;
+    const state = runtime.run;
+    if (state.state === 'exited' && state.exitCode === 0 && !def.tunnel && !def.ports.length) {
+      this.disarm(def.id); // A one-shot script completed normally.
+      this.announce(def.id, def.projectId);
+      return;
+    }
+    const healthy = runtime.background ? runtime.background.status === 'running'
+      : state.state === 'running' || (state.state === 'idle' && runtime.ports.some(p => p.state === 'listening'));
+    if (healthy) {
+      if (watch.incident) {
+        watch.retryAt = null;
+        watch.incident = false;
+        this.report(def, '服务已恢复运行。');
+      }
+      return;
+    }
+    if (runtime.ports.some(p => p.state !== 'not_listening')) {
+      if ((state.state === 'exited' || state.state === 'start_failed') && (!watch.incident || watch.retryAt !== null)) {
+        watch.retryAt = null;
+        this.report(def, '进程已退出，等待确认配置的端口空闲后重启。', !watch.incident);
+        watch.incident = true;
+      }
+      return;
+    }
+    if (runtime.background) {
+      const bg = runtime.background;
+      if (bg.status !== 'stopped' || !bg.checkedAt || Date.parse(bg.checkedAt) < watch.startedAt + SERVICE_STATUS_INTERVAL_MS) return;
+    } else if (state.state !== 'exited' && state.state !== 'start_failed' && !(state.state === 'idle' && def.ports.length)) return;
+
+    const now = Date.now();
+    watch.attempts = watch.attempts.filter(time => now - time < 300000);
+    if (watch.retryAt === null) {
+      if (watch.attempts.length >= retryDelays.length) {
+        this.supervised.delete(def.id);
+        this.schedule();
+        this.report(def, '5 分钟内已尝试重启 3 次，已暂停。请查看日志后手动启动。', true);
+        return;
+      }
+      const wait = retryDelays[watch.attempts.length]!;
+      watch.retryAt = now + wait;
+      const reason = state.state === 'exited' ? (state.signal ?? '退出码 ' + state.exitCode)
+        : state.state === 'start_failed' ? state.message : def.ports.length ? '端口未监听' : '状态命令报告未运行';
+      this.report(def, '服务已中断（' + reason + '），约 ' + wait / 1000 + ' 秒后尝试第 ' + (watch.attempts.length + 1) + ' 次自动重启。', !watch.incident);
+      watch.incident = true;
+      return;
+    }
+    if (now < watch.retryAt) return;
+    watch.retryAt = null;
+    watch.attempts.push(now);
+    watch.startedAt = now;
+    this.report(def, '正在尝试第 ' + watch.attempts.length + ' 次自动重启。');
+    const result = await this.runner.start(def.id);
+    if (this.supervised.get(def.id) !== watch || this.quitting || this.closing) return;
+    if (!result.ok && (result.error.code === 'SERVICE_PROJECT_ARCHIVED' || result.error.code === 'SERVICE_NOT_FOUND')) {
+      this.disarm(def.id);
+      return;
+    }
+    await this.operate(result);
+  }
+
   private schedule(): void {
-    if (this.closing || !this.watches.size) { clearInterval(this.timer); this.timer = undefined; return; }
+    if (this.closing || (!this.watches.size && !this.supervised.size)) { clearInterval(this.timer); this.timer = undefined; return; }
     this.timer ??= setInterval(() => void this.tick(), this.ports.timings?.statusIntervalMs ?? SERVICE_STATUS_INTERVAL_MS);
   }
 
   private async tick(): Promise<void> {
-    if (this.ticking || this.closing || !this.ports.anyWindowVisible()) return;
+    if (this.ticking || this.closing || this.quitting) return;
     this.ticking = true;
-    try { for (const projectId of new Set([...this.watches.values()].map(watch => watch.projectId))) await this.checkProject(projectId); }
-    finally { this.ticking = false; }
+    try {
+      const visible = new Set(this.ports.anyWindowVisible() ? [...this.watches.values()].map(w => w.projectId) : []);
+      for (const projectId of visible) await this.checkProject(projectId);
+      await Promise.all([...this.supervised].map(async ([id, watch]) => {
+        const def = this.definitions.get(id);
+        if (def) await this.superviseTick(def, watch, visible.has(def.projectId));
+      }));
+    } finally { this.ticking = false; }
   }
 
   private async checkProject(projectId: string | null): Promise<void> {

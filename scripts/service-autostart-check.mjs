@@ -11,7 +11,7 @@ import electron from 'electron';
 // The local SSH fixture image is built from scripts/fixtures/ssh-zsh/Dockerfile.
 const root = await mkdtemp(path.join(os.tmpdir(), 'rei-autostart-'));
 const profile = path.join(root, 'profile'), project = path.join(root, '开发服务');
-const shots = path.resolve('docs/plans/assets/service-autostart');
+const shots = path.resolve(process.env.REI_TEST_SCREENSHOTS ?? 'docs/plans/assets/service-autostart');
 const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8' }).trim();
 const env = { ...process.env, ZDOTDIR: root };
 delete env.ELECTRON_RUN_AS_NODE;
@@ -148,6 +148,17 @@ try {
   await page.getByText('启动检查发现端口已在监听，已跳过启动。').waitFor();
   await service('开发环境 SSH 隧道').click();
   await page.locator('.log-view').getByText(/Local forwarding listening on/).first().waitFor();
+  const tunnelRuntime = () => page.evaluate(async () => {
+    const api = window.reiPanel.services;
+    const tunnel = (await api.list({projectId:null})).value.find(d => d.name === '开发环境 SSH 隧道');
+    return (await api.getRuntime({projectId:null})).value.find(r => r.serviceId === tunnel.id);
+  });
+  const firstPid = (await tunnelRuntime()).run.pid;
+  process.kill(firstPid, 'SIGTERM');
+  await until(async () => {
+    const {run} = await tunnelRuntime();
+    return run.state === 'running' && run.pid !== firstPid && await forwarded(localPort);
+  });
   await page.getByRole('button', {name:'停止',exact:true}).click();
   await service('开发环境 SSH 隧道').getByText(/已停止/).waitFor();
   await service('开发环境 SSH 隧道').click();

@@ -131,7 +131,7 @@ test('resolveWorkspace unifies multi-project groups and single projects with pri
 
 test('visibleWorkspaceTabs respects global NavigationPage enablement and group hiddenTabs', () => {
   const allEnabled: NavigationPage[] = [
-    'today', 'dashboard', 'calendar', 'todo', 'projects', 'tables', 'pinboard', 'tools', 'terminal', 'database', 'http', 'rss',
+    'today', 'dashboard', 'calendar', 'todo', 'projects', 'tables', 'pinboard', 'tools', 'terminal', 'database', 'http', 'rss', 'services',
   ];
   assert.deepEqual(visibleWorkspaceTabs(allEnabled, []), [...workspaceTabs]);
 

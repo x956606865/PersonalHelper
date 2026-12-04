@@ -1,4 +1,4 @@
-import { tunnelLaunch } from '../contracts/service-tunnel';
+import { serviceTunnelSchema, tunnelLaunch } from '../contracts/service-tunnel';
 import { z } from 'zod';
 import { success, taskIdSchema, validate } from '../contracts/result';
 import type { Result, TaskError } from '../contracts/result';
@@ -43,10 +43,15 @@ export class ServiceStore {
       const list = groups.get(action.service_id) ?? []; list.push({ id: action.id, name: action.name, command: action.command });
       groups.set(action.service_id, list);
     }
-    return rows.map(row => serviceDefinitionSchema.parse({ id: row.id, projectId: row.project_id, ...(row.linked_project_id ? { linkedProjectId: row.linked_project_id } : {}), ...(row.tunnel_json ? { tunnel: JSON.parse(row.tunnel_json) } : {}), name: row.name, kind: row.kind, autoStart: Boolean(row.auto_start),
-      startCommand: row.start_command, stopCommand: row.stop_command, statusCommand: row.status_command, directory: row.directory,
-      ports: JSON.parse(row.ports_json), environment: JSON.parse(row.env_json), actions: groups.get(row.id) ?? [],
-      position: row.position, revision: row.revision }));
+    return rows.map(row => {
+      const tunnel = row.tunnel_json ? serviceTunnelSchema.parse(JSON.parse(row.tunnel_json)) : undefined;
+      return serviceDefinitionSchema.parse({ id: row.id, projectId: row.project_id, ...(row.linked_project_id ? {linkedProjectId: row.linked_project_id} : {}), ...(tunnel ? {tunnel} : {}),
+        name: row.name, kind: row.kind, autoStart: Boolean(row.auto_start),
+        startCommand: tunnel ? tunnelLaunch(tunnel).startCommand : row.start_command,
+        stopCommand: row.stop_command, statusCommand: row.status_command, directory: row.directory,
+        ports: JSON.parse(row.ports_json), environment: JSON.parse(row.env_json), actions: groups.get(row.id) ?? [],
+        position: row.position, revision: row.revision });
+    });
   }
 
   private find(id: string, expectedRevision?: number): Result<ServiceDefinition> {

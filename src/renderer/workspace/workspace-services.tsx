@@ -18,12 +18,12 @@ export function WorkspaceServices({ workspace }: { workspace: ResolvedWorkspace 
   return <ServicesDirectory projects={workspace.projects} primaryProjectId={workspace.primaryProject.id} title={workspace.name + ' · 本地服务'} />;
 }
 
-export function ServicesDirectory({ projects, primaryProjectId, title, global = false }: {
-  projects: ResolvedWorkspace['projects']; primaryProjectId: string | null; title: string; global?: boolean;
+export function ServicesDirectory({ projects, primaryProjectId, title, global = false, background = global }: {
+  projects: ResolvedWorkspace['projects']; primaryProjectId: string | null; title: string; global?: boolean; background?: boolean;
 }) {
   const isGroup = !global && projects.length > 1;
-  const projectIdsSet = useMemo(() => new Set<string | null>(global ? [null] : projects.map(p => p.id)), [global, projects]);
-  const projectIdsKey = global ? 'background' : projects.map(p => p.id).join(',');
+  const projectIdsSet = useMemo(() => new Set<string | null>(background ? [null] : projects.map(p => p.id)), [background, projects]);
+  const projectIdsKey = background ? 'background:' + projects.map(p => p.id).join(',') : projects.map(p => p.id).join(',');
   const projectNameById = useMemo(
     () => new Map(projects.map((p) => [p.id, p.name])),
     [projects],
@@ -105,8 +105,12 @@ export function ServicesDirectory({ projects, primaryProjectId, title, global = 
   }, [projectIdsKey]);
 
   const visibleEntries = useMemo(
-    () => (defsState.data ?? []).filter(def => !subprojectFilter || def.projectId === subprojectFilter),
-    [defsState.data, subprojectFilter],
+    () => (defsState.data ?? []).filter(def => {
+      if (global) return true;
+      const owner = background ? def.linkedProjectId : def.projectId;
+      return owner && projectNameById.has(owner) && (!subprojectFilter || owner === subprojectFilter);
+    }),
+    [defsState.data, global, background, projectNameById, subprojectFilter],
   );
   const currentEntry =
     visibleEntries.find((entry) => entry.id === selectedServiceId) ?? visibleEntries[0];
@@ -152,7 +156,7 @@ export function ServicesDirectory({ projects, primaryProjectId, title, global = 
             {visibleEntries.map(d => {
               const rt = runtimeMap.get(d.id);
               const st = rt ? serviceStatus(rt) : { tone: '', text: '…' };
-              const association = global ? d.linkedProjectId : isGroup ? d.projectId : null;
+              const association = global || isGroup ? (background ? d.linkedProjectId : d.projectId) : null;
               const projectLabel = association ? projectNameById.get(association) ?? '已归档项目' : undefined;
               return (
                 <button
@@ -190,7 +194,7 @@ export function ServicesDirectory({ projects, primaryProjectId, title, global = 
             {defsState.data && !currentEntry && (
               <div className="empty card">
                 <Icon name="server" size={40} />
-                <p>{global ? '还没有后台服务' : '当前范围还没有服务'}</p>
+                <p>{background ? '还没有后台服务' : '当前范围还没有服务'}</p>
                 <button type="button" className="btn btn-sm btn-primary" onClick={() => setEditing('new')}>
                   <Icon name="plus" size={14} />
                   新建服务
@@ -216,7 +220,8 @@ export function ServicesDirectory({ projects, primaryProjectId, title, global = 
 
         {editing && (
           <ServiceDialog
-            projectId={editing === 'new' ? effectiveCreateProjectId : editing.projectId}
+            projectId={editing === 'new' ? (background ? null : effectiveCreateProjectId) : editing.projectId}
+            defaultLinkedProjectId={background && !global ? effectiveCreateProjectId : null}
             projects={projects}
             def={editing === 'new' ? undefined : editing}
             running={

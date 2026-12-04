@@ -471,7 +471,7 @@ const quit = new QuitCoordinator({
     const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
     return response === 0;
   },
-  setQuitting: quitting => { servicesHost?.runner.setQuitting(quitting); terminals?.setQuitting(quitting); },
+  setQuitting: quitting => { servicesHost?.setQuitting(quitting); terminals?.setQuitting(quitting); },
   stopAll: async deadlineMs => {
     if (terminals) await terminalWorkspace?.save(terminals).catch(error => console.error('Saving terminal layout failed:', error));
     await Promise.all([servicesHost?.runner.stopAll(deadlineMs),transferJobs.clear(),terminals?.stopAll()]);
@@ -940,6 +940,11 @@ if (!app.requestSingleInstanceLock()) {
     });
     const trusted = (window: BrowserWindow) => !window.isDestroyed() && window.webContents.getURL() === trustedURL;
     servicesHost = new ServicesHost({
+      notifyFailure: (name, body) => {
+        const focused = BrowserWindow.getFocusedWindow();
+        if (focused && (windows.get(focused) === 'driver' || windows.get(focused) === 'observer')) return;
+        if (Notification.isSupported()) new Notification({ title: '后台服务 · ' + name, body }).show();
+      },
       request: (operation, input) => core!.request(operation, input),
       isWindowAlive: id => !closing && Boolean(findWindow(id)),
       anyWindowVisible: () => [...windows.keys()].some(window => windows.get(window) !== 'shelf' && !window.isDestroyed() && window.isVisible() && !window.isMinimized()),
