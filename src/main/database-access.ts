@@ -12,7 +12,7 @@ import {defaultMcpCredentialId,type McpCredential,tableKey,type McpConnectionSta
 import {runDatabaseScript,scriptSnapshot} from './database-access-script';
 import {listenReadonlyPostgres,type ClientSessions} from './database-access-wire';
 import type {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
-import {listenDatabaseMcp,registerDatabaseTools,type McpDirectory,type RecoverableGrant,type AccessTools,type SharedDatabase} from './database-access-mcp';
+import {listenDatabaseMcp,registerDatabaseTools,type McpDirectory,type RecoverableGrant,type AccessTools,type SharedDatabase,type SandboxMcpTools} from './database-access-mcp';
 import {grantAccessTables,removeAccessRole,verifyColumnPrivileges,roleName,roleApplication} from './database-access-role';
 import {compileAccessSelect} from './database-access-select';
 import {accessCatalog,psqlCatalogQuery} from './database-access-catalog';
@@ -106,8 +106,12 @@ export class DatabaseAccess {
   private endpoints(){return [...this.mcp.values(),...this.manual.values()];}
   private grantEndpoint(id:string){return this.manual.get(id)??[...this.mcp.values()].find(ep=>ep.leases.has(id));}
   private store:AccessStore;
+  private sandboxToolsFactory?:(owner:()=>number,check:()=>void,visibleProfiles:(credential:McpCredential)=>string[]|Promise<string[]>,permits:(credential:McpCredential,id:string)=>boolean,scope?:string)=>SandboxMcpTools;
   constructor(private file:string,private open:(owner:number,profile:string,session:string)=>Promise<AccessTarget>,private changed:(requestOwner?:number,requestId?:string)=>void,private metadata:(id:string)=>Promise<SharedDatabase>,private projectDirectory?:(id:string)=>Promise<string|undefined>, grantsChanged?:()=>void){
     this.store=new AccessStore(file,grantsChanged);
+  }
+  setSandboxTools(factory:(owner:()=>number,check:()=>void,visibleProfiles:(credential:McpCredential)=>string[]|Promise<string[]>,permits:(credential:McpCredential,id:string)=>boolean,scope?:string)=>SandboxMcpTools){
+    this.sandboxToolsFactory=factory;
   }
   grantTableRows(){return this.store.list();}
   grantTableStats(){return this.store.grantTableStats();}
@@ -311,6 +315,7 @@ export class DatabaseAccess {
           if(!visible.includes(connectionId))throw new Error('此数据库不在该客户端可申请的范围内。');
           return this.openTools(owner(),connectionId,scope);
         },
+        ...(this.sandboxToolsFactory ? {sandboxes:this.sandboxToolsFactory(owner,check,visibleProfiles,permits,scope)} : {}),
     };
   }
   registerProject(server:McpServer,owner:()=>number,projectId:string,name:string,profiles:()=>Promise<string[]>,allowed:string[]|undefined,check:()=>void){

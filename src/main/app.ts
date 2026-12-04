@@ -1382,6 +1382,7 @@ if (!app.requestSingleInstanceLock()) {
       return userShell ? readLoginEnvironment(userShell, process.env) : Promise.resolve(shellEnvironment(process.env, process.env.SHELL ?? '/bin/sh'));
     })();
     const dockerHost = new DockerHost({ environment: loginEnvironment });
+    database.setDockerEnvironment(loginEnvironment);
     // DASH-R11—R13: port listeners, Homebrew services and the user's own commands.
     const localToolsHost = new LocalToolsHost({ environment: loginEnvironment, shell: () => resolveUserShell(), home: () => app.getPath('home'),
       projectDirectory: projectId => projectDirectoryHost!.startingPoint(projectId) });

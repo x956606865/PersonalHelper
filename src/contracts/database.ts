@@ -1,4 +1,5 @@
 import {accessActions,type AccessReply} from './database-access';
+import {sandboxActions,type SandboxReply} from './database-sandbox';
 import {z} from 'zod';
 import {sshHostSchema} from './ssh';
 import {taskIdSchema} from './result';
@@ -6,6 +7,7 @@ import {taskIdSchema} from './result';
 const text=z.string().min(1).max(256).refine(value=>!value.includes('\0'));
 export const databaseProfile=z.object({
   projectId:taskIdSchema.optional(),
+  managedSandboxId:z.uuid().optional(),
   id:z.uuid(),name:text,host:z.string().max(255).regex(/^[a-zA-Z0-9_.:-]+$/),port:z.number().int().min(1).max(65535),
   database:text,user:text,schema:text.optional(),aiReadonlyAccount:z.boolean().optional(),tls:z.union([z.boolean(),z.enum(['allow','prefer','require','verify-ca'])]),ssh:sshHostSchema.optional(),
 });
@@ -26,6 +28,7 @@ const sqlRun={session:z.uuid(),run:z.uuid(),sql:z.string().max(262144).refine(va
 export const dbRequest=z.discriminatedUnion('kind',[
   z.object({kind:z.literal('list')}),
   z.object({kind:z.literal('agentAccess'),operation:accessActions}),
+  z.object({kind:z.literal('sandbox'),operation:sandboxActions}),
   z.object({kind:z.literal('exportCsv'),name:z.string().max(80),columns:z.array(z.string()),rows:z.array(z.array(z.string().nullable())).max(500)}),
   z.object({kind:z.literal('exportFullCsv'),...sqlRun,name:z.string().max(80)}),
   z.object({kind:z.enum(['save','test']),profile:databaseProfile,password:secret}),
@@ -73,7 +76,7 @@ export type StatementOrder='total'|'mean'|'calls';
 export interface StatementStat {role:string;sql:string|null;calls:string;total:number;mean:number}
 export interface PlanStep {depth:number;type:string;relation?:string;schema?:string;index?:string;rows?:number}
 export interface SqlHistoryEntry {id:number;sql:string;started:number;elapsed:number;status:'success'|'failed'|'cancelled'}
-export type DbReply = AccessReply
+export type DbReply = AccessReply | SandboxReply
   | {kind:'csvExport';saved:boolean}
   | {kind:'fullCsv';rows:number;historyWarning?:string}
   | {kind:'sqlHistory';entries:SqlHistoryEntry[];more:boolean}

@@ -3,6 +3,8 @@ import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import {z} from 'zod';
 import {accessTable,updateScope,requestedTable,type RequestedTable,updateFields,type UpdateFields,type AccessTable,type AccessParam,type McpCredential} from '../contracts/database-access';
+import {sliceManifestV1,type SliceManifestV1} from '../contracts/database-slice';
+import {sandboxSnapshotName} from '../contracts/database-sandbox';
 
 export interface AccessTools {
   account?:string;
@@ -30,12 +32,21 @@ export interface SharedDatabase {
 export interface RecoverableGrant {
   id:string;connectionId:string;name:string;projectName?:string;database:string;purpose:string;expires:number;created:number;
 }
+export interface SandboxMcpTools {
+  listSandboxes(credential:McpCredential,filter:{projectId?:string;sourceConnectionId?:string}):Promise<unknown>;
+  getSandboxSlices(credential:McpCredential,sandboxId:string):Promise<unknown>;
+  submitSlicePlan(credential:McpCredential,manifest:SliceManifestV1):Promise<unknown>;
+  slicePlanStatus(credential:McpCredential,planId:string,waitSeconds:number,signal:AbortSignal):Promise<unknown>;
+  getSandboxConnection(credential:McpCredential,sandboxId:string):Promise<unknown>;
+  manageSandboxSnapshot(credential:McpCredential,input:{sandboxId:string;action:'list'|'create'|'restore'|'delete';name?:string}):Promise<unknown>;
+}
 export interface McpDirectory {
   authenticate(token:string):McpCredential|undefined;
   list(credential:McpCredential):Promise<SharedDatabase[]>;
   recoverableGrants(credential:McpCredential,status:'active'|'pending'):RecoverableGrant[];
   resolve(credential:McpCredential,connectionId?:string,id?:string):Promise<AccessTools>;
   task(credential:McpCredential,id:string):AccessTools;
+  sandboxes?:SandboxMcpTools;
 }
 export function registerDatabaseTools(server:McpServer,directory:Omit<McpDirectory,'authenticate'>,credential:McpCredential){
   const connectionId=z.uuid().optional().describe('ID from list_connections. Required for a new task when multiple connections are available. An existing task stays bound to its original database.');
@@ -117,6 +128,27 @@ export function registerDatabaseTools(server:McpServer,directory:Omit<McpDirecto
   server.registerTool('read_rows',{description:'Read up to 50 rows of an approved table, optionally matching a column value as text. Use the returned queryRef and 1-based row to cite findings. For a follow-up about the original result, use read_query_result.',
     inputSchema:taskInput({table:accessTable,limit:z.number().int().min(1).max(50).default(25),
       filter:z.object({column:accessTable.shape.name,value:z.string().max(4096)}).strict().optional()})},async({id,table,limit,filter})=>content(await directory.task(credential,id).read(id,table,limit,filter)));
+  if(directory.sandboxes){
+    const sb=directory.sandboxes;
+    server.registerTool('list_local_sandboxes',{description:'List managed local Docker PostgreSQL reproduction/dev sandboxes visible to this credential, including container state, port, image and registered connection ID.',
+      inputSchema:{projectId:z.uuid().optional(),sourceConnectionId:z.uuid().optional()}},
+      async(filter)=>content(await sb.listSandboxes(credential,filter)));
+    server.registerTool('get_sandbox_slices',{description:'Inspect previously imported slice manifests and per-table row counts for a local Docker PG sandbox before deciding what incremental data to augment.',
+      inputSchema:{sandboxId:z.uuid()}},
+      async({sandboxId})=>content(await sb.getSandboxSlices(credential,sandboxId)));
+    server.registerTool('submit_slice_plan',{description:'Submit a declarative Slice Manifest v1 to bootstrap a new local Docker PG dev environment or augment an existing sandbox with bug-reproduction data from a read-only source database. Waits for human plan-level approval in ReiPanel; follow up with slice_plan_status.',
+      inputSchema:{manifest:sliceManifestV1}},
+      async({manifest})=>content(await sb.submitSlicePlan(credential,manifest)));
+    server.registerTool('slice_plan_status',{description:'Check approval and execution status for a submitted data slice plan. Pass waitSeconds (up to 45) to long-poll while pending or running.',
+      inputSchema:{planId:z.uuid(),waitSeconds:z.number().int().min(0).max(45).default(0)}},
+      async({planId,waitSeconds},{signal})=>content(await sb.slicePlanStatus(credential,planId,waitSeconds,signal)));
+    server.registerTool('get_sandbox_connection',{description:'Get the local loopback PostgreSQL connection details and registered ReiPanel connectionId for a managed local Docker PG sandbox.',
+      inputSchema:{sandboxId:z.uuid()}},
+      async({sandboxId})=>content(await sb.getSandboxConnection(credential,sandboxId)));
+    server.registerTool('manage_sandbox_snapshot',{description:'List, create, restore or delete lightweight same-instance PostgreSQL template snapshots on a managed local Docker PG sandbox for fast reset between bug reproductions.',
+      inputSchema:{sandboxId:z.uuid(),action:z.enum(['list','create','restore','delete']),name:sandboxSnapshotName.optional()}},
+      async(input)=>content(await sb.manageSandboxSnapshot(credential,input)));
+  }
 }
 export async function listenDatabaseMcp(directory:McpDirectory,port?:number){
   const http=createServer(async(req,res)=>{

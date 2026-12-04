@@ -1,7 +1,7 @@
 import {spawn,type ChildProcess} from 'node:child_process';
 import {createHash,randomUUID} from 'node:crypto';
 import {existsSync} from 'node:fs';
-import {mkdir,readdir,readFile} from 'node:fs/promises';
+import {mkdir,readdir,readFile,unlink} from 'node:fs/promises';
 import {isIP,Socket} from 'node:net';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -14,6 +14,8 @@ import {databaseSpace} from './database-space';
 import {statementStats,StatementObservation} from './database-statement-stats';
 import {DatabaseSchemaCache} from './database-schema';
 import {DatabaseAccess} from './database-access';
+import {DatabaseSandboxManager,parsePgMajorVersion,sslModeFromProfile} from './database-sandbox';
+import {createLocalPgClient,DatabaseSliceCoordinator} from './database-slice-coordinator';
 import type {ProjectAgentDirectory} from '../contracts/project-agent';
 import {DatabaseHistory} from './database-history';
 import {DatabaseSql} from './database-sql';
@@ -76,6 +78,8 @@ export class DatabaseHost {
   private passwords:SshPasswords;
   private history:DatabaseHistory;
   private access:DatabaseAccess;
+  private sandbox:DatabaseSandboxManager;
+  private slices:DatabaseSliceCoordinator;
   constructor(private root:string,private disconnected:(owner:number,session:string)=>void,
     private authorizeSshFiles:(owner:number,host:SshHost)=>Promise<void>,
     private storeSshKeys:(owner:number,host:SshHost)=>Promise<SshHost>, accessChanged:(owner?:number,requestId?:string)=>void, projectName:(id:string)=>Promise<string>, projectDirectory?:(id:string)=>Promise<string|undefined>,grantsChanged?:()=>void) {
@@ -94,15 +98,173 @@ export class DatabaseHost {
     this.directory=join(root,'database-connections');
     this.history=new DatabaseHistory(join(root,'database-history.sqlite'));
     this.passwords=new SshPasswords(join(root,'ssh-credentials'));
+    this.sandbox=new DatabaseSandboxManager(root,{
+      loadProfile:async id=>{const p=await this.load(id);return p?databaseProfile.parse(p):undefined;},
+      inspectSourceVersion:async(owner,profileId)=>{
+        const tempSession=randomUUID();
+        try {
+          const profile=await this.load(profileId);if(!profile)throw new Error('源数据库连接不存在或已被删除。');
+          const pwd=await this.password(profile);
+          await this.open(owner,tempSession,async()=>({profile,password:pwd}),true);
+          const s=this.sessions.get(tempSession);
+          if(!s?.client)throw new Error('无法连接到源数据库。');
+          const ver=await s.client.query<{server_version_num:string}>('SHOW server_version_num');
+          return {pgMajor:parsePgMajorVersion(ver.rows[0]?.server_version_num ?? '160000'),database:profile.database};
+        } finally {
+          this.close(tempSession);
+        }
+      },
+      openSourceTunnel:async(owner,profileId)=>{
+        const profile=await this.load(profileId);if(!profile)throw new Error('源数据库连接不存在或已被删除。');
+        const password=await this.password(profile);
+        const sslMode=sslModeFromProfile(profile.tls);
+        if(!profile.ssh){
+          return {upstream:{kind:'tcp',host:profile.host,port:profile.port},user:profile.user,database:profile.database,password,sslMode,close(){}};
+        }
+        await this.authorizeSshFiles(owner,profile.ssh);
+        const ssh=new SshConnection(profile.ssh,integrationHook());
+        const jump=profile.ssh.jump;
+        await ssh.prepareJump(jump?.auth?.method==='password'?await this.passwords.load(jump,jump.auth.credential):undefined);
+        const forward=ssh.databaseForward(profile.host,profile.port);
+        const auth=profile.ssh.auth;
+        const pass=auth?.method==='password'?await this.passwords.load(profile.ssh,auth.credential):undefined;
+        const askpass=pass?await ssh.passwordEnvironment(pass):undefined;
+        const child=spawn('/usr/bin/ssh',forward.args,{env:{...process.env,...askpass},stdio:['ignore','ignore','pipe']});
+        let diagnostic='';
+        child.stderr?.on('data',d=>{diagnostic=(diagnostic+String(d)).slice(-800);});
+        if(child.pid)ssh.bindPasswordProcess(child.pid);
+        const deadline=Date.now()+12000;
+        while(!existsSync(forward.socket)){
+          if(Date.now()>deadline){
+            child.kill();ssh.close();
+            throw new Error('SSH 隧道未连接。'+(diagnostic.trim()||'请检查 SSH 主机及已信任的主机密钥。'));
+          }
+          await delay(50);
+        }
+        return {
+          upstream:{kind:'unix',socketPath:forward.socket},
+          user:profile.user,database:profile.database,password,sslMode,
+          close(){child.kill();ssh.close();},
+        };
+      },
+      saveManagedProfile:async(profile,pwd)=>{
+        const secret=await encryptDatabasePassword(pwd);
+        const sessionPasswordId=secret?undefined:randomUUID();
+        await mkdir(this.directory,{mode:0o700,recursive:true});
+        await writeJsonFile(this.file(profile.id),{...profile,secret,sessionPasswordId});
+        if(sessionPasswordId)this.sessionPasswords.set(sessionPasswordId,pwd);
+      },
+      deleteManagedProfile:async profileId=>{
+        const old=await this.load(profileId);
+        if(old?.sessionPasswordId)this.sessionPasswords.delete(old.sessionPasswordId);
+        await unlink(this.file(profileId)).catch(err=>{if((err as NodeJS.ErrnoException).code!=='ENOENT')throw err;});
+        await this.access.profileChanged(profileId);
+      },
+    });
+    this.slices=new DatabaseSliceCoordinator(root,{
+      listSandboxes:async()=>{
+        const res=await this.sandbox.list();
+        return res.kind==='sandboxes'?res.sandboxes:[];
+      },
+      getSourceName:async profileId=>(await this.load(profileId))?.name,
+      ensureSandboxReady:(owner,manifest,driftResolution)=>this.sandbox.ensureSandboxReady(owner,manifest,driftResolution),
+      openSourceClient:async(owner,profileId)=>{
+        const tempSession=randomUUID();
+        const profile=await this.load(profileId);if(!profile)throw new Error('源数据库连接不存在或已被删除。');
+        const pwd=await this.password(profile);
+        await this.open(owner,tempSession,async()=>({profile,password:pwd}),true);
+        const s=this.sessions.get(tempSession);
+        if(!s?.client)throw new Error('无法连接到源数据库。');
+        return {client:s.client,close:async()=>{this.close(tempSession);}};
+      },
+      openLocalClient:async sandbox=>{
+        const pwd=await this.sandbox.getLocalPassword(sandbox.id);
+        if(!pwd)throw new Error('未找到本地复现库的访问凭据。');
+        return createLocalPgClient(sandbox,pwd)();
+      },
+      onChanged:owner=>accessChanged(owner,undefined),
+    });
+    this.access.setSandboxTools((owner,check,visibleProfiles,permits,scope)=>({
+      listSandboxes:async(credential,filter)=>{
+        check();
+        const visible=new Set(await visibleProfiles(credential));
+        const res=await this.sandbox.list();
+        if(res.kind!=='sandboxes')return {dockerState:'unavailable',sandboxes:[]};
+        const sandboxes=res.sandboxes.filter(s=>
+          (visible.has(s.sourceProfileId) || visible.has(s.registeredProfileId) || (scope && s.projectId===scope)) &&
+          (!filter.projectId || s.projectId===filter.projectId) &&
+          (!filter.sourceConnectionId || s.sourceProfileId===filter.sourceConnectionId)
+        ).map(s=>({
+          id:s.id,name:s.name,sourceConnectionId:s.sourceProfileId,sourceName:s.sourceName,
+          projectId:s.projectId,registeredConnectionId:s.registeredProfileId,
+          image:s.image,pgMajor:s.pgMajor,port:s.port,database:s.database,
+          runtimeState:s.runtimeState,lastSchemaSyncAt:s.lastSchemaSyncAt,snapshots:s.snapshots,
+        }));
+        return {dockerState:res.dockerState,dockerMessage:res.dockerMessage,sandboxes};
+      },
+      getSandboxSlices:async(credential,sandboxId)=>{
+        check();
+        const visible=new Set(await visibleProfiles(credential));
+        const res=await this.sandbox.list();
+        const target=res.kind==='sandboxes'?res.sandboxes.find(s=>s.id===sandboxId):undefined;
+        if(!target || (!visible.has(target.sourceProfileId) && !visible.has(target.registeredProfileId) && (!scope || target.projectId!==scope)))
+          throw new Error('未找到该本地复现库或无访问权限。');
+        return {sandboxId,slices:await this.slices.listHistory(sandboxId)};
+      },
+      submitSlicePlan:async(credential,manifest)=>{
+        check();
+        const visible=await visibleProfiles(credential);
+        if(!visible.includes(manifest.sourceConnectionId) || !permits(credential,manifest.sourceConnectionId))
+          throw new Error('源数据库不在当前 MCP 凭证可访问范围内。');
+        const view=await this.slices.submitPlan(owner(),manifest,credential.id);
+        return {planId:view.id,status:view.status,sourceName:view.sourceName,targetSandboxName:view.targetSandboxName,driftIssues:view.driftIssues};
+      },
+      slicePlanStatus:async(_credential,planId,waitSeconds,signal)=>{
+        check();
+        return this.slices.waitStatus(planId,waitSeconds,signal);
+      },
+      getSandboxConnection:async(credential,sandboxId)=>{
+        check();
+        const visible=new Set(await visibleProfiles(credential));
+        const res=await this.sandbox.list();
+        const target=res.kind==='sandboxes'?res.sandboxes.find(s=>s.id===sandboxId):undefined;
+        if(!target || (!visible.has(target.sourceProfileId) && !visible.has(target.registeredProfileId) && (!scope || target.projectId!==scope)))
+          throw new Error('未找到该本地复现库或无访问权限。');
+        return {
+          sandboxId:target.id,connectionId:target.registeredProfileId,connectionName:target.name,
+          host:'127.0.0.1',port:target.port,database:target.database,user:target.user,
+          url:target.connectionUrl,runtimeState:target.runtimeState,
+        };
+      },
+      manageSandboxSnapshot:async(credential,input)=>{
+        check();
+        const visible=new Set(await visibleProfiles(credential));
+        const res=await this.sandbox.list();
+        const target=res.kind==='sandboxes'?res.sandboxes.find(s=>s.id===input.sandboxId):undefined;
+        if(!target || (!visible.has(target.sourceProfileId) && !visible.has(target.registeredProfileId) && (!scope || target.projectId!==scope)))
+          throw new Error('未找到该本地复现库或无访问权限。');
+        if(input.action==='list')return {sandboxId:target.id,snapshots:target.snapshots};
+        if(!input.name)throw new Error('执行 create / restore / delete 快照操作时必须提供快照名称 name。');
+        const actionMap={create:'createSnapshot',restore:'restoreSnapshot',delete:'deleteSnapshot'} as const;
+        const updated=await this.sandbox.request(owner(),{action:actionMap[input.action],id:target.id,name:input.name});
+        const next=updated.kind==='sandboxes'?updated.sandboxes.find(s=>s.id===target.id):undefined;
+        return {sandboxId:target.id,action:input.action,name:input.name,snapshots:next?.snapshots??[]};
+      },
+    }));
   }
+  setDockerEnvironment(environment:()=>Promise<NodeJS.ProcessEnv>){this.sandbox.setEnvironment(environment);}
   grantTableRows(){return this.access.grantTableRows();}
   grantTableStats(){return this.access.grantTableStats();}
-  pendingApprovals(){return this.access.pendingApprovals();}
+  pendingApprovals(){return [...this.access.pendingApprovals(),...this.slices.pendingApprovals()];}
   private async password(profile?:Stored):Promise<string> {
     if(profile?.sessionPasswordId){
       const value=this.sessionPasswords.get(profile.sessionPasswordId);
       if(value!==undefined)return value;
-      throw new Error(databaseSessionPasswordRequired);
+      if(!profile.managedSandboxId)throw new Error(databaseSessionPasswordRequired);
+    }
+    if(profile?.managedSandboxId && !profile.secret){
+      const fallback=await this.sandbox.getLocalPassword(profile.managedSandboxId);
+      if(fallback!==undefined)return fallback;
     }
     if(!profile?.secret)return '';
     const bytes=Buffer.from(profile.secret,'base64');
@@ -237,6 +399,25 @@ export class DatabaseHost {
   async request(owner:number,input:DbRequest):Promise<DbReply>{
     const req=dbRequest.parse(input);
     if(req.kind==='agentAccess')return this.access.request(owner,req.operation);
+    if(req.kind==='sandbox'){
+      const op=req.operation;
+      if(op.action==='list')return this.sandbox.list(this.slices.listPlans());
+      if(op.action==='sliceHistory')return {kind:'sandboxSliceHistory',sandboxId:op.sandboxId,entries:await this.slices.listHistory(op.sandboxId)};
+      if(op.action==='submitPlan'){
+        await this.slices.submitPlan(owner,op.manifest);
+        return this.sandbox.list(this.slices.listPlans());
+      }
+      if(op.action==='approvePlan'){
+        await this.slices.approvePlan(owner,op.planId,op.driftResolution);
+        return this.sandbox.list(this.slices.listPlans());
+      }
+      if(op.action==='denyPlan'){
+        this.slices.denyPlan(op.planId,op.reason);
+        return this.sandbox.list(this.slices.listPlans());
+      }
+      const reply=await this.sandbox.request(owner,op);
+      return reply.kind==='sandboxes'?{...reply,plans:this.slices.listPlans()}:reply;
+    }
     if(req.kind==='list')return this.list();
     if(req.kind==='exportCsv')return {kind:'csvExport',saved:await exportResultCsv(BrowserWindow.fromId(owner)!,req)};
     if(req.kind==='save'||req.kind==='test'){
