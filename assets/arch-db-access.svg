@@ -1,0 +1,157 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 520" role="img" aria-labelledby="title desc">
+  <title id="title">AI 申请数据库访问：权限审批与代理审计流</title>
+  <desc id="desc">展示外部 Code Agent 通过 ReiPanel 项目 MCP 发起数据库访问申请、经人工审批签发受限临时角色、通过本地受控代理执行只读查询与逐条确认更新、并自动记录审计日志与撤销清理的完整数据流。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#7c6e75"/>
+    </marker>
+    <marker id="arrow-pink" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#b9265c"/>
+    </marker>
+    <filter id="card-shadow" x="-4%" y="-6%" width="108%" height="116%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#262429" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+
+  <style>
+    .bg { fill: #fbfaf8; }
+    .lane { fill: #ffffff; stroke: #dfdcd7; stroke-width: 1.25; }
+    .lane-core { fill: #fff8fa; stroke: #e6c6d2; stroke-width: 1.5; }
+    .lane-db { fill: #f7f9f8; stroke: #d4dfd9; stroke-width: 1.25; }
+    .card { fill: #ffffff; stroke: #e2dce0; stroke-width: 1.25; filter: url(#card-shadow); }
+    .card-pink { fill: #fff3f7; stroke: #dca6ba; stroke-width: 1.25; filter: url(#card-shadow); }
+    .card-dark { fill: #262429; stroke: #262429; stroke-width: 1.25; filter: url(#card-shadow); }
+    .badge { fill: #f3e4ea; }
+    .badge-dark { fill: #3f3b44; }
+    .badge-green { fill: #e3f1ea; }
+    .font-sans { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
+    .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .lane-title { font-size: 13px; font-weight: 700; fill: #66616a; letter-spacing: 0.04em; }
+    .lane-title-pink { font-size: 13px; font-weight: 700; fill: #9c2451; letter-spacing: 0.04em; }
+    .lane-title-green { font-size: 13px; font-weight: 700; fill: #2c6248; letter-spacing: 0.04em; }
+    .card-title { font-size: 15px; font-weight: 700; fill: #262429; }
+    .card-title-inv { font-size: 15px; font-weight: 700; fill: #ffffff; }
+    .card-sub { font-size: 12.5px; fill: #5f5963; }
+    .card-sub-inv { font-size: 12.5px; fill: #d7d2db; }
+    .code { font-size: 11.5px; fill: #9c2451; font-weight: 600; }
+    .code-inv { font-size: 11.5px; fill: #f7b8cf; font-weight: 600; }
+    .pill-text { font-size: 11px; font-weight: 650; fill: #9c2451; }
+    .pill-text-green { font-size: 11px; font-weight: 650; fill: #265c42; }
+    .edge { fill: none; stroke: #7c6e75; stroke-width: 1.75; }
+    .edge-pink { fill: none; stroke: #b9265c; stroke-width: 2; }
+    .edge-dash { fill: none; stroke: #8d848b; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .edge-label { font-size: 11.5px; font-weight: 600; fill: #5f5963; }
+    .edge-label-pink { font-size: 11.5px; font-weight: 650; fill: #9c2451; }
+    .step-num { font-size: 11px; font-weight: 700; fill: #ffffff; }
+  </style>
+
+  <rect class="bg" width="1120" height="520" rx="20"/>
+
+  <!-- Swimlanes -->
+  <rect class="lane" x="24" y="24" width="236" height="472" rx="16"/>
+  <text class="font-sans lane-title" x="44" y="54">外部 CODE AGENT</text>
+  <text class="font-sans card-sub" x="44" y="74">Claude Code / Cursor / Codex</text>
+
+  <rect class="lane-core" x="284" y="24" width="552" height="472" rx="16"/>
+  <text class="font-sans lane-title-pink" x="306" y="54">REIPANEL 本地安全网关（MACOS）</text>
+  <text class="font-sans card-sub" x="306" y="74">项目共享 MCP · 人工审批 · 临时角色签发 · 代理审计</text>
+
+  <rect class="lane-db" x="860" y="24" width="236" height="472" rx="16"/>
+  <text class="font-sans lane-title-green" x="880" y="54">目标 POSTGRESQL</text>
+  <text class="font-sans card-sub" x="880" y="74">直连或经 SSH 隧道访问</text>
+
+  <!-- Left lane cards -->
+  <rect class="card" x="44" y="102" width="196" height="92" rx="12"/>
+  <circle cx="66" cy="124" r="10" fill="#b9265c"/>
+  <text class="font-sans step-num" x="66" y="128" text-anchor="middle">1</text>
+  <text class="font-sans card-title" x="84" y="129">发起访问申请</text>
+  <text class="font-mono code" x="58" y="152">request_access</text>
+  <text class="font-sans card-sub" x="58" y="172">说明任务用途、表与字段</text>
+
+  <rect class="card" x="44" y="226" width="196" height="98" rx="12"/>
+  <circle cx="66" cy="248" r="10" fill="#262429"/>
+  <text class="font-sans step-num" x="66" y="252" text-anchor="middle">3</text>
+  <text class="font-sans card-title" x="84" y="253">受控查询与脚本</text>
+  <text class="font-mono code" x="58" y="276">query_sql / read_rows</text>
+  <text class="font-sans card-sub" x="58" y="296">仅见授权表与脱敏边界</text>
+  <text class="font-sans card-sub" x="58" y="312">拿不到源库真实密码</text>
+
+  <rect class="card" x="44" y="356" width="196" height="108" rx="12"/>
+  <circle cx="66" cy="378" r="10" fill="#b9265c"/>
+  <text class="font-sans step-num" x="66" y="382" text-anchor="middle">4</text>
+  <text class="font-sans card-title" x="84" y="383">提议数据更新</text>
+  <text class="font-mono code" x="58" y="406">propose_update</text>
+  <text class="font-sans card-sub" x="58" y="426">声明目标行与新值</text>
+  <text class="font-sans card-sub" x="58" y="444">无法绕过审批直接 UPDATE</text>
+
+  <!-- Center lane cards -->
+  <rect class="card-pink" x="308" y="102" width="242" height="118" rx="12"/>
+  <circle cx="330" cy="124" r="10" fill="#b9265c"/>
+  <text class="font-sans step-num" x="330" y="128" text-anchor="middle">2</text>
+  <text class="font-sans card-title" x="348" y="129">人工审批授权范围</text>
+  <text class="font-sans card-sub" x="322" y="152">• 按表与字段粒度勾选可读范围</text>
+  <text class="font-sans card-sub" x="322" y="172">• 设定 15 分钟 / 1 小时有效期</text>
+  <text class="font-sans card-sub" x="322" y="192">• 决定是否允许「提议更新」</text>
+  <rect class="badge" x="322" y="200" width="0" height="0"/>
+
+  <rect class="card" x="574" y="102" width="238" height="118" rx="12"/>
+  <text class="font-sans card-title" x="590" y="129">临时角色与连接签发</text>
+  <text class="font-sans card-sub" x="590" y="152">• 自动创建最小权限临时角色</text>
+  <text class="font-sans card-sub" x="590" y="172">• 或复用已配置的只读账号</text>
+  <text class="font-sans card-sub" x="590" y="192">• 到期 / 手动撤销即回收角色</text>
+
+  <rect class="card-dark" x="308" y="246" width="504" height="84" rx="12"/>
+  <text class="font-sans card-title-inv" x="326" y="274">本地受控代理 &amp; SQL 白名单审计</text>
+  <text class="font-sans card-sub-inv" x="326" y="296">AST 校验只读语句与超时上限；每次查询的 SQL、参数、耗时与结果行数全程留档</text>
+  <text class="font-mono code-inv" x="326" y="316">rei-project MCP  ·  127.0.0.1 Ephemeral Proxy  ·  Audit Trail</text>
+
+  <rect class="card-pink" x="308" y="356" width="504" height="108" rx="12"/>
+  <circle cx="330" cy="378" r="10" fill="#b9265c"/>
+  <text class="font-sans step-num" x="330" y="382" text-anchor="middle">5</text>
+  <text class="font-sans card-title" x="348" y="383">逐条核对原值 → 新值，确认后才执行</text>
+  <text class="font-sans card-sub" x="322" y="406">审批卡先查询目标行当前值，并排展示字段 Diff 与实际执行的 SQL，防止误改多行</text>
+  <rect class="badge" x="322" y="422" width="136" height="24" rx="12"/>
+  <text class="font-sans pill-text" x="390" y="438" text-anchor="middle">原值 vs 新值可视化</text>
+  <rect class="badge" x="468" y="422" width="144" height="24" rx="12"/>
+  <text class="font-sans pill-text" x="540" y="438" text-anchor="middle">单次事务受控落库</text>
+  <rect class="badge" x="622" y="422" width="166" height="24" rx="12"/>
+  <text class="font-sans pill-text" x="705" y="438" text-anchor="middle">拒绝或超时零副作用</text>
+
+  <!-- Right lane cards -->
+  <rect class="card" x="880" y="102" width="196" height="118" rx="12"/>
+  <text class="font-sans card-title" x="896" y="129">短期受限角色</text>
+  <text class="font-sans card-sub" x="896" y="152">仅授予获批表/列</text>
+  <text class="font-sans card-sub" x="896" y="172">SELECT / 指定字段权限</text>
+  <rect class="badge-green" x="896" y="184" width="152" height="24" rx="12"/>
+  <text class="font-sans pill-text-green" x="972" y="200" text-anchor="middle">任务结束自动 DROP</text>
+
+  <rect class="card" x="880" y="246" width="196" height="84" rx="12"/>
+  <text class="font-sans card-title" x="896" y="274">只读事务执行</text>
+  <text class="font-sans card-sub" x="896" y="296">READ ONLY + 超时保护</text>
+  <text class="font-sans card-sub" x="896" y="314">结果流式回传并留档</text>
+
+  <rect class="card" x="880" y="356" width="196" height="108" rx="12"/>
+  <text class="font-sans card-title" x="896" y="383">受控单点写入</text>
+  <text class="font-sans card-sub" x="896" y="406">仅在人工点击「批准」后</text>
+  <text class="font-sans card-sub" x="896" y="424">按主键精确执行更新</text>
+  <rect class="badge-green" x="896" y="434" width="144" height="22" rx="11"/>
+  <text class="font-sans pill-text-green" x="968" y="449" text-anchor="middle">全链路可追溯审计</text>
+
+  <!-- Connectors -->
+  <path class="edge-pink" d="M 240 148 L 304 148" marker-end="url(#arrow-pink)"/>
+  <text class="font-sans edge-label-pink" x="272" y="140" text-anchor="middle">MCP</text>
+
+  <path class="edge" d="M 550 160 L 570 160" marker-end="url(#arrow)"/>
+  <path class="edge" d="M 812 160 L 876 160" marker-end="url(#arrow)"/>
+  <text class="font-sans edge-label" x="844" y="152" text-anchor="middle">DDL</text>
+
+  <path class="edge" d="M 240 278 L 304 278" marker-end="url(#arrow)"/>
+  <path class="edge" d="M 812 288 L 876 288" marker-end="url(#arrow)"/>
+  <text class="font-sans edge-label" x="844" y="280" text-anchor="middle">RO</text>
+
+  <path class="edge-pink" d="M 240 410 L 304 410" marker-end="url(#arrow-pink)"/>
+  <path class="edge-pink" d="M 812 410 L 876 410" marker-end="url(#arrow-pink)"/>
+  <text class="font-sans edge-label-pink" x="844" y="402" text-anchor="middle">批准</text>
+
+  <path class="edge-dash" d="M 693 220 L 693 242" marker-end="url(#arrow)"/>
+</svg>

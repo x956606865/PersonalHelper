@@ -4,20 +4,20 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#fbfaf8">
   <title>Rei 工作台 · 把 AI 接进项目的 macOS 工作台</title>
-  <meta name="description" content="在 Mac 上统一管理 AI 模型、终端和多功能表格。通过项目 MCP 让 Agent 维护文档与接口、按授权查询并逐条确认数据库更新，还能从线上只读库一键切出本地 Docker PG 复现与开发环境。">
-  <link rel="icon" href="./assets/rei.webp"><link rel="stylesheet" href="./style.css?v=db-sandbox-1"><script src="./site.js?v=db-sandbox-1" defer></script>
+  <meta name="description" content="在 Mac 上统一管理 AI 模型、终端和多功能表格。通过项目 MCP 让 Agent 维护文档与接口、按授权查询并逐条确认数据库更新，还能从线上只读库一键切出本地 Docker PG 本地 DB 库。">
+  <link rel="icon" href="./assets/rei.webp"><link rel="stylesheet" href="./style.css?v=arch-diagrams-1"><script src="./site.js?v=arch-diagrams-1" defer></script>
 </head>
 <body>
 <header class="top"><div class="shell top-inner">
   <a class="brand" href="#home"><img src="./assets/rei.webp" width="38" height="38" alt="">Rei 工作台</a>
-  <nav aria-label="主导航"><a href="#features">特色功能</a><a href="#tour">界面导览</a><a class="github" href="https://github.com/x956606865/PersonalHelper">GitHub ↗</a></nav>
+  <nav aria-label="主导航"><a href="#features">特色功能</a><a href="#architecture">设计原理</a><a href="#tour">界面导览</a><a class="github" href="https://github.com/x956606865/PersonalHelper">GitHub ↗</a></nav>
 </div></header>
 <main id="home">
 <section class="shell hero">
   <div class="intro">
     <p class="platform"><span aria-hidden="true"></span> 为 macOS 打造</p>
     <h1>让 AI 加入<br>你的<span>工作台。</span></h1>
-    <p class="lead">任务、文档、接口、终端和表格，都在一处。通过统一的 MCP 入口，让 AI 随代码更新项目资料、按授权查询并逐条确认数据库改动，还能从线上只读库按依赖切片，一键拉起本地 Docker PG 复现与开发环境。</p>
+    <p class="lead">任务、文档、接口、终端和表格，都在一处。通过统一的 MCP 入口，让 AI 随代码更新项目资料、按授权查询并逐条确认数据库改动，还能从线上只读库按依赖切片，一键拉起本地 Docker PG 作为本地 DB 库。</p>
     <div class="actions"><a class="primary download" href="https://github.com/x956606865/PersonalHelper/releases/latest/download/ReiPanel-macOS-arm64.dmg"><span aria-hidden="true">↓</span> 下载 Mac 版</a><a class="tour-link" href="#tour">看实际界面 <span aria-hidden="true">↘</span></a></div>
     <p class="compat">Apple 芯片 · macOS 13 及以上</p>
   </div>
@@ -32,7 +32,51 @@
     <article><p class="step">接入项目</p><h3>给 Agent 一个项目入口</h3><p>在工作台统一管理 AI 提供商，给对话、快速决策和图像生成分别选模型。外部 Agent 共用一个 MCP 入口，按项目启用文档、接口和数据库。注入前可以预览项目规则的改动。</p><a href="#tour" data-show="project-mcp">看项目配置 ↗</a></article>
     <article><p class="step">同步变更</p><h3>让接口带上修改原因</h3><p>比如给订单列表加上分页。Agent 按项目规则更新接口路径、示例和约束，把分页设计和修复记录关联到接口。前端下次查询时，也能看到怎样翻页、为什么改过。</p><a href="#tour" data-show="api-notes">看接口变更记录 ↗</a></article>
     <article><p class="step">核对数据</p><h3>先查数据，改动由你确认</h3><p>Agent 可在已开放的项目连接上按授权只读查询。确实要改订单状态时，再申请指定表和字段的更新权限。你能看到是哪一行、原值和新值，逐条确认后才执行。</p><a href="#tour" data-show="db-review">看一次更新审批 ↗</a></article>
-    <article><p class="step">本地复现</p><h3>从线上只读库，切出本地 Docker PG</h3><p>线上 Bug 无法直接复现、全量导库又太大？外部 Agent 分析代码与工单后提交声明式数据切片，经你一次审批即可克隆结构、向上补齐物理与逻辑外键父记录，并支持增量补数据与秒级快照回滚。</p><a href="#tour" data-show="db-sandbox">看本地复现库 ↗</a></article>
+    <article><p class="step">本地 DB 库</p><h3>从线上只读库，切出本地 Docker PG</h3><p>线上 Bug 无法直接复现、全量导库又太大？外部 Agent 分析代码与工单后提交声明式数据切片，经你一次审批即可克隆结构、向上补齐物理与逻辑外键父记录，并支持增量补数据与秒级快照回滚。</p><a href="#tour" data-show="db-sandbox">看本地 DB 库 ↗</a></article>
+  </div>
+</div></section>
+<section id="architecture" class="architecture"><div class="shell">
+  <div class="arch-intro">
+    <h2>安全边界与数据流，一目了然。</h2>
+    <p class="arch-lead">把 AI 接进数据库不是把密码直接交给模型。Rei 工作台把权限审批、受控代理和本地容器编排留在你的 Mac 上，源库始终处于可控边界内。</p>
+  </div>
+  <div class="arch-list">
+    <article class="arch-card">
+      <div class="arch-head">
+        <div>
+          <p class="arch-kicker">架构设计 01 · AI 数据库访问</p>
+          <h3>先审批范围、再签发临时角色，写操作逐条看 Diff</h3>
+          <p class="arch-desc">外部 Agent 通过项目共享 MCP 发起访问申请；你在本地勾选允许的表、字段与有效期，工作台动态签发最小权限角色并通过本机受控代理执行查询与审计，模型全程拿不到源库真实密码。</p>
+        </div>
+        <button class="arch-enlarge zoom" data-image="arch-db-access" aria-label="放大 AI 申请数据库访问架构图">放大图例 ↗</button>
+      </div>
+      <button class="arch-canvas zoom" data-image="arch-db-access" aria-label="查看 AI 申请数据库访问架构大图">
+        <img src="./assets/arch-db-access.svg" alt="AI 申请数据库访问的权限审批、临时角色签发、代理审计与逐条确认更新流程图">
+      </button>
+      <ul class="arch-points" aria-label="AI 数据库访问核心设计要点">
+        <li><strong>零源库密码暴露</strong><span>动态签发短期最小权限角色或复用只读账号，任务结束自动清理。</span></li>
+        <li><strong>AST 白名单与全量留档</strong><span>所有查询经本地代理校验与超时保护，SQL、参数与结果行数可追溯。</span></li>
+        <li><strong>原值 → 新值逐条审批</strong><span>提议更新时先查出现状并展示字段 Diff，人工点击批准后才精确落库。</span></li>
+      </ul>
+    </article>
+    <article class="arch-card">
+      <div class="arch-head">
+        <div>
+          <p class="arch-kicker">架构设计 02 · 自动构建本地 DB 库</p>
+          <h3>声明式切片、外键自动补齐与秒级模板快照</h3>
+          <p class="arch-desc">Agent 读取代码与表结构后提交 Slice Manifest v1，经你一次审批即可通过本机只读代理克隆全量结构、自动向上补齐物理与逻辑外键父记录，并写入本地托管 Docker PG，随时增量补数据或秒级回滚。</p>
+        </div>
+        <button class="arch-enlarge zoom" data-image="arch-local-db" aria-label="放大自动构建本地 DB 库架构图">放大图例 ↗</button>
+      </div>
+      <button class="arch-canvas zoom" data-image="arch-local-db" aria-label="查看自动构建本地 DB 库数据流大图">
+        <img src="./assets/arch-local-db.svg" alt="自动构建本地 DB 库的声明式切片、只读结构克隆、向上外键补齐、增量补充与模板快照流程图">
+      </button>
+      <ul class="arch-points" aria-label="本地 DB 库核心设计要点">
+        <li><strong>物理 + 逻辑外键自动补齐</strong><span>除了数据库外键，还支持声明代码层逻辑外键并自动向上 BFS 拉齐父记录。</span></li>
+        <li><strong>高延迟友好与硬上限保护</strong><span>单表与单次行数受限、计划持久化可一键重试，克隆结构实时显示进度。</span></li>
+        <li><strong>增量切片与秒级快照还原</strong><span>新 Bug 直接增量补入同一本地库，借助模板库快照一键回到干净基线。</span></li>
+      </ul>
+    </article>
   </div>
 </div></section>
 <section class="tour" id="tour"><div class="shell">
@@ -45,7 +89,7 @@
       <button id="tab-api-notes" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="api-notes">接口变更记录 <span aria-hidden="true">↗</span></button>
       <button id="tab-documents" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="documents">项目文档 <span aria-hidden="true">↗</span></button>
       <button id="tab-db-review" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="db-review">数据库审批 <span aria-hidden="true">↗</span></button>
-      <button id="tab-db-sandbox" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="db-sandbox">本地复现库 <span aria-hidden="true">↗</span></button>
+      <button id="tab-db-sandbox" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="db-sandbox">本地 DB 库 <span aria-hidden="true">↗</span></button>
       <button id="tab-terminal" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="terminal">终端与日志 <span aria-hidden="true">↗</span></button>
       <button id="tab-tables" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="tables">多功能表格 <span aria-hidden="true">↗</span></button>
     </div></div>
