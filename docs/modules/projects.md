@@ -112,7 +112,7 @@
 
 ## 项目 MCP 与归档
 
-在「注入项目 Agent」中分别勾选文档、接口和数据库，核对 AGENTS.md 差异后点击「确认写入」，所选服务随即在项目 MCP 生效。Codex、Cursor、Antigravity、VS Code 和 Claude Code 各自只需添加一次共享服务 `rei-project`。客户端按当前仓库选择已开放的项目，工具的 `projectId` 应与仓库对应。嵌套项目优先使用自己的目录，前端读取后端接口仍遵循项目组的共享规则。
+在「注入项目 Agent」中分别勾选文档、接口和数据库，核对 AGENTS.md 差异后点击「确认写入」，所选服务随即在项目 MCP 生效。Codex、Cursor、Antigravity、VS Code 和 Claude Code 各自只需添加一次共享服务 `rei-project`。Codex、Cursor、VS Code 和 Claude Code 按当前仓库选择已开放的项目，工具的 `projectId` 应与仓库对应。嵌套项目优先使用自己的目录，前端读取后端接口仍遵循项目组的共享规则。
 
 在「连接 AI 客户端」中选择客户端，可以预览目标路径并确认写入。项目入口写入用户配置。只想在某个仓库接入独立数据库服务时，从数据库的「AI 访问」中选择仓库，写入仓库配置。这两种配置都经过本机工作台连接，数据库凭据保存在客户端配置文件之外。
 
@@ -122,11 +122,17 @@
 | VS Code | `~/Library/Application Support/Code/User/mcp.json` | `.vscode/mcp.json` |
 | Claude Code | `~/.claude.json`，支持自定义 `CLAUDE_CONFIG_DIR` | `.mcp.json` |
 
-Antigravity 按客户端报告的工作目录选择项目，同时打开多个根目录时，请单独打开要使用的仓库。VS Code 使用工作区变量定位项目，Claude Code 使用启动目录。写入后在对应仓库重新打开 AI 会话。配置格式见 [Antigravity](https://antigravity.google/docs/ide-mcp)、[VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) 和 [Claude Code](https://code.claude.com/docs/en/mcp)。
+Antigravity 使用全局服务。在要开放的项目中选择「注入项目 Agent → 连接 AI 客户端 → Antigravity → 授权当前项目」。以后添加其他项目仍共用这一条连接。任意 Antigravity 会话均可列出已授权项目的工具，调用时须传目标项目的 `projectId`。同名工具只显示一次，每个工具分别列出开放了它的项目 ID。已安装旧版连接的用户需要为希望全局访问的项目确认一次授权，再在 Antigravity 的 MCP Servers 中对 `rei-project` 执行 Restart。停用项目 MCP 或归档项目会撤销授权，重新启用后须重新授权。独立的仓库数据库连接沿用原有授权范围。
 
-运行 `node scripts/mcp-client-setup-smoke.mjs --packaged` 可验证客户端配置写入、保留已有配置、重复安装、仓库隔离和工具调用。
+VS Code 使用工作区变量定位项目，Claude Code 使用启动目录。写入后在对应仓库重新打开 AI 会话。配置格式见 [Antigravity](https://antigravity.google/docs/ide-mcp)、[VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) 和 [Claude Code](https://code.claude.com/docs/en/mcp)。
 
-![Antigravity 接入共享项目 MCP](../plans/assets/mcp-editors/antigravity.png)
+2026-12-04 桌面端联调发现，Antigravity 的全局 MCP 面板会从系统根目录 `/` 启动桥接进程。已有连接在缺少工作区信息时会返回空工具列表，面板仍显示绿点。用同一份已安装配置和空的 `roots/list` 响应，仅将启动目录从 `/` 换到已授权的 reiPanel 仓库，`tools/list` 从 0 项变为 5 项，包含 `search_documents` 和 `get_document`。修复后，全局服务从相同目录启动，直接按项目授权发现工具。实际在 Antigravity 的 MCP Servers 中重启服务后，面板显示 27 个工具。两个授权项目都能查询文档，只有开启数据库的项目出现在数据库工具的项目范围里。
+
+运行 `node scripts/mcp-client-setup-smoke.mjs --packaged` 可验证从系统根目录列出工具、必填项目 ID、授权、归档和其他客户端的仓库隔离。运行 `node scripts/project-agent-injection-check.mjs --packaged --postgres --antigravity` 可在隔离的 QA 和 Dev 库复测读取、写入审批和权限撤销。
+
+![Antigravity 项目授权](../plans/assets/mcp-editors/antigravity-global.png)
+
+![Antigravity 桌面端实际列出 27 个工具](../plans/assets/mcp-editors/antigravity-global-tools.png)
 
 ![VS Code 接入仓库数据库 MCP](../plans/assets/mcp-editors/vscode-database.png)
 

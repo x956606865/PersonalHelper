@@ -136,7 +136,7 @@ async function verifySharedRules(page, directory, consumer, source) {
   const diff = dialog.getByRole('region',{name:'代码差异 AGENTS.md'});
   await diff.getByText(/search_shared_apis/).first().waitFor();
   await selector.focus();
-  const evidence = path.resolve('docs/plans/assets/project-mcp-services');
+  const evidence = path.resolve(process.env.REI_TEST_SCREENSHOTS || 'docs/plans/assets/project-mcp-services');
   await mkdir(evidence,{recursive:true});
   await dialog.screenshot({path:path.join(evidence,'frontend-rules.png'),animations:'disabled'});
   await dialog.getByRole('button',{name:'确认写入'}).click();
@@ -156,7 +156,7 @@ async function main() {
   const parent = await mkdtemp(path.join(tmpdir(), 'rei-agent-file-'));
   const directory = path.join(parent, '订单服务');
   const profile = path.join(parent, 'profile');
-  const shots = path.resolve('docs/plans/assets/project-mcp-services');
+  const shots = path.resolve(process.env.REI_TEST_SCREENSHOTS || 'docs/plans/assets/project-mcp-services');
   const packaged = process.argv.includes('--packaged');
   let app, fixture;
   try {

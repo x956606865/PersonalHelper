@@ -130,7 +130,7 @@ async function checkAncestorServers(repository:string, globalFile:string) {
 }
 
 const writing = new Set<string>();
-export async function setupMcpClient(config:string, raw:unknown, scope:{directory:string;userData:string;sharedProject?:boolean;prepareShared?:()=>Promise<void>}):Promise<McpClientSetupPreview> {
+export async function setupMcpClient(config:string, raw:unknown, scope:{directory:string;userData:string;sharedProject?:boolean;projectId?:string;prepareShared?:(authorizeAntigravity:boolean)=>Promise<void>}):Promise<McpClientSetupPreview> {
   const input=mcpClientSetupInput.parse(raw);
   const [name,server]=Object.entries(JSON.parse(config).mcpServers)[0] as [string,{url:string;headers:{Authorization:string}}];
   const repository=await realpath(scope.directory);
@@ -148,7 +148,10 @@ export async function setupMcpClient(config:string, raw:unknown, scope:{director
   const bridge=path.join(privateDir,'mcp-repository-bridge.cjs');
   const descriptor=JSON.stringify({repository,client:input.client,url:server.url,headers:server.headers});
   const workspaceVariable=input.client==='cursor' || input.client==='vscode';
-  const rootArgs=input.client==='antigravity'?['--client-roots']:[];
+  const globalAntigravity=input.client==='antigravity' && scope.sharedProject===true;
+  const rootArgs=input.client==='antigravity'?[globalAntigravity?'--global-projects':'--client-roots']:[];
+  const routeText=globalAntigravity && scope.projectId ? await readConfig(path.join(projectRoutes(scope.userData),scope.projectId+'.json')) : '';
+  const granted=globalAntigravity && Boolean(routeText && JSON.parse(routeText).antigravityGlobal===true);
   const desired={...(input.client==='vscode' && {type:'stdio'}),command:process.execPath,args:[bridge,binding,...rootArgs],
     env:{ELECTRON_RUN_AS_NODE:'1',...(workspaceVariable && {REI_MCP_WORKSPACE:'${workspaceFolder}'})}};
   const [before,globalBefore,oldBinding,oldBridge,binary]=await Promise.all([
@@ -177,21 +180,22 @@ export async function setupMcpClient(config:string, raw:unknown, scope:{director
       throw new Error('客户端文件 '+globalFile+' 已定义同名服务 '+name+'，请先核对该配置。');
     after=changeServer(input.client,before,file,name,desired);
   }
-  const revisionOf=(contents:string,global:string,secret:string,runner:string)=>hash(JSON.stringify([file,globalFile,contents,global,secret,runner,shared?installedName:descriptor,destination]));
+  const revisionOf=(contents:string,global:string,secret:string,runner:string,authorized=granted)=>hash(JSON.stringify([file,globalFile,contents,global,secret,runner,shared?installedName:descriptor,destination,globalAntigravity?[scope.projectId,authorized]:null]));
   const revision=revisionOf(before,globalBefore,oldBinding,oldBridge);
-  const configured=after===before && (shared || oldBinding===descriptor) && oldBridge===binary && globalBefore===globalAfter;
+  const configured=(!globalAntigravity || granted) && after===before && (shared || oldBinding===descriptor) && oldBridge===binary && globalBefore===globalAfter;
   const preview:McpClientSetupPreview={file:shared?globalFile:file,globalFile,globalServers,server:installedName,shared,revision,status:configured?'configured':(shared?before!==after || Object.hasOwn(userEntries,installedName):Object.hasOwn(existing,name))?'update':'add'};
   if(input.action==='inspect')return preview;
   if(input.revision!==revision || writing.has(globalFile))throw new Error('客户端配置已变化，请重新读取。');
-  if(configured){if(shared)await scope.prepareShared?.();return preview;}
+  if(configured){if(shared)await scope.prepareShared?.(false);return preview;}
   writing.add(globalFile);
   try {
     await replace(bridge,oldBridge,binary);
-    if(shared)await scope.prepareShared?.();
+    if(shared)await mkdir(projectRoutes(scope.userData),{recursive:true,mode:0o700});
     else await replace(binding,oldBinding,descriptor);
     await replace(file,before,after);
     await replace(globalFile,globalBefore,globalAfter);
-    return {...preview,status:'configured',globalServers:[],revision:revisionOf(after,globalAfter,shared?oldBinding:descriptor,binary)};
+    if(shared)await scope.prepareShared?.(globalAntigravity);
+    return {...preview,status:'configured',globalServers:[],revision:revisionOf(after,globalAfter,shared?oldBinding:descriptor,binary,globalAntigravity)};
   } finally {writing.delete(globalFile);}
 }
 
@@ -203,11 +207,14 @@ export async function refreshProjectBridge(userData:string){
   const previous=await readConfig(file);
   if(previous)await replace(file,previous,await readFile(path.join(__dirname,'mcp-repository-bridge.cjs'),'utf8'));
 }
-export async function saveProjectRoute(userData:string,id:string,directory:string,config:string,services:string[]){
+export async function saveProjectRoute(userData:string,id:string,directory:string,config:string,services:string[],authorizeAntigravity=false){
   const file=path.join(projectRoutes(userData),id+'.json');
   const repository=await realpath(directory);
   const server=Object.values(JSON.parse(config).mcpServers)[0] as {url:string;headers:{Authorization:string}};
-  await replace(file,await readConfig(file),JSON.stringify({id,repository,url:server.url,headers:server.headers,services}));
+  const before=await readConfig(file);
+  const old=before ? JSON.parse(before) : undefined;
+  const antigravityGlobal=authorizeAntigravity || (old?.antigravityGlobal===true && old.headers?.Authorization===server.headers.Authorization);
+  await replace(file,before,JSON.stringify({id,repository,url:server.url,headers:server.headers,services,...(antigravityGlobal && {antigravityGlobal})}));
 }
 export async function removeProjectRoute(userData:string,id:string){
   await unlink(path.join(projectRoutes(userData),id+'.json')).catch(error=>{if(error.code!=='ENOENT')throw error;});

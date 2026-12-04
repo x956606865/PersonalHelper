@@ -21,7 +21,8 @@ const front=path.join(root,'frontend'),back=path.join(root,'backend'),outside=pa
 const codexUser=path.join(codex,'config.toml'),cursorUser=path.join(home,'.cursor','mcp.json');
 const configPath=(repo,client)=>client==='codex'?path.join(repo,'.codex/config.toml'):path.join(repo,'.cursor/mcp.json');
 const shots=path.resolve(process.env.REI_TEST_SCREENSHOTS || 'docs/plans/assets/shared-project-mcp');
-const editorShots=path.resolve('docs/plans/assets/mcp-editors');
+const editorShots=path.resolve(process.env.REI_TEST_EDITOR_SCREENSHOTS || 'docs/plans/assets/mcp-editors');
+const grantShot=path.resolve('docs/plans/assets/mcp-editors/antigravity-global.png');
 const claudeDir=path.join(home,'claude-profile');
 function hasCli(command) {
   return spawnSync(command,['--version'],{stdio:'ignore'}).error?.code !== 'ENOENT';
@@ -133,11 +134,12 @@ try{
     await writeFile(editor.user,comment+JSON.stringify(extra,null,2));
     await opts.selectOption(editor.key);
     await modal.getByText(editor.user,{exact:true}).waitFor();
+    if(editor.key==='antigravity')await modal.screenshot({path:grantShot});
     await writeFile(editor.user,comment+JSON.stringify({...extra,theme:'local'},null,2));
-    await button('添加到 '+editor.label).click();
+    await button(editor.key==='antigravity'?'授权当前项目':'添加到 '+editor.label).click();
     await modal.getByRole('alert').getByText(/已变化/).waitFor();
     await button('重新读取').click();
-    await button('添加到 '+editor.label).click();
+    await button(editor.key==='antigravity'?'授权当前项目':'添加到 '+editor.label).click();
     await button('完成').waitFor();
     const raw=await readFile(editor.user,'utf8');
     const parsed=parseJsonc(raw);
@@ -194,14 +196,20 @@ try{
     } else await assert.rejects(connect(entry,front));
     if(editor.key==='vscode')await modal.screenshot({path:path.join(editorShots,'vscode-database.png')});
   }
-  const roots=[front];
-  const rootsPeer=await connect(sharedEntries.get('antigravity'),outside,roots);
-  const allowed=async()=> (await rootsPeer.listTools()).tools.find(t=>t.name==='search_documents')?.inputSchema.properties.projectId.enum;
-  assert.deepEqual(await allowed(),[frontId]);
-  roots.push(back);await rootsPeer.notification({method:'notifications/roots/list_changed'});
-  assert.equal(await allowed(),undefined);
-  roots.shift();await rootsPeer.notification({method:'notifications/roots/list_changed'});
-  assert.deepEqual(await allowed(),[backId]);
+  const globalEntry=sharedEntries.get('antigravity');
+  const globalPeer=await connect(globalEntry,'/',[]);
+  const allowed=async()=> (await globalPeer.listTools()).tools.find(t=>t.name==='search_documents').inputSchema;
+  assert.deepEqual((await allowed()).properties.projectId.enum,[frontId]);
+  assert.ok((await allowed()).required.includes('projectId'));
+  const globalSearch=projectId=>globalPeer.callTool({name:'search_documents',arguments:{projectId}});
+  await assert.rejects(globalSearch(undefined),/projectId/);
+  await assert.rejects(globalSearch(backId),/未授权/);
+  assert.equal(JSON.parse((await globalSearch(frontId)).content[0].text).items[0].title,'订单前端开发说明');
+  await serviceConfig(backId,'antigravity');
+  assert.deepEqual(new Set((await allowed()).properties.projectId.enum),new Set([frontId,backId]));
+  assert.equal(JSON.parse((await globalSearch(backId)).content[0].text).items[0].title,'订单后端开发说明');
+  const multi=await connect(globalEntry,outside,[front,back]);
+  assert.ok(!(await multi.callTool({name:'search_documents',arguments:{projectId:backId}})).isError);
   assert.deepEqual(effective(front),['other','rei-project']);
   assert.deepEqual(effective(back),['other','rei-database','rei-project']);
   assert.deepEqual(effective(outside),['other','rei-project']);
@@ -211,7 +219,7 @@ try{
   const codexEntry=parseToml(await readFile(codexUser,'utf8')).mcp_servers['rei-project'];
   const cursorEntry=parseJsonc(await readFile(cursorUser,'utf8')).mcpServers['rei-project'];
   for(const [repo,id,title] of [[front,frontId,'订单前端开发说明'],[back,backId,'订单后端开发说明']]){
-    for(const entry of [codexEntry,cursorEntry,...sharedEntries.values()]){
+    for(const entry of [codexEntry,cursorEntry,sharedEntries.get('vscode'),sharedEntries.get('claude')]){
       assert.doesNotMatch(JSON.stringify(entry),/Bearer |Authorization/);
       assert.equal((await stat(path.join(entry.args[1],id+'.json'))).mode&0o777,0o600);
       const peer=await connect(entry,repo);
@@ -238,7 +246,11 @@ try{
   await codexTool(nested,'rei-project','search_documents');
 
   await codexTool(nested,'rei-database','list_connections',false);
+  await assert.rejects(globalSearch(nestedId),/未授权/);
+  await serviceConfig(nestedId,'antigravity');
+  assert.ok(!(await globalSearch(nestedId)).isError);
   await archive(nestedId);
+  await assert.rejects(globalSearch(nestedId),/未授权/);
   await assert.rejects(nestedClient.callTool({name:'search_documents',arguments:{projectId:nestedId}}));
   // Simulate an upgrade from the previous version, which kept the archived project's credential.
   await Promise.allSettled(clients.splice(0).map(c=>c.close()));await app.close();app=undefined;
@@ -254,5 +266,10 @@ try{
   await assert.rejects(stat(binding),{code:'ENOENT'});
   const restored=await connect(codexEntry,front);
   assert.ok(!(await restored.callTool({name:'search_documents',arguments:{projectId:frontId}})).isError);
+  const reopenedGlobal=await connect(globalEntry,'/');
+  assert.ok(!(await reopenedGlobal.callTool({name:'search_documents',arguments:{projectId:frontId}})).isError);
+  await reopened.evaluate(id=>window.reiPanel.projectAgent.disable(id),backId);
+  await assert.rejects(reopenedGlobal.callTool({name:'search_documents',arguments:{projectId:backId}}),/未授权/);
+  console.log('PASS Antigravity global MCP from /, tool schemas, explicit grants, dispatch, revocation and restart.');
   console.log('PASS archived duplicate relinquishes repository and credentials; one shared entry, projectId isolation; trusted Codex chooses frontend/backend repositories; Cursor repo configs; authenticated stdio project and DB tools; old global migration; private credentials and stale previews.');
 }finally{await Promise.allSettled(clients.map(c=>c.close()));await app?.close();await rm(root,{recursive:true,force:true});}

@@ -72,7 +72,7 @@ export function registerProjectAgent(userData: string, ports: AgentPorts) {
     pending=next.then(()=>{},()=>{});
     return next;
   }
-  async function syncRoute(id:string){
+  async function syncRoute(id:string, authorizeAntigravity=false){
     if(!existsSync(projectRoutes(userData)))return;
     const directory=mcp.enabled(id)?await ports.directory(id):undefined;
     if(!directory)return removeProjectRoute(userData,id);
@@ -81,7 +81,7 @@ export function registerProjectAgent(userData: string, ports: AgentPorts) {
     if(saved?.documents!==false)services.push('documents');
     if(mcp.managesApis(id))services.push('apis');
     if(saved?.includeDatabase)services.push('database');
-    await saveProjectRoute(userData,id,directory,await mcp.clientConfig(id),services);
+    await saveProjectRoute(userData,id,directory,await mcp.clientConfig(id),services,authorizeAntigravity);
   }
   async function retire(id:string){
     await mcp.disable(id);
@@ -90,9 +90,9 @@ export function registerProjectAgent(userData: string, ports: AgentPorts) {
     const directory=await ports.directory(id);
     if(directory)await removeProjectClientBindings(userData,directory,projectAgentServerName(id));
   }
-  async function prepareShared(){
+  async function prepareShared(antigravityProjectId?:string){
     await mkdir(projectRoutes(userData),{recursive:true,mode:0o700});
-    for(const id of mcp.projects())await syncRoute(id);
+    for(const id of mcp.projects())await syncRoute(id,id===antigravityProjectId);
   }
   const projectDirectory = async (id: string) => {
     await project(id);
@@ -147,11 +147,11 @@ export function registerProjectAgent(userData: string, ports: AgentPorts) {
   handle('preview-import',1,async id=>importer.preview(id,await projectDirectory(id)));
   handle('apply-import',2,async (id,entries)=>importer.apply(id,await projectDirectory(id),entries));
   handle('suggest-import',2,async (id,rows)=>{ await projectDirectory(id); return ports.suggestImport(rows); });
-  handle('setup-client',2,async (id,raw)=>{
+  handle('setup-client',2,(id,raw)=>sequence(async()=>{
     await activeProject(id);
     const input=mcpClientSetupInput.parse(raw);
     const preview=await setupMcpClient(await mcp.clientConfig(id),input,{
-      directory:await projectDirectory(id),userData,sharedProject:true,prepareShared:()=>sequence(prepareShared),
+      directory:await projectDirectory(id),userData,sharedProject:true,projectId:id,prepareShared:grant=>prepareShared(grant?id:undefined),
     });
     if(input.action==='install'){
       for(const other of mcp.projects()){
@@ -160,7 +160,7 @@ export function registerProjectAgent(userData: string, ports: AgentPorts) {
       }
     }
     return preview;
-  });
+  }));
   handle('copy-config',1,async id=>{ await project(id); clipboard.writeText(await mcp.clientConfig(id)); });
   handle('preview',2,async (id,options)=>{
     const target=await context(id,options);

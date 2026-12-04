@@ -56,15 +56,19 @@ export async function verifyDatabaseRouting(page, app, directory, projectId, pro
   const mcp = new Client({name:'environment-routing-acceptance',version:'1'});
   assert.equal((await ipc({action:'state'})).endpoint,undefined);
   try {
-    const file=await page.evaluate(async id=>{
+    const global=process.argv.includes('--antigravity');
+    if(global)await app.evaluate((_,home)=>{process.env.HOME=home;},path.dirname(directory));
+    const install=()=>page.evaluate(async ({id,client})=>{
       const agent=window.reiPanel.projectAgent;
-      const preview=await agent.setupClient(id,{client:'codex',action:'inspect'});
-      return (await agent.setupClient(id,{client:'codex',action:'install',revision:preview.revision})).file;
-    },projectId);
-    const servers=parse(await readFile(file,'utf8')).mcp_servers;
+      const preview=await agent.setupClient(id,{client,action:'inspect'});
+      return (await agent.setupClient(id,{client,action:'install',revision:preview.revision})).file;
+    },{id:projectId,client:global?'antigravity':'codex'});
+    const file=await install();
+    const raw=await readFile(file,'utf8');
+    const servers=global?JSON.parse(raw).mcpServers:parse(raw).mcp_servers;
     assert.deepEqual(Object.keys(servers),['rei-project']);
     const entry=servers['rei-project'];
-    await mcp.connect(new StdioClientTransport({command:entry.command,args:entry.args,env:{...process.env,...entry.env},cwd:directory,stderr:'pipe'}));
+    await mcp.connect(new StdioClientTransport({command:entry.command,args:entry.args,env:{...process.env,...entry.env},cwd:global?'/':directory,stderr:'pipe'}));
     const names=async()=>new Set((await mcp.listTools()).tools.map(tool=>tool.name));
     assert.equal(mcp.getServerCapabilities().tools.listChanged,true);
     const changes=new EventEmitter();
@@ -73,13 +77,14 @@ export async function verifyDatabaseRouting(page, app, directory, projectId, pro
     const dbOnly=await names();
     assert.ok(dbOnly.has('request_access') && dbOnly.has('request_update_connection'));
     assert.ok(!dbOnly.has('save_document') && !dbOnly.has('save_project_api'));
-    for(const excluded of profiles.slice(2))assert.equal((await mcp.callTool({name:'request_access',arguments:{connectionId:excluded.id,purpose:'测试连接范围'}})).isError,true);
+    const withProject=args=>global?{...args,projectId}:args;
+    for(const excluded of profiles.slice(2))assert.equal((await mcp.callTool({name:'request_access',arguments:withProject({connectionId:excluded.id,purpose:'测试连接范围'})})).isError,true);
     const call = async (name,args) => {
-      const reply=await mcp.callTool({name,arguments:args});
+      const reply=await mcp.callTool({name,arguments:withProject(args)});
       assert.ok(!reply.isError,reply.content[0].text);
       return JSON.parse(reply.content[0].text);
     };
-    const evidence=path.resolve('docs/plans/assets/database-project-review');
+    const evidence=path.resolve(process.env.REI_TEST_DB_SCREENSHOTS || 'docs/plans/assets/database-project-review');
     await mkdir(evidence,{recursive:true});
     const button=(scope,name)=>scope.getByRole('button',{name,exact:true});
     const dialog=name=>page.getByRole('dialog',{name,exact:true});
@@ -131,7 +136,7 @@ export async function verifyDatabaseRouting(page, app, directory, projectId, pro
         await ipc({action:'writePolicy',target:endpoint.target,table,confirm:true});
         const update=await call('request_update_connection',{id,purpose:'验证逐条审批',tables:[{...table,columns:['label']}]});
         const edit={id:update.id,table,key:[{column:'id',value:1}],changes:[{column:'label',value:'reviewed'}]};
-        for(const grantId of [id,update.id])assert.equal((await mcp.callTool({name:'propose_update',arguments:{...edit,id:grantId}})).isError,true);
+        for(const grantId of [id,update.id])assert.equal((await mcp.callTool({name:'propose_update',arguments:withProject({...edit,id:grantId})})).isError,true);
         const approval=dialog('AI 数据库访问');
         await approval.locator('#db-approval-'+update.id).waitFor();
         assert.equal(await approval.getByRole('combobox',{name:'查看连接'}).inputValue(),matches[0].connectionId);
@@ -188,7 +193,7 @@ export async function verifyDatabaseRouting(page, app, directory, projectId, pro
       assert.equal(exposed.has('request_access'),includeDatabase);
     }
     assert.equal((await ipc({action:'state'})).grants.find(g=>g.id===id).status,'revoked');
-    if(process.argv.includes('--codex')){
+    if(!global && process.argv.includes('--codex')){
       await withCodexTools(directory,{...process.env,CODEX_HOME:path.dirname(file)},async openChat=>{
         const existingChat=await openChat();
         assert.ok(!(await existingChat('rei-project')).has('list_connections'));
@@ -204,7 +209,11 @@ export async function verifyDatabaseRouting(page, app, directory, projectId, pro
     assert.equal(empty.size,0);
     assert.equal(await page.evaluate(async id=>(await window.reiPanel.projectAgent.status(id)).enabled,projectId),false);
     const [restored]=await Promise.all([nextList(),apply({documents:false,manageApis:false,includeDatabase:true,connectionIds:profiles.slice(0,2).map(p=>p.id)})]);
-    assert.ok(restored.has('request_access'));
+    if(global){
+      assert.equal(restored.size,0);
+      const [authorized]=await Promise.all([nextList(),install()]);
+      assert.ok(authorized.has('request_access'));
+    }else assert.ok(restored.has('request_access'));
     assert.equal((await ipc({action:'state'})).endpoint,undefined);
     console.log('PASS PostgreSQL QA and Dev: automatic read grants, approved script runs and individually confirmed updates, distinct database markers, both grants released.');
   } finally { await mcp.close(); }

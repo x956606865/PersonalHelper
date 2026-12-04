@@ -9,19 +9,53 @@ function contains(root, cwd) {
   const rel=path.relative(root,cwd);
   return rel!=='..' && !rel.startsWith('..'+path.sep) && !path.isAbsolute(rel);
 }
+async function readRoute(file){
+  try {return JSON.parse(await readFile(file,'utf8'));}
+  catch(error){if(error.code!=='ENOENT')throw error;}
+}
+async function readRoutes(routes){
+  const names=(await readdir(routes)).filter(name=>name.endsWith('.json')).sort();
+  const entries=await Promise.all(names.map(name=>readRoute(path.join(routes,name))));
+  return entries.filter(Boolean);
+}
+async function forward(binding,message,version){
+  const url=new URL(binding.url);
+  if(url.protocol!=='http:' || url.hostname!=='127.0.0.1' || url.pathname!=='/mcp')throw new Error('工作台服务地址无效。');
+  const response=await fetch(url,{method:'POST',redirect:'error',headers:{
+    Authorization:binding.headers.Authorization,'Content-Type':'application/json',Accept:'application/json, text/event-stream',
+    ...(version && {'Mcp-Protocol-Version':version}),
+  },body:JSON.stringify(message)});
+  if(!response.ok)throw new Error('工作台拒绝访问或服务已停用 ('+response.status+')。');
+  if(response.status!==202 && response.status!==204)return response.json();
+}
+
+// Each project endpoint builds its own catalog, including shared API and database permissions.
+async function globalTools(routes,message,version){
+  const grants=(await readRoutes(routes)).filter(route=>route.antigravityGlobal===true);
+  const catalogs=await Promise.all(grants.map(async route=>{
+    const reply=await forward(route,message,version);
+    if(!Array.isArray(reply?.result?.tools))throw new Error(reply?.error?.message || '无法读取项目工具列表。');
+    return {route,tools:reply.result.tools};
+  }));
+  const merged=new Map();
+  for(const {route,tools} of catalogs){
+    for(const tool of tools){
+      let item=merged.get(tool.name);
+      if(!item){item={tool,ids:[]};merged.set(tool.name,item);}
+      item.ids.push(route.id);
+    }
+  }
+  return Array.from(merged.values(),({tool,ids})=>({...tool,inputSchema:{...tool.inputSchema,
+    properties:{...tool.inputSchema.properties,projectId:{type:'string',enum:ids,description:'使用目标项目 AGENTS.md 中的项目 ID。'}},
+    required:[...new Set([...(tool.inputSchema.required??[]),'projectId'])],
+  }}));
+}
 let routeCache;
 async function nearestProject(routes,cwd){
   let revision;
   try {revision=(await stat(routes,{bigint:true})).mtimeNs;}catch(error){if(error.code==='ENOENT')return;throw error;}
   if(routeCache?.revision===revision && routeCache.cwd===cwd)return routeCache.route;
-  const names=await readdir(routes);
-  const candidates=[];
-  for(const name of names.filter(n=>n.endsWith('.json'))){
-    let text;
-    try{text=await readFile(path.join(routes,name),'utf8');}catch(error){if(error.code==='ENOENT')continue;throw error;}
-    const route=JSON.parse(text);
-    if(contains(route.repository,cwd))candidates.push(route);
-  }
+  const candidates=(await readRoutes(routes)).filter(route=>contains(route.repository,cwd));
   candidates.sort((a,b)=>b.repository.length-a.repository.length);
   if(candidates[1]?.repository===candidates[0]?.repository && candidates.length>1)
     throw new Error('此目录有多个已启用的项目，请在工作台归档或停用重复项目。');
@@ -34,7 +68,8 @@ async function start() {
   const workspace=process.env.REI_MCP_WORKSPACE;
   const cwd=await realpath(workspace && path.isAbsolute(workspace)?workspace:process.cwd());
   const clientRoots=process.argv.includes('--client-roots');
-  const initial=shared?await nearestProject(routes,cwd):JSON.parse(await readFile(process.argv[2],'utf8'));
+  const globalProjects=shared && process.argv.includes('--global-projects');
+  const initial=shared?(globalProjects?undefined:await nearestProject(routes,cwd)):JSON.parse(await readFile(process.argv[2],'utf8'));
   if(!clientRoots && initial && !contains(initial.repository,cwd))throw new Error('请从绑定的项目仓库启动该连接。');
   // Codex merges trusted ancestor configs. A nested ReiPanel project owns its own MCP scope.
   if (!shared && initial.client === 'codex') {
@@ -93,6 +128,7 @@ async function start() {
       clearTimeout(timer);
       timer=setTimeout(async()=>{
         try{
+          if(globalProjects){if(version)send({method:'notifications/tools/list_changed'});return;}
           const next=JSON.stringify(await currentBinding());
           if(previous!==next && version)process.stdout.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/tools/list_changed'})+'\n');
           previous=next;
@@ -107,12 +143,31 @@ async function start() {
     let message;
     try {
       message = JSON.parse(line);
-      if(clientRoots && message.method==='server/discover'){
+      if((clientRoots || globalProjects) && message.method==='server/discover'){
         // Negotiate the initialize-based MCP protocol implemented by the workbench.
         send({id:message.id,error:{code:-32601,message:'Method not found'}});return;
       }
       if(!message.method){
         if(rootRequest && message.id===rootRequest.id)rootRequest.finish(message.result?.roots);
+        return;
+      }
+      if(globalProjects){
+        if(!('id' in message))return;
+        if(message.method==='initialize'){
+          const supported=['2025-11-25','2025-06-18','2025-03-26','2024-11-05','2024-10-07'];
+          version=supported.includes(message.params?.protocolVersion)?message.params.protocolVersion:supported[0];
+          send({id:message.id,result:{protocolVersion:version,capabilities:{tools:{listChanged:true}},serverInfo:{name:'rei-project',version:'1.0.0'}}});
+        }else if(message.method==='ping')send({id:message.id,result:{}});
+        else if(message.method==='tools/list')send({id:message.id,result:{tools:await globalTools(routes,message,version)}});
+        else if(message.method==='tools/call'){
+          const {projectId,...args}=message.params?.arguments??{};
+          if(typeof projectId!=='string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(projectId))
+            throw new Error('请传入已授权的 projectId。');
+          const route=await readRoute(path.join(routes,projectId+'.json'));
+          if(!route?.antigravityGlobal || route.id!==projectId)throw new Error('此 projectId 未授权给 Antigravity。');
+          message.params.arguments=args;
+          send(await forward(route,message,version));
+        }else send({id:message.id,error:{code:-32601,message:'Method not found'}});
         return;
       }
       if(clientRoots && message.method==='initialize')supportsRoots=Boolean(message.params?.capabilities?.roots);
@@ -138,16 +193,8 @@ async function start() {
           delete args.projectId;
         }
       }
-      const url = new URL(binding.url);
-      if(url.protocol!=='http:' || url.hostname!=='127.0.0.1' || url.pathname!=='/mcp')throw new Error('工作台服务地址无效。');
-      const response = await fetch(url, {method:'POST', redirect:'error', headers:{
-        Authorization: binding.headers.Authorization,
-        'Content-Type':'application/json', Accept:'application/json, text/event-stream',
-        ...(version && {'Mcp-Protocol-Version':version}),
-      }, body:shared?JSON.stringify(message):line});
-      if (!response.ok) throw new Error('工作台拒绝访问或服务已停用 (' + response.status + ')。');
-      if (response.status === 202 || response.status === 204) return;
-      const reply = await response.json();
+      const reply=await forward(binding,message,version);
+      if(!reply)return;
       if (message.method === 'initialize') version = reply.result?.protocolVersion;
       if(shared && message.method==='tools/list'){
         for(const tool of reply.result?.tools??[])tool.inputSchema.properties={...tool.inputSchema.properties,projectId:{type:'string',enum:[binding.id],description:'当前仓库的项目 ID'}};
