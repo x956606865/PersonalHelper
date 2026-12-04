@@ -148,15 +148,12 @@ try {
     });
   }, { sourceId, sandboxId });
 
-  // Open Local Sandbox dialog and verify layout, pending slice approval card, history & remove confirm.
+  // Open Local Sandbox dialog: since a pending plan exists, it should auto-focus the 切片计划 tab.
   await button('本地复现库').click();
   const dialog = page.getByRole('dialog', { name: '本地复现库（Docker PG）' });
   await dialog.waitFor();
-  await dialog.getByText('AI 数据切片计划').waitFor();
   await dialog.getByText(/工单 #4821/).waitFor();
   await dialog.getByRole('button', { name: '批准并执行切片', exact: true }).waitFor();
-  await dialog.getByText('reipanel-pg-22222222').waitFor();
-  await dialog.getByText(/结构克隆包含 1 条告警/).waitFor();
 
   // Ensure dialog has no horizontal overflow.
   assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'Dialog should not overflow horizontally');
@@ -172,16 +169,21 @@ try {
   const augPrompt = await app.evaluate(({ clipboard }) => clipboard.readText());
   assert.ok(augPrompt.includes('Prod 线上主库 · 本地复现') && augPrompt.includes('list_local_sandboxes') && augPrompt.includes('mode: "augment"'));
 
-  await dialog.screenshot({ path: path.join(shotsDir, '02-sandbox-dialog-with-plan.png') });
+  await dialog.screenshot({ path: path.join(shotsDir, '02-sandbox-plans-tab.png') });
 
-  // Deny the pending plan and verify status switches to 已拒绝.
+  // Deny the pending plan and verify retry/copy buttons appear.
   await dialog.getByRole('button', { name: '拒绝', exact: true }).click();
   await dialog.getByText('已拒绝').waitFor();
+  await dialog.getByRole('button', { name: '重试执行', exact: true }).waitFor();
+  await dialog.getByRole('button', { name: '复制 Manifest', exact: true }).waitFor();
 
-  // Expand slice history on the managed sandbox card.
+  // Switch to 本地实例 tab and verify instance card, slice history & snapshots.
+  await dialog.getByRole('tab', { name: /本地实例/ }).click();
+  await dialog.getByText('reipanel-pg-22222222').waitFor();
+  await dialog.getByText(/结构克隆包含 1 条告警/).waitFor();
   await dialog.getByRole('button', { name: '切片历史', exact: true }).click();
   await dialog.getByText(/构建电商项目本地最小开发环境/).waitFor();
-  await dialog.screenshot({ path: path.join(shotsDir, '03-sandbox-slice-history.png') });
+  await dialog.screenshot({ path: path.join(shotsDir, '03-sandbox-instances-tab.png') });
 
   // Collapse slice history and expand snapshots panel.
   await dialog.getByRole('button', { name: '收起切片历史', exact: true }).click();

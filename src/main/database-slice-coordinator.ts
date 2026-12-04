@@ -5,7 +5,10 @@ import { Client } from 'pg';
 import { z } from 'zod';
 import type { DatabaseSandboxView } from '../contracts/database-sandbox';
 import {
+  driftResolution as driftResolutionSchema,
   sandboxSliceHistoryEntry,
+  schemaDriftIssue,
+  sliceExecutionReport,
   sliceManifestV1,
   type DriftResolution,
   type SandboxSliceHistoryEntry,
@@ -22,6 +25,22 @@ import {
 } from './database-slice-engine';
 
 const historyFileSchema = z.array(sandboxSliceHistoryEntry);
+const persistedPlanSchema = z.object({
+  id: z.uuid(),
+  status: z.enum(['pending', 'running', 'succeeded', 'denied', 'failed']),
+  manifest: sliceManifestV1,
+  sourceName: z.string(),
+  targetSandboxName: z.string().optional(),
+  driftIssues: z.array(schemaDriftIssue).default([]),
+  driftResolution: driftResolutionSchema.optional(),
+  stage: z.string().optional(),
+  createdAt: z.number().int().nonnegative(),
+  decidedAt: z.number().int().nonnegative().optional(),
+  completedAt: z.number().int().nonnegative().optional(),
+  report: sliceExecutionReport.optional(),
+  error: z.string().optional(),
+});
+const plansFileSchema = z.array(persistedPlanSchema);
 
 export interface SliceCoordinatorPorts {
   listSandboxes(): Promise<DatabaseSandboxView[]>;
@@ -30,6 +49,7 @@ export interface SliceCoordinatorPorts {
     owner: number,
     manifest: SliceManifestV1,
     driftResolution?: DriftResolution,
+    onStage?: (stage: string) => void,
   ): Promise<DatabaseSandboxView>;
   openSourceClient(owner: number, profileId: string): Promise<{ client: SliceSqlClient; close(): Promise<void> }>;
   openLocalClient(sandbox: DatabaseSandboxView): Promise<{ client: SliceSqlClient; close(): Promise<void> }>;
@@ -66,6 +86,7 @@ export class DatabaseSliceCoordinator {
   private directory: string;
   private plans = new Map<string, PlanState>();
   private runningSources = new Set<string>();
+  private loaded = false;
 
   constructor(
     root: string,
@@ -76,6 +97,38 @@ export class DatabaseSliceCoordinator {
 
   private historyFile(sandboxId: string) {
     return join(this.directory, `${sandboxId}.slices.json`);
+  }
+
+  private plansFile() {
+    return join(this.directory, 'plans.json');
+  }
+
+  private async ensureLoaded(): Promise<void> {
+    if (this.loaded) return;
+    this.loaded = true;
+    const saved = await readJsonFile(this.plansFile(), plansFileSchema);
+    if (!saved) return;
+    let dirty = false;
+    for (const view of saved) {
+      if (view.status === 'running') {
+        view.status = 'failed';
+        view.stage = '执行中断';
+        view.error = '应用重启导致上次执行中断，可直接点击「重试执行」继续，无需重新分析代码。';
+        view.completedAt = Date.now();
+        dirty = true;
+      }
+      this.plans.set(view.id, { owner: 0, view, waiters: new Set() });
+    }
+    if (dirty) await this.persistPlans();
+  }
+
+  private async persistPlans(): Promise<void> {
+    const items = [...this.plans.values()]
+      .map(p => p.view)
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, 50);
+    await mkdir(this.directory, { recursive: true, mode: 0o700 });
+    await writeJsonFile(this.plansFile(), items);
   }
 
   async listHistory(sandboxId: string): Promise<SandboxSliceHistoryEntry[]> {
@@ -90,7 +143,8 @@ export class DatabaseSliceCoordinator {
     await writeJsonFile(this.historyFile(sandboxId), next);
   }
 
-  listPlans(): SlicePlanView[] {
+  async listPlans(): Promise<SlicePlanView[]> {
+    await this.ensureLoaded();
     return [...this.plans.values()]
       .map(p => p.view)
       .sort((a, b) => b.createdAt - a.createdAt);
@@ -98,12 +152,12 @@ export class DatabaseSliceCoordinator {
 
   pendingApprovals(): { owner: number; connection: string; database: string; id: string; revision: number; title: string }[] {
     return [...this.plans.values()]
-      .filter(p => p.view.status === 'pending')
+      .filter(p => p.view.status === 'pending' && p.owner > 0)
       .map(p => ({
         owner: p.owner,
         connection: p.view.sourceName,
         database: p.view.targetSandboxName ?? p.view.manifest.sandboxOptions?.name ?? '新建本地复现库',
-        id: p.view.id,
+        id: `slice:${p.view.id}`,
         revision: 0,
         title: '本地复现库数据切片待审批',
       }));
@@ -112,6 +166,7 @@ export class DatabaseSliceCoordinator {
   private notify(plan: PlanState) {
     for (const wake of plan.waiters) wake();
     plan.waiters.clear();
+    void this.persistPlans().catch(() => {});
     this.ports.onChanged(plan.owner, plan.view.id);
   }
 
@@ -120,6 +175,7 @@ export class DatabaseSliceCoordinator {
     rawManifest: SliceManifestV1,
     credentialId?: string,
   ): Promise<SlicePlanView> {
+    await this.ensureLoaded();
     const manifest = sliceManifestV1.parse(rawManifest);
 
     // Pre-validate all WHERE / ORDER BY / WHEN fragments before creating a pending approval card.
@@ -160,6 +216,7 @@ export class DatabaseSliceCoordinator {
     };
     const state: PlanState = { owner, credentialId, view, waiters: new Set() };
     this.plans.set(id, state);
+    await this.persistPlans();
     this.ports.onChanged(owner, id);
     return view;
   }
@@ -187,6 +244,7 @@ export class DatabaseSliceCoordinator {
   }
 
   async waitStatus(planId: string, waitSeconds: number, signal?: AbortSignal): Promise<SlicePlanView> {
+    await this.ensureLoaded();
     const state = this.plans.get(planId);
     if (!state) throw new Error('未找到对应的数据切片计划。');
     if ((state.view.status === 'pending' || state.view.status === 'running') && waitSeconds > 0 && !signal?.aborted) {
@@ -205,7 +263,8 @@ export class DatabaseSliceCoordinator {
     return state.view;
   }
 
-  denyPlan(planId: string, reason?: string): SlicePlanView {
+  async denyPlan(planId: string, reason?: string): Promise<SlicePlanView> {
+    await this.ensureLoaded();
     const state = this.plans.get(planId);
     if (!state) throw new Error('未找到对应的数据切片计划。');
     if (state.view.status !== 'pending') throw new Error('该切片计划已处理，无法拒绝。');
@@ -213,11 +272,39 @@ export class DatabaseSliceCoordinator {
     state.view.decidedAt = Date.now();
     state.view.completedAt = Date.now();
     if (reason) state.view.error = reason;
+    await this.persistPlans();
     this.notify(state);
     return state.view;
   }
 
+  async retryPlan(
+    owner: number,
+    planId: string,
+    options?: { image?: string; driftResolution?: DriftResolution },
+  ): Promise<SlicePlanView> {
+    await this.ensureLoaded();
+    const state = this.plans.get(planId);
+    if (!state) throw new Error('未找到对应的数据切片计划。');
+    if (state.view.status !== 'failed' && state.view.status !== 'denied') {
+      throw new Error('只有执行失败或已拒绝的切片计划可以重试。');
+    }
+    if (options?.image) {
+      state.view.manifest = {
+        ...state.view.manifest,
+        sandboxOptions: { ...state.view.manifest.sandboxOptions, image: options.image },
+      };
+    }
+    state.owner = owner;
+    state.view.status = 'pending';
+    state.view.error = undefined;
+    state.view.stage = undefined;
+    state.view.completedAt = undefined;
+    await this.persistPlans();
+    return this.approvePlan(owner, planId, options?.driftResolution ?? state.view.driftResolution);
+  }
+
   async approvePlan(owner: number, planId: string, driftResolution?: DriftResolution): Promise<SlicePlanView> {
+    await this.ensureLoaded();
     const state = this.plans.get(planId);
     if (!state) throw new Error('未找到对应的数据切片计划。');
     if (state.view.status !== 'pending') throw new Error('该切片计划已处理或正在执行。');
@@ -228,6 +315,7 @@ export class DatabaseSliceCoordinator {
     }
 
     this.runningSources.add(sourceId);
+    state.owner = owner;
     state.view.status = 'running';
     state.view.decidedAt = Date.now();
     state.view.driftResolution = driftResolution;
@@ -237,8 +325,20 @@ export class DatabaseSliceCoordinator {
     let src: { client: SliceSqlClient; close(): Promise<void> } | undefined;
     let loc: { client: SliceSqlClient; close(): Promise<void> } | undefined;
     try {
-      const sandbox = await this.ports.ensureSandboxReady(owner, state.view.manifest, driftResolution);
+      const sandbox = await this.ports.ensureSandboxReady(
+        owner,
+        state.view.manifest,
+        driftResolution,
+        stage => {
+          state.view.stage = stage;
+          this.ports.onChanged(owner, planId);
+        },
+      );
       state.view.targetSandboxName = sandbox.name;
+      // If bootstrap created a new sandbox, bind targetSandboxId so retries reuse it instead of creating duplicates.
+      if (!state.view.manifest.targetSandboxId) {
+        state.view.manifest = { ...state.view.manifest, targetSandboxId: sandbox.id };
+      }
 
       state.view.stage = '正在连接源库与本地复现库…';
       this.ports.onChanged(owner, planId);
@@ -306,6 +406,7 @@ export class DatabaseSliceCoordinator {
       await src?.close();
       await loc?.close();
       this.runningSources.delete(sourceId);
+      await this.persistPlans().catch(() => {});
       this.notify(state);
     }
     return state.view;

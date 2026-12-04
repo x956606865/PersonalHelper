@@ -82,16 +82,67 @@ function SlicePlanCard({
   plan,
   busy,
   onApprove,
+  onRetry,
   onDeny,
+  onCopyManifest,
 }: {
   plan: SlicePlanView;
   busy: boolean;
   onApprove: (planId: string, driftResolution?: DriftResolution) => void;
+  onRetry: (planId: string, image?: string, driftResolution?: DriftResolution) => void;
   onDeny: (planId: string) => void;
+  onCopyManifest: (plan: SlicePlanView) => void;
 }) {
+  const isActive = plan.status === 'pending' || plan.status === 'running';
+  const [expanded, setExpanded] = useState(isActive);
+  const [showAllTables, setShowAllTables] = useState(false);
   const [resolution, setResolution] = useState<DriftResolution>('intersection');
+  const [retryImage, setRetryImage] = useState(plan.manifest.sandboxOptions?.image ?? '');
   const hasDrift = plan.driftIssues.length > 0;
   const manifest = plan.manifest;
+  const canRetry = plan.status === 'failed' || plan.status === 'denied';
+  const visibleTables = showAllTables ? manifest.tables : manifest.tables.slice(0, 4);
+  const hiddenCount = manifest.tables.length - visibleTables.length;
+
+  useEffect(() => {
+    if (isActive) setExpanded(true);
+  }, [isActive]);
+
+  if (!expanded) {
+    return (
+      <article className="db-slice-plan-card db-slice-plan-compact" data-status={plan.status}>
+        <div className="db-slice-compact-row">
+          <div className="db-slice-plan-title">
+            <span className="db-sandbox-badge">{manifest.mode === 'bootstrap' ? '冷启动' : '增量'}</span>
+            <strong>{manifest.purpose}</strong>
+          </div>
+          <span className="db-state" data-state={planTone(plan.status)}>{planStatusLabel[plan.status]}</span>
+        </div>
+        <div className="db-slice-compact-foot">
+          <span className="db-sandbox-meta">
+            {plan.sourceName} · {manifest.tables.length} 张表 · {formatTime(plan.createdAt)}
+            {plan.report ? ` · 写入 ${plan.report.totalWritten} 行` : ''}
+          </span>
+          <div className="db-slice-compact-actions">
+            {canRetry && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={busy}
+                onClick={() => onRetry(plan.id, retryImage.trim() || undefined, hasDrift ? resolution : undefined)}
+              >
+                {busy ? '重试中…' : '重试执行'}
+              </button>
+            )}
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setExpanded(true)}>
+              展开详情
+            </button>
+          </div>
+        </div>
+        {plan.error && <Notice tone="error">{plan.error}</Notice>}
+      </article>
+    );
+  }
 
   return (
     <article className="db-slice-plan-card" data-status={plan.status}>
@@ -108,11 +159,16 @@ function SlicePlanCard({
             {manifest.logicalForeignKeys.length > 0 ? ` · ${manifest.logicalForeignKeys.length} 条逻辑外键` : ''}
           </span>
         </div>
-        <span className="db-state" data-state={planTone(plan.status)}>{planStatusLabel[plan.status]}</span>
+        <div className="db-slice-head-right">
+          <span className="db-state" data-state={planTone(plan.status)}>{planStatusLabel[plan.status]}</span>
+          {!isActive && (
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setExpanded(false)}>收起</button>
+          )}
+        </div>
       </header>
 
       <ul className="db-slice-table-list">
-        {manifest.tables.map((t, idx) => (
+        {visibleTables.map((t, idx) => (
           <li key={`${t.schema}.${t.name}.${idx}`}>
             <code>{t.schema}.{t.name}</code>
             <span className="db-slice-tag">{strategyLabel[t.strategy]}</span>
@@ -121,6 +177,15 @@ function SlicePlanCard({
           </li>
         ))}
       </ul>
+      {manifest.tables.length > 4 && (
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm db-slice-more-btn"
+          onClick={() => setShowAllTables(v => !v)}
+        >
+          {showAllTables ? '收起表清单' : `展开其余 ${hiddenCount} 张表（共 ${manifest.tables.length} 张）`}
+        </button>
+      )}
 
       {hasDrift && (
         <div className="db-slice-drift">
@@ -181,6 +246,44 @@ function SlicePlanCard({
           <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => onDeny(plan.id)}>
             拒绝
           </button>
+          <button type="button" className="btn btn-ghost btn-sm db-sandbox-remove-btn" disabled={busy} onClick={() => onCopyManifest(plan)}>
+            复制 Manifest
+          </button>
+        </div>
+      )}
+
+      {canRetry && (
+        <div className="db-slice-retry">
+          {!manifest.targetSandboxId && (
+            <input
+              className="input"
+              placeholder="可选：重试时改用本机已有镜像（如 postgres:16）"
+              value={retryImage}
+              disabled={busy}
+              onChange={e => setRetryImage(e.target.value)}
+            />
+          )}
+          <div className="db-sandbox-actions">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={busy}
+              onClick={() => onRetry(plan.id, retryImage.trim() || undefined, hasDrift ? resolution : undefined)}
+            >
+              {busy ? '正在重试…' : '重试执行'}
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => onCopyManifest(plan)}>
+              复制 Manifest
+            </button>
+          </div>
+        </div>
+      )}
+
+      {plan.status === 'succeeded' && (
+        <div className="db-sandbox-actions">
+          <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => onCopyManifest(plan)}>
+            复制 Manifest
+          </button>
         </div>
       )}
     </article>
@@ -188,19 +291,21 @@ function SlicePlanCard({
 }
 
 export function DatabaseSandboxDialog({
-  profiles,
+  profiles: externalProfiles,
   defaultSourceId,
   onProfilesChanged,
   onSelectProfile,
   close,
 }: {
-  profiles: DatabaseProfile[];
+  profiles?: DatabaseProfile[];
   defaultSourceId?: string;
-  onProfilesChanged: (profiles: DatabaseProfile[]) => void;
-  onSelectProfile: (profileId: string) => void;
+  onProfilesChanged?: (profiles: DatabaseProfile[]) => void;
+  onSelectProfile?: (profileId: string) => void;
   close: () => void;
 }) {
   const toast = useToast();
+  const [loadedProfiles, setLoadedProfiles] = useState<DatabaseProfile[]>(externalProfiles ?? []);
+  const profiles = externalProfiles ?? loadedProfiles;
   const sourceProfiles = profiles.filter(p => !p.managedSandboxId);
   const initialSource = sourceProfiles.find(p => p.id === defaultSourceId)?.id ?? sourceProfiles[0]?.id ?? '';
 
@@ -225,11 +330,20 @@ export function DatabaseSandboxDialog({
   const [snapName, setSnapName] = useState('');
   const [confirmRestoreKey, setConfirmRestoreKey] = useState<string>();
   const [copiedTemplate, setCopiedTemplate] = useState<'bootstrap' | 'augment'>();
+  const [activeTab, setActiveTab] = useState<'instances' | 'plans'>('instances');
+  const [tabInitialized, setTabInitialized] = useState(false);
 
   const refreshProfiles = useCallback(async () => {
     const res = await db!.request({ kind: 'list' });
-    if (res.kind === 'profiles') onProfilesChanged(res.profiles);
+    if (res.kind === 'profiles') {
+      setLoadedProfiles(res.profiles);
+      onProfilesChanged?.(res.profiles);
+    }
   }, [onProfilesChanged]);
+
+  useEffect(() => {
+    if (!externalProfiles) void refreshProfiles();
+  }, [externalProfiles, refreshProfiles]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -238,6 +352,11 @@ export function DatabaseSandboxDialog({
       const res = await db!.request({ kind: 'sandbox', operation: { action: 'list' } });
       if (res.kind === 'sandboxes') {
         setState(res);
+        if (!tabInitialized) {
+          const hasActivePlan = (res.plans ?? []).some(p => p.status === 'pending' || p.status === 'running');
+          setActiveTab(hasActivePlan ? 'plans' : 'instances');
+          setTabInitialized(true);
+        }
         if (res.sandboxes.length === 0 && (res.plans?.length ?? 0) === 0 && sourceProfiles.length > 0) setShowCreate(true);
       }
     } catch (e) {
@@ -245,7 +364,7 @@ export function DatabaseSandboxDialog({
     } finally {
       setLoading(false);
     }
-  }, [sourceProfiles.length]);
+  }, [sourceProfiles.length, tabInitialized]);
 
   useEffect(() => {
     void load();
@@ -286,6 +405,35 @@ export function DatabaseSandboxDialog({
       setError(message(e));
     } finally {
       setBusyId(undefined);
+    }
+  }
+
+  async function handleRetryPlan(planId: string, retryImage?: string, driftResolution?: DriftResolution) {
+    if (busyId) return;
+    setBusyId(`plan:${planId}`);
+    setError('');
+    try {
+      const res = await db!.request({ kind: 'sandbox', operation: { action: 'retryPlan', planId, image: retryImage, driftResolution } });
+      if (res.kind === 'sandboxes') {
+        setState(res);
+        await refreshProfiles();
+        const done = res.plans?.find(p => p.id === planId);
+        if (done?.status === 'succeeded') toast('success', '数据切片重试成功并已写入本地复现库。');
+        else if (done?.status === 'failed') toast('error', done.error || '数据切片重试失败。');
+      }
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusyId(undefined);
+    }
+  }
+
+  async function handleCopyManifest(plan: SlicePlanView) {
+    try {
+      await writeClipboardText(JSON.stringify(plan.manifest, null, 2));
+      toast('success', '已复制完整 Manifest JSON。');
+    } catch {
+      toast('error', '复制到剪贴板失败。');
     }
   }
 
@@ -443,6 +591,7 @@ export function DatabaseSandboxDialog({
 
   const sandboxes = state?.sandboxes ?? [];
   const plans = state?.plans ?? [];
+  const pendingCount = plans.filter(p => p.status === 'pending' || p.status === 'running').length;
   const dockerReady = state?.dockerState === 'ready';
 
   return (
@@ -459,7 +608,7 @@ export function DatabaseSandboxDialog({
               type="button"
               className="btn btn-secondary"
               disabled={!!busyId || !dockerReady}
-              onClick={() => setShowCreate(v => !v)}
+              onClick={() => { setActiveTab('instances'); setShowCreate(v => !v); }}
             >
               <Icon name="plus" size={14} />{showCreate ? '收起新建表单' : '新建本地复现库'}
             </button>
@@ -473,6 +622,27 @@ export function DatabaseSandboxDialog({
           <Notice tone="error">{state.dockerMessage || 'Docker 当前不可用，请先启动 Docker Desktop / OrbStack / Colima。'}</Notice>
         )}
         {error && <Notice tone="error">{error}</Notice>}
+
+        <div className="db-sandbox-tabs" role="tablist" aria-label="本地复现库分区">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'instances'}
+            aria-pressed={activeTab === 'instances'}
+            onClick={() => setActiveTab('instances')}
+          >
+            本地实例 ({sandboxes.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'plans'}
+            aria-pressed={activeTab === 'plans'}
+            onClick={() => setActiveTab('plans')}
+          >
+            切片计划 ({plans.length}){pendingCount > 0 && <span className="db-sandbox-tab-alert">待处理 {pendingCount}</span>}
+          </button>
+        </div>
 
         <section className="db-sandbox-prompts" aria-label="外部 AI 提示词模板">
           <div>
@@ -489,22 +659,29 @@ export function DatabaseSandboxDialog({
           </div>
         </section>
 
-        {plans.length > 0 && (
-          <section className="db-slice-plans" aria-label="AI 数据切片计划">
-            <h3>AI 数据切片计划</h3>
-            {plans.map(plan => (
-              <SlicePlanCard
-                key={plan.id}
-                plan={plan}
-                busy={busyId === `plan:${plan.id}`}
-                onApprove={(id, res) => void handleApprovePlan(id, res)}
-                onDeny={id => void handleDenyPlan(id)}
-              />
-            ))}
-          </section>
+        {activeTab === 'plans' && (
+          plans.length === 0 ? (
+            <div className="db-sandbox-empty">
+              <p>还没有 AI 提交的数据切片计划。可以点击上方「复制最小环境提示词」发给外部 Code Agent。</p>
+            </div>
+          ) : (
+            <section className="db-slice-plans" aria-label="AI 数据切片计划">
+              {plans.map(plan => (
+                <SlicePlanCard
+                  key={plan.id}
+                  plan={plan}
+                  busy={busyId === `plan:${plan.id}`}
+                  onApprove={(id, res) => void handleApprovePlan(id, res)}
+                  onRetry={(id, img, res) => void handleRetryPlan(id, img, res)}
+                  onDeny={id => void handleDenyPlan(id)}
+                  onCopyManifest={p => void handleCopyManifest(p)}
+                />
+              ))}
+            </section>
+          )
         )}
 
-        {showCreate && (
+        {activeTab === 'instances' && showCreate && (
           <section className="db-sandbox-create" aria-label="新建本地复现库">
             <h3>从已有连接创建本地 Docker PG</h3>
             <fieldset className="db-form" disabled={!!busyId || !dockerReady}>
@@ -546,7 +723,7 @@ export function DatabaseSandboxDialog({
           </section>
         )}
 
-        {loading && !state ? (
+        {activeTab === 'instances' && (loading && !state ? (
           <p role="status" className="db-sandbox-muted">正在检查托管 Docker PG 状态…</p>
         ) : sandboxes.length === 0 ? (
           <div className="db-sandbox-empty">
@@ -580,48 +757,54 @@ export function DatabaseSandboxDialog({
                       <pre>{item.schemaWarnings.join('\n')}</pre>
                     </details>
                   )}
-                  <div className="db-sandbox-actions">
-                    {item.runtimeState === 'running' ? (
-                      <>
+                  {(item.runtimeState === 'running' || item.runtimeState === 'stopped') && (
+                    <div className="db-sandbox-primary-actions">
+                      {item.runtimeState === 'running' ? (
+                        <>
+                          {onSelectProfile && (
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              disabled={!!busyId}
+                              onClick={() => { onSelectProfile(item.registeredProfileId); close(); }}
+                            >
+                              打开本地库
+                            </button>
+                          )}
+                          <button type="button" className="btn btn-secondary btn-sm" disabled={!!busyId} onClick={() => void copyUrl(item.connectionUrl)}>
+                            复制连接串
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={!!busyId}
+                            onClick={() => void handleAction(item.id, 'cloneSchema')}
+                          >
+                            {busyId === `cloneSchema:${item.id}` ? '克隆中…' : '重克隆结构'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            disabled={!!busyId}
+                            onClick={() => void handleAction(item.id, 'stop')}
+                          >
+                            {isBusy && busyId?.startsWith('stop:') ? '停止中…' : '停止'}
+                          </button>
+                        </>
+                      ) : (
                         <button
                           type="button"
                           className="btn btn-primary btn-sm"
-                          disabled={!!busyId}
-                          onClick={() => { onSelectProfile(item.registeredProfileId); close(); }}
+                          disabled={!!busyId || !dockerReady}
+                          onClick={() => void handleAction(item.id, 'start')}
                         >
-                          打开本地库
+                          {isBusy && busyId?.startsWith('start:') ? '启动中…' : '启动容器'}
                         </button>
-                        <button type="button" className="btn btn-secondary btn-sm" disabled={!!busyId} onClick={() => void copyUrl(item.connectionUrl)}>
-                          复制 DATABASE_URL
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          disabled={!!busyId}
-                          onClick={() => void handleAction(item.id, 'cloneSchema')}
-                        >
-                          {busyId === `cloneSchema:${item.id}` ? '克隆中…' : '重新克隆结构'}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          disabled={!!busyId}
-                          onClick={() => void handleAction(item.id, 'stop')}
-                        >
-                          {isBusy && busyId?.startsWith('stop:') ? '停止中…' : '停止'}
-                        </button>
-                      </>
-                    ) : item.runtimeState === 'stopped' ? (
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        disabled={!!busyId || !dockerReady}
-                        onClick={() => void handleAction(item.id, 'start')}
-                      >
-                        {isBusy && busyId?.startsWith('start:') ? '启动中…' : '启动容器'}
-                      </button>
-                    ) : null}
+                      )}
+                    </div>
+                  )}
 
+                  <div className="db-sandbox-secondary-actions">
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
@@ -779,7 +962,7 @@ export function DatabaseSandboxDialog({
               );
             })}
           </div>
-        )}
+        ))}
       </div>
     </Dialog>
   );

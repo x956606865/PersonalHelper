@@ -88,6 +88,7 @@ export const sandboxActions = z.discriminatedUnion('action', [
   z.object({ action: z.literal('remove'), id: z.uuid(), removeVolume: z.boolean().default(false) }),
   z.object({ action: z.literal('submitPlan'), manifest: sliceManifestV1 }),
   z.object({ action: z.literal('approvePlan'), planId: z.uuid(), driftResolution: driftResolution.optional() }),
+  z.object({ action: z.literal('retryPlan'), planId: z.uuid(), image: safeImage.optional(), driftResolution: driftResolution.optional() }),
   z.object({ action: z.literal('denyPlan'), planId: z.uuid(), reason: z.string().trim().max(300).optional() }),
   z.object({ action: z.literal('sliceHistory'), sandboxId: z.uuid() }),
   z.object({ action: z.enum(['createSnapshot', 'restoreSnapshot', 'deleteSnapshot']), id: z.uuid(), name: sandboxSnapshotName }),

@@ -237,12 +237,27 @@ try {
   assert.equal(history.length, 1);
   assert.equal(history[0].purpose, '复现工单 #4821 退款超时');
 
-  // Test denial path.
+  // Test denial path + persistence reload + retryPlan without re-running agent analysis.
   const submitted2 = await coordinator.submitPlan(1, manifest);
-  const denied = coordinator.denyPlan(submitted2.id, '暂不需要');
+  const denied = await coordinator.denyPlan(submitted2.id, '暂不需要');
   assert.equal(denied.status, 'denied');
 
-  console.log('PASS: M2 slice engine, FK auto-resolution, drift handling & approval coordinator tests.');
+  // Simulate app restart with a fresh coordinator instance reading plans.json.
+  const coordinatorAfterRestart = new DatabaseSliceCoordinator(path.join(workDir, 'data'), {
+    async listSandboxes() { return [sandboxView]; },
+    async getSourceName() { return 'Prod'; },
+    async ensureSandboxReady() { return sandboxView; },
+    async openSourceClient() { return { client: sourceClient, async close() {} }; },
+    async openLocalClient() { return { client: localClient, async close() {} }; },
+    onChanged() {},
+  });
+  const reloadedPlans = await coordinatorAfterRestart.listPlans();
+  assert.equal(reloadedPlans.length, 2);
+  const retried = await coordinatorAfterRestart.retryPlan(1, submitted2.id, { image: 'postgres:16-alpine', driftResolution: 'intersection' });
+  assert.equal(retried.status, 'succeeded');
+  assert.equal(retried.manifest.sandboxOptions?.image, 'postgres:16-alpine');
+
+  console.log('PASS: M2 slice engine, FK auto-resolution, drift handling, persistence & retry tests.');
 } finally {
   await rm(workDir, { recursive: true, force: true });
 }

@@ -21,18 +21,33 @@ export interface SandboxDockerExecResult {
 
 export type SandboxDockerExec = (
   args: string[],
-  options: { env: NodeJS.ProcessEnv; timeoutMs: number; stdin?: string },
+  options: {
+    env: NodeJS.ProcessEnv;
+    timeoutMs: number;
+    stdin?: string;
+    onProgress?: (info: { stdoutBytes: number; lastLine?: string }) => void;
+  },
 ) => Promise<SandboxDockerExecResult>;
 
-const defaultDockerExec: SandboxDockerExec = (args, { env, timeoutMs, stdin }) => new Promise(resolve => {
+const defaultDockerExec: SandboxDockerExec = (args, { env, timeoutMs, stdin, onProgress }) => new Promise(resolve => {
   const child = spawn('docker', args, { env, stdio: ['pipe', 'pipe', 'pipe'] });
   const stdoutChunks: Buffer[] = [];
   const stderrChunks: Buffer[] = [];
   let stdoutBytes = 0;
   let stderrBytes = 0;
+  let lastProgressAt = 0;
+  let lastStderrLine: string | undefined;
   const maxStdout = 32 * 1024 * 1024;
   const maxStderr = 4 * 1024 * 1024;
   let settled = false;
+
+  const emitProgress = (force = false) => {
+    if (!onProgress) return;
+    const now = Date.now();
+    if (!force && now - lastProgressAt < 500) return;
+    lastProgressAt = now;
+    onProgress({ stdoutBytes, lastLine: lastStderrLine });
+  };
 
   const finish = (result: SandboxDockerExecResult) => {
     if (settled) return;
@@ -51,11 +66,18 @@ const defaultDockerExec: SandboxDockerExec = (args, { env, timeoutMs, stdin }) =
       stdoutChunks.push(chunk);
       stdoutBytes += chunk.length;
     }
+    emitProgress();
   });
   child.stderr.on('data', (chunk: Buffer) => {
     if (stderrBytes < maxStderr) {
       stderrChunks.push(chunk);
       stderrBytes += chunk.length;
+    }
+    const text = chunk.toString('utf8');
+    const lines = text.split(/[\r\n]+/).map(l => l.trim()).filter(Boolean);
+    if (lines.length) {
+      lastStderrLine = lines[lines.length - 1]!.slice(0, 140);
+      emitProgress();
     }
   });
   child.on('error', err => {
@@ -93,13 +115,24 @@ export interface SandboxSourceAccess {
 }
 
 const DEFAULT_BASE_PORT = 54330;
-const READY_TIMEOUT_MS = 45_000;
+const READY_TIMEOUT_MS = 60_000;
 const DOCKER_LIST_TIMEOUT_MS = 10_000;
 const DOCKER_ACTION_TIMEOUT_MS = 120_000;
-const DOCKER_DUMP_TIMEOUT_MS = 180_000;
+const DOCKER_PULL_TIMEOUT_MS = 15 * 60_000;
+const DOCKER_DUMP_TIMEOUT_MS = 10 * 60_000;
 
 function firstLine(text: string): string {
   return text.trim().split('\n')[0]?.slice(0, 300) || '没有返回详细错误。';
+}
+
+function maintenanceDb(targetDb: string): string {
+  return targetDb === 'postgres' ? 'template1' : 'postgres';
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 function buildConnectionUrl(record: DatabaseSandboxRecord): string {
@@ -190,8 +223,26 @@ export class DatabaseSandboxManager {
     owner: number,
     manifest: SliceManifestV1,
     driftResolution?: DriftResolution,
+    onStage?: (stage: string) => void,
   ): Promise<DatabaseSandboxView> {
-    if (manifest.mode === 'bootstrap' && !manifest.targetSandboxId) {
+    let sandboxId = manifest.targetSandboxId;
+    if (manifest.mode === 'bootstrap' && !sandboxId) {
+      // Reuse an existing managed sandbox with the same source and name (e.g. after a failed earlier bootstrap)
+      // instead of spawning duplicate same-named containers and connections.
+      const sourceProfile = await this.source.loadProfile(manifest.sourceConnectionId);
+      const desiredName = manifest.sandboxOptions?.name ?? (sourceProfile ? `${sourceProfile.name} · 本地复现` : undefined);
+      if (desiredName) {
+        const current = await this.list();
+        const existingSame = current.sandboxes.find(
+          s => s.sourceProfileId === manifest.sourceConnectionId
+            && s.name === desiredName
+            && s.runtimeState !== 'missing',
+        );
+        if (existingSame) sandboxId = existingSame.id;
+      }
+    }
+
+    if (manifest.mode === 'bootstrap' && !sandboxId) {
       const reply = await this.request(owner, {
         action: 'create',
         sourceProfileId: manifest.sourceConnectionId,
@@ -199,7 +250,7 @@ export class DatabaseSandboxManager {
         image: manifest.sandboxOptions?.image,
         port: manifest.sandboxOptions?.port,
         cloneSchema: true,
-      });
+      }, onStage);
       if (reply.kind !== 'sandboxes' || !reply.created) {
         throw new Error('创建本地 Docker PG 环境失败。');
       }
@@ -209,7 +260,6 @@ export class DatabaseSandboxManager {
       return reply.created;
     }
 
-    const sandboxId = manifest.targetSandboxId;
     if (!sandboxId) throw new Error('未指定目标本地复现库。');
     const current = await this.list();
     if (current.kind !== 'sandboxes') throw new Error('无法读取本地复现库列表。');
@@ -217,13 +267,14 @@ export class DatabaseSandboxManager {
     if (!target) throw new Error('目标本地复现库不存在。');
 
     if (target.runtimeState === 'stopped') {
-      await this.request(owner, { action: 'start', id: sandboxId });
+      onStage?.(`正在启动本地容器 ${target.containerName}…`);
+      await this.request(owner, { action: 'start', id: sandboxId }, onStage);
     } else if (target.runtimeState !== 'running') {
       throw new Error(`本地复现库「${target.name}」当前不可用（${target.runtimeState}），请先检查 Docker 状态。`);
     }
 
     if (driftResolution === 'rebuild' || manifest.mode === 'bootstrap') {
-      const cloned = await this.request(owner, { action: 'cloneSchema', id: sandboxId });
+      const cloned = await this.request(owner, { action: 'cloneSchema', id: sandboxId }, onStage);
       if (cloned.kind === 'sandboxes' && cloned.schemaCloneSummary?.error) {
         throw new Error(cloned.schemaCloneSummary.error);
       }
@@ -250,7 +301,7 @@ export class DatabaseSandboxManager {
     }
     const items = await Promise.all(
       names
-        .filter(n => n.endsWith('.json') && !n.endsWith('.slices.json'))
+        .filter(n => n.endsWith('.json') && !n.endsWith('.slices.json') && n !== 'plans.json')
         .map(n => readJsonFile(join(this.directory, n), databaseSandboxRecord)),
     );
     return items.filter((item): item is DatabaseSandboxRecord => !!item).sort((a, b) => b.createdAt - a.createdAt);
@@ -265,8 +316,13 @@ export class DatabaseSandboxManager {
     await writeJsonFile(this.file(record.id), record);
   }
 
-  private async runDocker(args: string[], timeoutMs: number, stdin?: string): Promise<SandboxDockerExecResult> {
-    return this.exec(args, { env: await this.environment(), timeoutMs, stdin });
+  private async runDocker(
+    args: string[],
+    timeoutMs: number,
+    stdin?: string,
+    onProgress?: (info: { stdoutBytes: number; lastLine?: string }) => void,
+  ): Promise<SandboxDockerExecResult> {
+    return this.exec(args, { env: await this.environment(), timeoutMs, stdin, onProgress });
   }
 
   private async inspectDockerContainers(): Promise<{
@@ -358,7 +414,19 @@ export class DatabaseSandboxManager {
     throw new Error(`等待本地 PostgreSQL 容器 ${record.containerName} 就绪超时。`);
   }
 
-  async request(owner: number, action: SandboxAction): Promise<SandboxReply> {
+  private async ensureImageAvailable(image: string, onStage?: (stage: string) => void): Promise<void> {
+    const inspect = await this.runDocker(['image', 'inspect', image], DOCKER_LIST_TIMEOUT_MS);
+    if (inspect.code === 0) return;
+    onStage?.(`本地未找到镜像 ${image}，正在拉取（首次下载可能耗时数分钟）…`);
+    const pulled = await this.runDocker(['pull', image], DOCKER_PULL_TIMEOUT_MS, undefined, info => {
+      if (info.lastLine) onStage?.(`正在拉取镜像 ${image}：${info.lastLine}`);
+    });
+    if (pulled.code !== 0) {
+      throw new Error(`拉取 Docker 镜像 ${image} 失败：${firstLine(pulled.stderr || pulled.stdout)}。你可以在重试时改用本机已有的 postgres 镜像。`);
+    }
+  }
+
+  async request(owner: number, action: SandboxAction, onStage?: (stage: string) => void): Promise<SandboxReply> {
     if (action.action === 'list') return this.list();
 
     if (action.action === 'create') {
@@ -385,6 +453,9 @@ export class DatabaseSandboxManager {
       const name = action.name ?? `${sourceProfile.name} · 本地复现`;
       const user = 'postgres';
       const password = randomBytes(18).toString('base64url');
+
+      await this.ensureImageAvailable(image, onStage);
+      onStage?.(`正在启动本地容器 ${containerName}（${image}）…`);
 
       const runArgs = [
         'run', '-d',
@@ -451,7 +522,7 @@ export class DatabaseSandboxManager {
 
       let schemaCloneSummary: { warnings: string[]; error?: string } | undefined;
       if (action.cloneSchema) {
-        schemaCloneSummary = await this.cloneSchemaInternal(owner, record);
+        schemaCloneSummary = await this.cloneSchemaInternal(owner, record, onStage);
       }
 
       const reply = await this.list();
@@ -459,7 +530,7 @@ export class DatabaseSandboxManager {
       return { ...reply, created, schemaCloneSummary };
     }
 
-    if (action.action === 'submitPlan' || action.action === 'approvePlan' || action.action === 'denyPlan' || action.action === 'sliceHistory') {
+    if (action.action === 'submitPlan' || action.action === 'approvePlan' || action.action === 'retryPlan' || action.action === 'denyPlan' || action.action === 'sliceHistory') {
       throw new Error('切片计划操作应由切片协调器处理。');
     }
 
@@ -487,7 +558,7 @@ export class DatabaseSandboxManager {
         if (started.code !== 0) throw new Error(`启动容器失败：${firstLine(started.stderr)}`);
         await this.waitUntilReady(record);
       }
-      const schemaCloneSummary = await this.cloneSchemaInternal(owner, record);
+      const schemaCloneSummary = await this.cloneSchemaInternal(owner, record, onStage);
       const reply = await this.list();
       return { ...reply, schemaCloneSummary };
     }
@@ -503,6 +574,7 @@ export class DatabaseSandboxManager {
         await this.waitUntilReady(record);
       }
       const existing = record.snapshots ?? [];
+      const adminDb = maintenanceDb(record.database);
       if (action.action === 'createSnapshot') {
         if (existing.some(s => s.name === action.name)) {
           throw new Error(`快照「${action.name}」已存在，请换一个名称或先删除旧快照。`);
@@ -518,7 +590,7 @@ export class DatabaseSandboxManager {
           `CREATE DATABASE ${escapeIdentifier(dbName)} WITH TEMPLATE ${escapeIdentifier(record.database)};`,
         ].join('\n') + '\n';
         const done = await this.runDocker(
-          ['exec', '-i', record.containerName, 'psql', '-U', record.user, '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'],
+          ['exec', '-i', record.containerName, 'psql', '-U', record.user, '-d', adminDb, '-v', 'ON_ERROR_STOP=1'],
           DOCKER_ACTION_TIMEOUT_MS,
           sql,
         );
@@ -536,7 +608,7 @@ export class DatabaseSandboxManager {
           `CREATE DATABASE ${escapeIdentifier(record.database)} WITH TEMPLATE ${escapeIdentifier(target.dbName)};`,
         ].join('\n') + '\n';
         const done = await this.runDocker(
-          ['exec', '-i', record.containerName, 'psql', '-U', record.user, '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'],
+          ['exec', '-i', record.containerName, 'psql', '-U', record.user, '-d', adminDb, '-v', 'ON_ERROR_STOP=1'],
           DOCKER_ACTION_TIMEOUT_MS,
           sql,
         );
@@ -545,7 +617,7 @@ export class DatabaseSandboxManager {
       }
       const sql = `DROP DATABASE IF EXISTS ${escapeIdentifier(target.dbName)} WITH (FORCE);\n`;
       const done = await this.runDocker(
-        ['exec', '-i', record.containerName, 'psql', '-U', record.user, '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'],
+        ['exec', '-i', record.containerName, 'psql', '-U', record.user, '-d', adminDb, '-v', 'ON_ERROR_STOP=1'],
         DOCKER_ACTION_TIMEOUT_MS,
         sql,
       );
@@ -576,10 +648,12 @@ export class DatabaseSandboxManager {
   private async cloneSchemaInternal(
     owner: number,
     record: DatabaseSandboxRecord,
+    onStage?: (stage: string) => void,
   ): Promise<{ warnings: string[]; error?: string }> {
     let tunnel: Awaited<ReturnType<SandboxSourceAccess['openSourceTunnel']>> | undefined;
     let proxy: Awaited<ReturnType<typeof startSandboxDumpProxy>> | undefined;
     try {
+      onStage?.('正在从源库导出 Schema（多 Schema 大库或高延迟网络可能需要数分钟）…');
       tunnel = await this.source.openSourceTunnel(owner, record.sourceProfileId);
       proxy = await startSandboxDumpProxy(tunnel.upstream);
 
@@ -588,18 +662,25 @@ export class DatabaseSandboxManager {
           'exec',
           '-e', `PGPASSWORD=${tunnel.password}`,
           '-e', `PGSSLMODE=${tunnel.sslMode}`,
-          '-e', 'PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=60000',
+          '-e', 'PGOPTIONS=-c default_transaction_read_only=on',
           record.containerName,
           'pg_dump',
           '--schema-only',
           '--no-owner',
           '--no-privileges',
+          '--verbose',
+          '--lock-wait-timeout=30000',
           '--host', this.hostGateway,
           '--port', String(proxy.port),
           '--username', tunnel.user,
           '--dbname', tunnel.database,
         ],
         DOCKER_DUMP_TIMEOUT_MS,
+        undefined,
+        info => {
+          const detail = info.lastLine ? `：${info.lastLine}` : '';
+          onStage?.(`正在导出 Schema（已接收 ${formatBytes(info.stdoutBytes)}）${detail}`);
+        },
       );
 
       if (dump.code !== 0 || !dump.stdout.trim()) {
@@ -609,10 +690,16 @@ export class DatabaseSandboxManager {
         return { warnings: [], error: errMsg };
       }
 
+      onStage?.(`导出完成（共 ${formatBytes(Buffer.byteLength(dump.stdout, 'utf8'))}），正在重置并导入到本地库…`);
+
       const dbIdent = escapeIdentifier(record.database);
-      const resetSql = `DROP DATABASE IF EXISTS ${dbIdent} WITH (FORCE);\nCREATE DATABASE ${dbIdent};\n`;
+      const adminDb = maintenanceDb(record.database);
+      const resetSql = [
+        `DROP DATABASE IF EXISTS ${dbIdent} WITH (FORCE);`,
+        `CREATE DATABASE ${dbIdent} TEMPLATE template0;`,
+      ].join('\n') + '\n';
       const reset = await this.runDocker(
-        ['exec', '-i', record.containerName, 'psql', '-U', record.user, '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'],
+        ['exec', '-i', record.containerName, 'psql', '-U', record.user, '-d', adminDb, '-v', 'ON_ERROR_STOP=1'],
         DOCKER_ACTION_TIMEOUT_MS,
         resetSql,
       );

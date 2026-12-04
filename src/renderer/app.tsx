@@ -25,6 +25,7 @@ import { CalendarPage } from './pages/calendar';
 import { DashboardPage } from './pages/dashboard';
 import { DatabasePage } from './pages/database';
 import { DatabaseAccessDialog } from './pages/database-access';
+import { DatabaseSandboxDialog } from './pages/database-sandbox';
 import { HttpPage } from './pages/http-projects';
 import { PinboardPage } from './pages/pinboard';
 import { ProjectsPage } from './pages/projects';
@@ -235,13 +236,17 @@ function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | n
   }), []);
   const [accessProfile, setAccessProfile] = useState<string>();
   const [accessTarget, setAccessTarget] = useState<{ id: string }>();
+  const [sandboxNoticeOpen, setSandboxNoticeOpen] = useState(false);
   useEffect(
     () =>
       api.database?.onAccessChanged((id) => {
-        if (id) {
-          setAccessTarget({ id });
-          setAccessProfile((old) => old ?? '');
+        if (!id) return;
+        if (id.startsWith('slice:')) {
+          setSandboxNoticeOpen(true);
+          return;
         }
+        setAccessTarget({ id });
+        setAccessProfile((old) => old ?? '');
       }),
     [],
   );
@@ -633,6 +638,11 @@ function AppBody({ initialWorkspace }: { initialWorkspace: TerminalWorkspace | n
         />
       )}
 
+      {sandboxNoticeOpen && (
+        <DatabaseSandboxDialog
+          close={() => setSandboxNoticeOpen(false)}
+        />
+      )}
       {accessProfile !== undefined && (
         <DatabaseAccessDialog
           initial={accessProfile}

@@ -108,6 +108,12 @@ try {
           }));
           return { code: 0, stdout: lines.join('\n'), stderr: '' };
         }
+        if (cmd === 'image' && args[1] === 'inspect') {
+          return { code: 1, stdout: '', stderr: 'No such image' };
+        }
+        if (cmd === 'pull') {
+          return { code: 0, stdout: 'Status: Downloaded newer image\n', stderr: '' };
+        }
         if (cmd === 'run') {
           const name = args[args.indexOf('--name') + 1];
           const image = args[args.length - 1];
@@ -118,7 +124,8 @@ try {
           return { code: 0, stdout: 'accepting connections\n', stderr: '' };
         }
         if (cmd === 'exec' && args.includes('pg_dump')) {
-          assert.ok(args.includes('PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=60000'));
+          assert.ok(args.includes('PGOPTIONS=-c default_transaction_read_only=on'));
+          assert.ok(args.includes('--lock-wait-timeout=30000'));
           assert.ok(args.includes('--schema-only'));
           return { code: 0, stdout: 'CREATE TABLE public.orders (id bigint primary key);\n', stderr: '' };
         }
@@ -164,6 +171,7 @@ try {
   const sb = createdReply.created;
   assert.ok(sb);
   assert.equal(sb.image, 'postgres:16');
+  assert.ok(dockerCalls.some(c => c.args[0] === 'pull' && c.args[1] === 'postgres:16'), 'Should explicitly pull missing image');
   assert.equal(sb.runtimeState, 'running');
   assert.equal(sb.database, 'app_prod');
   assert.equal(sb.schemaWarnings?.length, 1);
@@ -195,6 +203,21 @@ try {
 
   const deletedSnap = await manager.request(1, { action: 'deleteSnapshot', id: sb.id, name: 'base-dev' });
   assert.equal(deletedSnap.sandboxes[0].snapshots.length, 0);
+
+  // Re-running bootstrap with the same source + name should reuse the existing sandbox rather than creating a duplicate.
+  const reused = await manager.ensureSandboxReady(1, {
+    version: 1,
+    mode: 'bootstrap',
+    purpose: '同名重试复用',
+    sourceConnectionId: sourceId,
+    defaultConflict: 'ignore',
+    autoResolveParents: true,
+    maxParentDepth: 5,
+    logicalForeignKeys: [],
+    tables: [{ strategy: 'full', schema: 'public', name: 'orders', limit: 10 }],
+  });
+  assert.equal(reused.id, sb.id);
+  assert.equal((await manager.list()).sandboxes.length, 1);
 
   // Remove with volume cleanup removes both container and registered profile.
   const removed = await manager.request(1, { action: 'remove', id: sb.id, removeVolume: true });

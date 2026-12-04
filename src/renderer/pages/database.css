@@ -363,8 +363,8 @@
 .db-sandbox-create {display:grid;gap:12px;padding:14px;border:1px solid var(--border);border-radius:10px;background:var(--muted)}
 .db-sandbox-create h3 {margin:0;font-size:14px;font-weight:600}
 .db-sandbox-create-actions {display:flex;justify-content:flex-end}
-.db-sandbox-list {display:grid;gap:10px;max-height:48vh;overflow:auto}
-.db-sandbox-card {display:grid;gap:8px;padding:12px 14px;border:1px solid var(--border);border-radius:10px;background:var(--card)}
+.db-sandbox-list {display:grid;gap:12px}
+.db-sandbox-card {display:grid;gap:10px;padding:14px 16px;border:1px solid var(--border);border-radius:10px;background:var(--card)}
 .db-sandbox-card-head {display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
 .db-sandbox-card-head>div {display:grid;gap:3px;min-width:0}
 .db-sandbox-card-head strong {font-size:14px;font-weight:600;overflow-wrap:anywhere}
@@ -411,3 +411,18 @@
 .db-sandbox-prompts>div:first-child {display:grid;gap:2px;min-width:0}
 .db-sandbox-prompts strong {font-size:13px;font-weight:600}
 .db-sandbox-prompt-actions {display:flex;flex-wrap:wrap;gap:6px}
+
+.db-slice-retry {display:grid;gap:8px;padding-top:4px}
+.db-slice-retry .input {height:30px}
+.db-sandbox-tabs {display:flex;gap:6px;padding:4px;border-radius:9px;background:var(--muted)}
+.db-sandbox-tabs button {flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:7px 12px;border:0;border-radius:7px;background:transparent;color:var(--muted-foreground);font:inherit;font-size:13px;font-weight:500;cursor:pointer}
+.db-sandbox-tabs button[aria-pressed=true] {background:var(--card);color:var(--foreground);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.db-sandbox-tab-alert {font-size:11px;padding:1px 6px;border-radius:99px;background:var(--accent);color:var(--accent-foreground);font-weight:600}
+.db-sandbox-primary-actions {display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-top:2px}
+.db-sandbox-secondary-actions {display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-top:8px;border-top:1px solid var(--border)}
+.db-slice-head-right {display:flex;align-items:center;gap:6px;flex-shrink:0}
+.db-slice-more-btn {justify-self:start}
+.db-slice-plan-compact {gap:6px}
+.db-slice-compact-row {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.db-slice-compact-foot {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.db-slice-compact-actions {display:flex;align-items:center;gap:6px}

@@ -30,7 +30,7 @@ const workDir = await mkdtemp(path.join(os.tmpdir(), 'rei-docker-live-'));
 const sourceContainer = `reipanel-live-src-${Date.now().toString(36)}`;
 const sourcePort = await pickFreePort();
 const sourcePassword = 'live-source-password';
-const sourceDb = 'commerce_prod';
+const sourceDb = 'postgres';
 let sandboxId;
 let manager;
 
@@ -228,13 +228,18 @@ try {
     },
   });
 
+  // Track live stage progress updates during real pg_dump --verbose.
+  const observedStages = [];
   const coordinator = new DatabaseSliceCoordinator(path.join(workDir, 'data'), {
     async listSandboxes() {
       const r = await manager.list();
       return r.sandboxes;
     },
     async getSourceName() { return 'Prod Live Sim'; },
-    ensureSandboxReady: (owner, manifest, res) => manager.ensureSandboxReady(owner, manifest, res),
+    ensureSandboxReady: (owner, manifest, res, onStage) => manager.ensureSandboxReady(owner, manifest, res, stage => {
+      observedStages.push(stage);
+      onStage?.(stage);
+    }),
     openSourceClient: async () => {
       const client = await openSource();
       return { client, close: async () => { await client.end(); } };
@@ -265,6 +270,7 @@ try {
   });
   const bootDone = await coordinator.approvePlan(1, bootPlan.id);
   assert.equal(bootDone.status, 'succeeded', `Bootstrap failed: ${bootDone.error}`);
+  assert.ok(observedStages.some(s => s.includes('正在导出 Schema（已接收')), `Expected live pg_dump progress stage, got: ${observedStages.join(' | ')}`);
   sandboxId = bootDone.report.sandboxId;
   console.log(`      Bootstrap succeeded in ${bootDone.report.elapsedMs}ms, written ${bootDone.report.totalWritten} rows.`);
 

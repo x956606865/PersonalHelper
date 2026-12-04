@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 export const SLICE_MAX_ROWS_PER_TABLE = 5000;
 export const SLICE_MAX_TOTAL_ROWS = 20000;
-export const SLICE_STATEMENT_TIMEOUT_MS = 15_000;
+export const SLICE_STATEMENT_TIMEOUT_MS = 60_000;
 export const SLICE_MAX_PARENT_DEPTH = 8;
 
 const ident = z.string().trim().min(1).max(128).refine(v => !v.includes('\0'));

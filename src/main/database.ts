@@ -167,7 +167,7 @@ export class DatabaseHost {
         return res.kind==='sandboxes'?res.sandboxes:[];
       },
       getSourceName:async profileId=>(await this.load(profileId))?.name,
-      ensureSandboxReady:(owner,manifest,driftResolution)=>this.sandbox.ensureSandboxReady(owner,manifest,driftResolution),
+      ensureSandboxReady:(owner,manifest,driftResolution,onStage)=>this.sandbox.ensureSandboxReady(owner,manifest,driftResolution,onStage),
       openSourceClient:async(owner,profileId)=>{
         const tempSession=randomUUID();
         const profile=await this.load(profileId);if(!profile)throw new Error('源数据库连接不存在或已被删除。');
@@ -401,22 +401,26 @@ export class DatabaseHost {
     if(req.kind==='agentAccess')return this.access.request(owner,req.operation);
     if(req.kind==='sandbox'){
       const op=req.operation;
-      if(op.action==='list')return this.sandbox.list(this.slices.listPlans());
+      if(op.action==='list')return this.sandbox.list(await this.slices.listPlans());
       if(op.action==='sliceHistory')return {kind:'sandboxSliceHistory',sandboxId:op.sandboxId,entries:await this.slices.listHistory(op.sandboxId)};
       if(op.action==='submitPlan'){
         await this.slices.submitPlan(owner,op.manifest);
-        return this.sandbox.list(this.slices.listPlans());
+        return this.sandbox.list(await this.slices.listPlans());
       }
       if(op.action==='approvePlan'){
         await this.slices.approvePlan(owner,op.planId,op.driftResolution);
-        return this.sandbox.list(this.slices.listPlans());
+        return this.sandbox.list(await this.slices.listPlans());
+      }
+      if(op.action==='retryPlan'){
+        await this.slices.retryPlan(owner,op.planId,{image:op.image,driftResolution:op.driftResolution});
+        return this.sandbox.list(await this.slices.listPlans());
       }
       if(op.action==='denyPlan'){
-        this.slices.denyPlan(op.planId,op.reason);
-        return this.sandbox.list(this.slices.listPlans());
+        await this.slices.denyPlan(op.planId,op.reason);
+        return this.sandbox.list(await this.slices.listPlans());
       }
       const reply=await this.sandbox.request(owner,op);
-      return reply.kind==='sandboxes'?{...reply,plans:this.slices.listPlans()}:reply;
+      return reply.kind==='sandboxes'?{...reply,plans:await this.slices.listPlans()}:reply;
     }
     if(req.kind==='list')return this.list();
     if(req.kind==='exportCsv')return {kind:'csvExport',saved:await exportResultCsv(BrowserWindow.fromId(owner)!,req)};
