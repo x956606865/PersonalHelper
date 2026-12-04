@@ -58,8 +58,8 @@ const paths = await packager({
   ignore: win64 ? [/^\/node_modules\/node-pty(?:\/|$)/, /^\/dist\/native(?:\/|$)/, /^\/(?!dist(?:\/|$)|package\.json$|node_modules(?:\/|$))/] : [
     /^\/node_modules\/node-pty\/(?!package\.json$|LICENSE$|lib(?:\/|$)|prebuilds(?:\/|$))/,
     new RegExp(`^/node_modules/node-pty/prebuilds/(?!darwin-${arch}(?:/|$))`),
-    /^\/(?:src|scripts|tests|docs|out|build|\.cache|\.spike-data|\.local-data|\.git)(?:\/|$)/,
-    /^\/(?:README\.md|tsconfig\.json|\.npmrc|\.gitignore|package-lock\.json)$/],
+    /^\/dist\/.*\.map$/,
+    /^\/(?!dist(?:\/|$)|package\.json$|node_modules(?:\/|$))/],
   electronZipDir,
   download: { cacheRoot },
   osxSign: false,

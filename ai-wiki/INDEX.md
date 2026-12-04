@@ -4,6 +4,8 @@ AI 协作用的项目知识库，补充而不替代 `docs/`（需求在 `docs/mo
 
 [RSS 阅读模块](../docs/modules/rss.md) · [打包版验收](../docs/plans/2026-11-27-rss-reader.md)
 
+[产品官网与 macOS 发布](../docs/engineering/product-site-release.md) · 官网目录、安装包制作与公开发布验收。
+
 ## 文件清单
 
 | 文件 | 用途 | 何时更新 |

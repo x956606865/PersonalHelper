@@ -1,5 +1,7 @@
 # reiPanel
 
+[产品官网与界面导览](https://x956606865.github.io/PersonalHelper/) · [下载 macOS 版（Apple 芯片）](https://github.com/x956606865/PersonalHelper/releases/latest/download/ReiPanel-macOS-arm64.dmg) · [发布流程](docs/engineering/product-site-release.md)
+
 供个人使用的 macOS 工作台：汇总信息、安排日常事务、管理广义项目，并处理项目的本机 env 和本地服务。
 
 Electron + React + TypeScript，SQLite 使用 better-sqlite3。当前已接通父任务 Markdown 备注、图片与文件附件，普通任务的创建、编辑、查询、完成和撤销，一层子任务、父子完成联动、固定／完成间隔重复及最近完成撤销、项目、清单、Inbox 和归档。项目说明、独立 Markdown 文档、里程碑、项目当前统计、手动日程、今日／日历聚合及中国大陆节假日、补班缓存也已接通。UI 使用 `window.reiPanel.tasks`（0.7.0）、`taskNotes`（0.1.0）、`projects` 与 `taskLists`（组织契约 0.2.0）、`projectContent`、`milestones`、`holidays`（各 0.1.0）、`calendarEvents`（0.2.1）、`todayOrdering`、`env`、`services`、`releases`（各 0.1.0）与 `schedule`（0.5.0），与共享 Mock 使用相同接口，包含真实持久化、版本冲突保护及跨窗口事件。
