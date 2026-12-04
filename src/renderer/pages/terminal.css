@@ -22,6 +22,7 @@
   gap: 3px;
   min-width: 0;
   overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: thin;
 }
 .terminal-tab-item {
@@ -109,26 +110,223 @@
 .terminal-tools { margin-left: auto; display: flex; align-items:center; flex: none; gap: 2px; }
 .terminal-tools-divider { width:1px; height:16px; margin:0 4px; background:var(--border); }
 .terminal-tools > button { width: 30px; height: 30px; }
-/* The trigger anchors a native popover, including keyboard and outside-click dismissal. */
-.terminal-picker-trigger {anchor-name:--terminal-tool-trigger;}
-.terminal-tool-menu {
-  position-anchor:--terminal-tool-trigger; position:fixed; inset:auto; top:anchor(bottom); right:anchor(right); margin:5px 0 0;
-  box-sizing:border-box; width:216px; padding:5px; max-height:70vh; overflow:auto;
-  color:var(--foreground); background:var(--popover); border:1px solid var(--border);
-  border-radius:10px; box-shadow:var(--shadow-soft);
+/* Terminal tool panel and adaptive pinned toolbar controls. */
+.terminal-pinned-measure {
+  position: fixed;
+  top: -9999px;
+  left: -9999px;
+  visibility: hidden;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
 }
-.terminal-tool-row {display:flex; align-items:center; gap:2px;}
-.terminal-tool-launch,.terminal-pin {height:32px; border:0; border-radius:5px; cursor:pointer;}
-.terminal-tool-launch {display:flex; flex:1; align-items:center; gap:9px; padding:0 8px; font:inherit; font-size:13px; color:inherit; background:transparent;}
-.terminal-tool-row > .terminal-icon {flex:none;}
-.terminal-tool-row .terminal-tool-launch {min-width:0;overflow-wrap:anywhere;text-align:left;}
-.terminal-tool-launch svg {flex:none;color:var(--muted-foreground);}
-.terminal-tool-launch:enabled:hover,.terminal-pin:hover {background:var(--secondary-hover);}
-.terminal-tool-launch:disabled {opacity:.5;cursor:default;}
-.terminal-tool-menu .terminal-pin {width:30px; background:transparent;}
-.terminal-tool-menu .terminal-pin[aria-pressed=true] {color:var(--primary);}
-.terminal-pin[aria-pressed=true] svg {fill:currentColor;}
-.terminal-tools:has(.terminal-tool-menu:popover-open) .terminal-picker-trigger {background:var(--muted);color:var(--foreground);}
+.terminal-tools > .terminal-pinned-tool,
+.terminal-pinned-measure-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  width: auto;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.terminal-tools > .terminal-pinned-tool[data-compact="true"] {
+  width: 30px;
+  padding: 0;
+}
+.terminal-tools > .terminal-pinned-tool svg,
+.terminal-pinned-measure-item svg {
+  flex: none;
+}
+.terminal-tools > .terminal-pinned-tool span,
+.terminal-pinned-measure-item span {
+  max-width: 9em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The trigger anchors a native popover, including keyboard and outside-click dismissal. */
+.terminal-picker-trigger {
+  anchor-name: --terminal-tool-trigger;
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--secondary) 70%, transparent);
+  border: 1px solid var(--border);
+}
+.terminal-picker-trigger:hover {
+  background: var(--secondary-hover);
+}
+.terminal-tool-menu {
+  position-anchor: --terminal-tool-trigger;
+  position: fixed;
+  inset: auto;
+  top: anchor(bottom);
+  right: anchor(right);
+  margin: 6px 0 0;
+  box-sizing: border-box;
+  width: min(392px, calc(100vw - 16px));
+  padding: 12px;
+  max-height: min(74vh, 620px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  color: var(--foreground);
+  background: var(--popover);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-soft);
+}
+.terminal-tool-section-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 0 2px;
+}
+.terminal-tool-section-header span {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.terminal-tool-section-header small {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.terminal-tool-section-actions {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.terminal-tool-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.terminal-tool-tile {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  border-radius: 9px;
+}
+.terminal-tool-launch {
+  width: 100%;
+  min-height: 78px;
+  padding: 16px 6px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--secondary) 55%, var(--popover));
+  color: var(--foreground);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.3;
+  font-weight: 500;
+  text-align: center;
+  cursor: pointer;
+  transition: background-color var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast);
+}
+.terminal-tool-glyph {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: var(--card);
+  color: var(--muted-foreground);
+  transition: background-color var(--dur-fast), color var(--dur-fast);
+}
+.terminal-tool-label {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.terminal-tool-launch[data-create="true"] {
+  border-style: dashed;
+  background: transparent;
+}
+.terminal-tool-launch:enabled:hover {
+  background: var(--secondary-hover);
+  border-color: color-mix(in srgb, var(--foreground) 16%, var(--border));
+}
+.terminal-tool-launch:enabled:hover .terminal-tool-glyph {
+  color: var(--foreground);
+}
+.terminal-tool-launch[data-create="true"]:enabled:hover {
+  border-style: solid;
+}
+.terminal-tool-launch[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  border-color: color-mix(in srgb, var(--primary) 35%, var(--border));
+}
+.terminal-tool-launch[aria-pressed="true"] .terminal-tool-glyph {
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  color: var(--primary);
+}
+.terminal-tool-launch:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -1px;
+}
+.terminal-tool-tile:has(> .terminal-tool-launch:disabled) {
+  cursor: not-allowed;
+}
+.terminal-tool-launch:disabled {
+  opacity: 0.48;
+  pointer-events: none;
+  background: transparent;
+}
+.terminal-tool-tile .terminal-pin,
+.terminal-tool-tile .terminal-tool-edit {
+  position: absolute;
+  top: 4px;
+  z-index: 1;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted-foreground);
+  opacity: 0.34;
+  transition: opacity var(--dur-fast), background-color var(--dur-fast), color var(--dur-fast);
+}
+.terminal-tool-tile .terminal-pin { right: 4px; }
+.terminal-tool-tile .terminal-tool-edit { left: 4px; }
+.terminal-tool-tile:hover .terminal-pin,
+.terminal-tool-tile:focus-within .terminal-pin,
+.terminal-tool-tile:hover .terminal-tool-edit,
+.terminal-tool-tile:focus-within .terminal-tool-edit {
+  opacity: 1;
+}
+.terminal-tool-tile .terminal-pin:hover,
+.terminal-tool-tile .terminal-tool-edit:hover {
+  background: var(--secondary-hover);
+  color: var(--foreground);
+}
+.terminal-tool-tile .terminal-pin[aria-pressed="true"] {
+  opacity: 1;
+  color: var(--primary);
+  background: var(--accent);
+}
+.terminal-pin[aria-pressed="true"] svg { fill: currentColor; }
+.terminal-tools:has(.terminal-tool-menu:popover-open) .terminal-picker-trigger {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  border-color: color-mix(in srgb, var(--primary) 35%, var(--border));
+}
+/* End terminal tool panel */
 .terminal-font-preview { margin: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 14px; overflow-x: auto; }
 .terminal-divider { position: absolute; z-index: 1; touch-action: none; }
 .terminal-divider::before { content: ""; position: absolute; background: var(--border); }
@@ -613,8 +811,7 @@ button.performance-metric:hover span,button.performance-metric[aria-expanded=tru
 .terminal-action-preview {margin:0;padding:10px 12px;max-height:24vh;overflow:auto;background:var(--muted);border-radius:var(--radius-sm);white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 var(--font-mono);user-select:text}
 .saved-action-fields {border-top:1px solid var(--border);padding-top:10px}
 .saved-action-fields textarea {min-height:56px}
-.terminal-icon.terminal-action-pin {display:inline-flex;align-items:center;gap:5px;width:auto;padding-inline:6px}
-.terminal-action-pin span {max-width:9em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Pinned action tool inherits adaptive width/label rules from .terminal-pinned-tool. */
 
 .ssh-classification {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .ssh-classification select,.ssh-list-tools .ssh-search {min-width:0}

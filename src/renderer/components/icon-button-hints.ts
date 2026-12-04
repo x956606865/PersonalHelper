@@ -1,5 +1,9 @@
 // Existing titles use the platform tooltip. Elements with `data-hint`, or icon-only
 // buttons that expose an accessible name without `title`, show a fast top-layer popover.
+export const HINT_OPEN_DELAY_MS = 80;
+export const HINT_WARM_DELAY_MS = 20;
+export const HINT_WARM_WINDOW_MS = 350;
+
 export function installIconButtonHints() {
   const hint = document.createElement('div');
   hint.className = 'icon-button-hint';
@@ -8,11 +12,15 @@ export function installIconButtonHints() {
   document.body.append(hint);
   let active: HTMLElement | undefined;
   let timer: number | undefined;
+  let lastShownAt = -Infinity;
   function hide() {
     if (!active) return;
     window.clearTimeout(timer);
     active = undefined;
-    hint.hidePopover();
+    if (hint.matches(':popover-open')) {
+      lastShownAt = performance.now();
+      hint.hidePopover();
+    }
   }
   function enter(event: Event) {
     const target =
@@ -32,10 +40,11 @@ export function installIconButtonHints() {
       return;
     }
     active = target;
+    const delay = performance.now() - lastShownAt <= HINT_WARM_WINDOW_MS ? HINT_WARM_DELAY_MS : HINT_OPEN_DELAY_MS;
     timer = window.setTimeout(() => {
       if (!target.isConnected || !target.checkVisibility()) return;
       const label =
-        explicitHint ||
+        target.getAttribute('data-hint') ||
         target.getAttribute('aria-label') ||
         target
           .getAttribute('aria-labelledby')
@@ -44,6 +53,9 @@ export function installIconButtonHints() {
           .filter(Boolean)
           .join(' ');
       if (!label) return;
+      // Reset position before measuring so a prior right-edge placement never wraps the next hint prematurely.
+      hint.style.left = '0px';
+      hint.style.top = '0px';
       hint.textContent = label;
       hint.showPopover();
       const anchor = target.getBoundingClientRect();
@@ -54,7 +66,7 @@ export function installIconButtonHints() {
         (anchor.bottom + box.height + 12 <= innerHeight
           ? anchor.bottom + 6
           : Math.max(6, anchor.top - box.height - 6)) + 'px';
-    }, 260);
+    }, delay);
   }
   function leave(event: MouseEvent | FocusEvent) {
     if (active && !(event.relatedTarget instanceof Node && active.contains(event.relatedTarget))) hide();

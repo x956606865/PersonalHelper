@@ -571,10 +571,10 @@ export function TerminalPage({
       open:()=>{if(focusedPane)setToolsPane({id:focusedPane.id,cwd:focusedPane.remoteDirectory,host:focusedPane.ssh && sshLabel(focusedPane.ssh)});}},
     {id:'pm2',name:'PM2 进程',icon:'listProcesses',disabled:focusedPane?.state!=='running',pressed:pm2Open,open:()=>setPm2Open(value=>!value)},
     {id:'git',name:'Git 版本',icon:'branch',disabled:focusedPane?.state!=='running',pressed:gitOpen,open:()=>setGitOpen(value=>!value)},
-    {id:'cron',name:'定时任务',icon:'clock',disabled:!directorySource || !focusedPane?.ssh,open:()=>setCronOpen(true)},
+    {id:'cron',name:'定时任务',icon:'clock',disabled:!directorySource || !focusedPane?.ssh,title:!focusedPane?.ssh ? '仅 SSH 窗格可用' : undefined,open:()=>setCronOpen(true)},
     {id:'listening-ports',name:'监听端口',icon:'network',disabled:!directorySource,open:()=>setPortsOpen(true)},
-    {id:'system-services',name:'系统服务',icon:'cog',disabled:!directorySource || !focusedPane?.ssh,open:()=>setServicesOpen(true)},
-    {id:'firewall',name:'防火墙',icon:'lock',disabled:!directorySource || !focusedPane?.ssh,open:()=>setFirewallOpen(true)},
+    {id:'system-services',name:'系统服务',icon:'cog',disabled:!directorySource || !focusedPane?.ssh,title:!focusedPane?.ssh ? '仅 SSH 窗格可用' : undefined,open:()=>setServicesOpen(true)},
+    {id:'firewall',name:'防火墙',icon:'lock',disabled:!directorySource || !focusedPane?.ssh,title:!focusedPane?.ssh ? '仅 SSH 窗格可用' : undefined,open:()=>setFirewallOpen(true)},
     {id:'nginx',name:'Nginx 管理',icon:'globe',disabled:!directorySource,open:()=>{if(directorySource)setNginxPane({id:directorySource,host:backgroundHost || '本机 Mac'});}},
     {id:'performance',name:'系统性能',icon:'activity',disabled:!!focusedPane?.container,pressed:performanceOpen,open:()=>setPerformanceOpen(value=>!value)},
   );
@@ -641,11 +641,11 @@ export function TerminalPage({
               }} /> : <button type="button" className="terminal-tab" role="tab" id={'tab-' + tab.id} aria-controls="terminal-workspace" draggable={acceptsKeys}
               onDragStart={event=>startDrag(event,tab.id)} onDragEnd={endDrag}
               aria-selected={activeTab?.id === tab.id} onClick={() => selectTab(tab)}
-              onDoubleClick={() => setRenaming({ id: tab.id, initialTitle: title })} title={(container ? container.host+' · '+container.context+' · '+container.name : title) + '（双击改名）'}>
+              onDoubleClick={() => setRenaming({ id: tab.id, initialTitle: title })} data-hint={(container ? container.host+' · '+container.context+' · '+container.name : title) + '（双击改名）'}>
               <Icon name={container?"box":"terminal"} size={14} /><span>{title}</span>{environment && <small className="ssh-tab-environment">{environment}</small>}
             </button>}
             <button type="button" className="terminal-icon terminal-tab-close" aria-label={'关闭' + label}
-              title="关闭标签" disabled={closing || panes.some(p => p.state === 'starting')} onClick={() => requestClose({ label, panes })}>
+              data-hint="关闭标签" disabled={closing || panes.some(p => p.state === 'starting')} onClick={() => requestClose({ label, panes })}>
               <Icon name="x" size={12} />
             </button>
           </div>;
@@ -661,11 +661,11 @@ export function TerminalPage({
           const pane=tab && placeLayout(tab.layout).panes.find(p=>p.pane.id===drag.pane)?.pane;
           if(tab && pane) detachPane(tab,pane);
         }}>
-        <button type="button" className="terminal-icon terminal-add" aria-label="新建终端" title="新建终端（⌘T）" onClick={() => addTab()}>
+        <button type="button" className="terminal-icon terminal-add" aria-label="新建终端" data-hint="新建终端（⌘T）" onClick={() => addTab()}>
           <Icon name="plus" size={16} />
         </button>
         {drag?.pane && <span className="terminal-detach-label">拆为新标签</span>}
-        <label className="terminal-icon terminal-location" title="选择新标签的起始目录或项目目标">
+        <label className="terminal-icon terminal-location" data-hint="选择新标签的起始目录或项目目标">
           <Icon name="chevronDown" size={12} />
           <select value="" aria-label="新标签起始目录" onChange={event => {
             const raw = event.target.value;
@@ -709,16 +709,16 @@ export function TerminalPage({
       <div className="terminal-tools" role="group" aria-label="终端工具栏">
         {visible && <TerminalToolPicker tools={terminalTools}/>}
         <span className="terminal-tools-divider" aria-hidden="true"/>
-        <button className="terminal-icon" aria-label="终端设置" title="终端设置" onClick={() => setPreferencesOpen(true)}><Icon name="settings" /></button>
+        <button className="terminal-icon" aria-label="终端设置" data-hint="终端设置" onClick={() => setPreferencesOpen(true)}><Icon name="settings" /></button>
         {activeTab && <>
-        <button className="terminal-icon" aria-label="左右分屏" title="左右分屏（⌘D）" onClick={() => splitPane('row')}><SplitIcon axis="row" /></button>
-        <button className="terminal-icon" aria-label="上下分屏" title="上下分屏（⌘⇧D）" onClick={() => splitPane('column')}><SplitIcon axis="column" /></button>
+        <button className="terminal-icon" aria-label="左右分屏" data-hint="左右分屏（⌘D）" onClick={() => splitPane('row')}><SplitIcon axis="row" /></button>
+        <button className="terminal-icon" aria-label="上下分屏" data-hint="上下分屏（⌘⇧D）" onClick={() => splitPane('column')}><SplitIcon axis="column" /></button>
         {activeTab.layout.kind === 'split' && <button className="terminal-icon" aria-keyshortcuts="Meta+Shift+Enter"
-          aria-label={activeTab.maximized ? '恢复分屏' : '最大化当前窗格'} title={(activeTab.maximized ? '恢复分屏' : '最大化当前窗格') + '（⌘⇧↵）'}
+          aria-label={activeTab.maximized ? '恢复分屏' : '最大化当前窗格'} data-hint={(activeTab.maximized ? '恢复分屏' : '最大化当前窗格') + '（⌘⇧↵）'}
           onMouseDown={e => e.preventDefault()} onClick={toggleMaximize}><Icon name={activeTab.maximized ? 'minimize' : 'resize'}/></button>}
-        {activeTab.layout.kind === 'split' && <button className="terminal-icon" aria-label="关闭当前窗格" title="关闭当前窗格（⌘W）"
+        {activeTab.layout.kind === 'split' && <button className="terminal-icon" aria-label="关闭当前窗格" data-hint="关闭当前窗格（⌘W）"
           onClick={closeFocused}><Icon name="x" size={14} /></button>}
-        <button className="terminal-icon" aria-label="搜索当前窗格" title="搜索当前窗格（⌘F）" onClick={openSearch}><Icon name="search" /></button>
+        <button className="terminal-icon" aria-label="搜索当前窗格" data-hint="搜索当前窗格（⌘F）" onClick={openSearch}><Icon name="search" /></button>
         </>}
       </div>
     </div>
@@ -765,7 +765,7 @@ export function TerminalPage({
         const active=visible && Boolean(activeTab) && tab.id===activeTab?.id;
         return panes.map(({pane,rect},index)=><TerminalPane key={pane.id} pane={pane}
           moveHandle={panes.length>1 && <button type="button" draggable className="terminal-icon terminal-pane-grip"
-            title="拖到 + 或点击，拆为独立标签" aria-label={'拆出窗格 '+(index+1)}
+            data-hint="拖到 + 或点击，拆为独立标签" aria-label={'拆出窗格 '+(index+1)}
             onDragStart={event=>startDrag(event,tab.id,pane.id)} onDragEnd={endDrag}
             onClick={()=>detachPane(tab,pane)}><Icon name="grip" size={14}/></button>}
           rect={tab.maximized && pane.id === tab.focused ? fullPane : rect} active={active && (!tab.maximized || pane.id === tab.focused)}
