@@ -39,7 +39,7 @@ try {
     assert.ok(feature.x >= studio.x && feature.y >= studio.y && feature.y + feature.height <= studio.y + studio.height + 1);
     await page.screenshot({path:path.join(shots,name+'.png'),animations:'disabled',fullPage:true});
     const tabs=page.getByRole('tab');
-    const keys = ['project-mcp','ai-models','api-workspace','api-notes','documents','db-review','terminal','tables'];
+    const keys = ['project-mcp','ai-models','api-workspace','api-notes','documents','db-review','db-sandbox','terminal','tables'];
     assert.deepEqual(await tabs.evaluateAll(items => items.map(item => item.dataset.view)), keys);
     assert.doesNotMatch(await page.locator('main').innerText(), /便利贴墙/);
     assert.match(await page.locator('#features').innerText(), /逐条确认/);

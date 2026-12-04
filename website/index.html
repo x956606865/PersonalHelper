@@ -4,8 +4,8 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#fbfaf8">
   <title>Rei 工作台 · 把 AI 接进项目的 macOS 工作台</title>
-  <meta name="description" content="在 Mac 上统一管理 AI 模型、终端和多功能表格。通过项目 MCP 让 Agent 维护文档与接口，按授权查询数据库，逐条确认更新。">
-  <link rel="icon" href="./assets/rei.webp"><link rel="stylesheet" href="./style.css?v=project-tour-2"><script src="./site.js?v=project-tour-2" defer></script>
+  <meta name="description" content="在 Mac 上统一管理 AI 模型、终端和多功能表格。通过项目 MCP 让 Agent 维护文档与接口、按授权查询并逐条确认数据库更新，还能从线上只读库一键切出本地 Docker PG 复现与开发环境。">
+  <link rel="icon" href="./assets/rei.webp"><link rel="stylesheet" href="./style.css?v=db-sandbox-1"><script src="./site.js?v=db-sandbox-1" defer></script>
 </head>
 <body>
 <header class="top"><div class="shell top-inner">
@@ -17,7 +17,7 @@
   <div class="intro">
     <p class="platform"><span aria-hidden="true"></span> 为 macOS 打造</p>
     <h1>让 AI 加入<br>你的<span>工作台。</span></h1>
-    <p class="lead">任务、文档、接口、终端和表格，都在一处。通过统一的 MCP 入口，让 AI 随代码更新项目资料、按授权查询数据库。AI 提议的数据库更新，由你逐条确认。</p>
+    <p class="lead">任务、文档、接口、终端和表格，都在一处。通过统一的 MCP 入口，让 AI 随代码更新项目资料、按授权查询并逐条确认数据库改动，还能从线上只读库按依赖切片，一键拉起本地 Docker PG 复现与开发环境。</p>
     <div class="actions"><a class="primary download" href="https://github.com/x956606865/PersonalHelper/releases/latest/download/ReiPanel-macOS-arm64.dmg"><span aria-hidden="true">↓</span> 下载 Mac 版</a><a class="tour-link" href="#tour">看实际界面 <span aria-hidden="true">↘</span></a></div>
     <p class="compat">Apple 芯片 · macOS 13 及以上</p>
   </div>
@@ -32,6 +32,7 @@
     <article><p class="step">接入项目</p><h3>给 Agent 一个项目入口</h3><p>在工作台统一管理 AI 提供商，给对话、快速决策和图像生成分别选模型。外部 Agent 共用一个 MCP 入口，按项目启用文档、接口和数据库。注入前可以预览项目规则的改动。</p><a href="#tour" data-show="project-mcp">看项目配置 ↗</a></article>
     <article><p class="step">同步变更</p><h3>让接口带上修改原因</h3><p>比如给订单列表加上分页。Agent 按项目规则更新接口路径、示例和约束，把分页设计和修复记录关联到接口。前端下次查询时，也能看到怎样翻页、为什么改过。</p><a href="#tour" data-show="api-notes">看接口变更记录 ↗</a></article>
     <article><p class="step">核对数据</p><h3>先查数据，改动由你确认</h3><p>Agent 可在已开放的项目连接上按授权只读查询。确实要改订单状态时，再申请指定表和字段的更新权限。你能看到是哪一行、原值和新值，逐条确认后才执行。</p><a href="#tour" data-show="db-review">看一次更新审批 ↗</a></article>
+    <article><p class="step">本地复现</p><h3>从线上只读库，切出本地 Docker PG</h3><p>线上 Bug 无法直接复现、全量导库又太大？外部 Agent 分析代码与工单后提交声明式数据切片，经你一次审批即可克隆结构、向上补齐物理与逻辑外键父记录，并支持增量补数据与秒级快照回滚。</p><a href="#tour" data-show="db-sandbox">看本地复现库 ↗</a></article>
   </div>
 </div></section>
 <section class="tour" id="tour"><div class="shell">
@@ -44,6 +45,7 @@
       <button id="tab-api-notes" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="api-notes">接口变更记录 <span aria-hidden="true">↗</span></button>
       <button id="tab-documents" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="documents">项目文档 <span aria-hidden="true">↗</span></button>
       <button id="tab-db-review" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="db-review">数据库审批 <span aria-hidden="true">↗</span></button>
+      <button id="tab-db-sandbox" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="db-sandbox">本地复现库 <span aria-hidden="true">↗</span></button>
       <button id="tab-terminal" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="terminal">终端与日志 <span aria-hidden="true">↗</span></button>
       <button id="tab-tables" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="tables">多功能表格 <span aria-hidden="true">↗</span></button>
     </div></div>
