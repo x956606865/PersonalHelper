@@ -3,46 +3,56 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#fbfaf8">
-  <title>Rei 工作台 · 个人开发者的 macOS 工作空间</title>
-  <meta name="description" content="在 Mac 上整理待办和灵感，把项目文档、接口、数据库与本地服务放在同一个工作空间。浏览真实界面，下载 Rei 工作台。">
-  <link rel="icon" href="./assets/rei.webp"><link rel="stylesheet" href="./style.css"><script src="./site.js" defer></script>
+  <title>Rei 工作台 · 把 AI 接进项目的 macOS 工作台</title>
+  <meta name="description" content="在 Mac 上统一管理 AI 模型、终端和多功能表格。通过项目 MCP 让 Agent 维护文档与接口，按授权查询数据库，逐条确认更新。">
+  <link rel="icon" href="./assets/rei.webp"><link rel="stylesheet" href="./style.css?v=project-tour-2"><script src="./site.js?v=project-tour-2" defer></script>
 </head>
 <body>
 <header class="top"><div class="shell top-inner">
   <a class="brand" href="#home"><img src="./assets/rei.webp" width="38" height="38" alt="">Rei 工作台</a>
-  <nav aria-label="主导航"><a href="#tour">界面导览</a><a href="#features">特色功能</a><a class="github" href="https://github.com/x956606865/PersonalHelper">GitHub ↗</a></nav>
+  <nav aria-label="主导航"><a href="#features">特色功能</a><a href="#tour">界面导览</a><a class="github" href="https://github.com/x956606865/PersonalHelper">GitHub ↗</a></nav>
 </div></header>
 <main id="home">
 <section class="shell hero">
   <div class="intro">
     <p class="platform"><span aria-hidden="true"></span> 为 macOS 打造</p>
-    <h1>从一个想法，<br>到一个<span>项目。</span></h1>
-    <p class="lead">把灵感贴到墙上，把今天要做的事排好。打开项目，就能接着写文档、调接口、看服务日志。</p>
+    <h1>让 AI 加入<br>你的<span>工作台。</span></h1>
+    <p class="lead">任务、文档、接口、终端和表格，都在一处。通过统一的 MCP 入口，让 AI 随代码更新项目资料、按授权查询数据库。AI 提议的数据库更新，由你逐条确认。</p>
     <div class="actions"><a class="primary download" href="https://github.com/x956606865/PersonalHelper/releases/latest/download/ReiPanel-macOS-arm64.dmg"><span aria-hidden="true">↓</span> 下载 Mac 版</a><a class="tour-link" href="#tour">看实际界面 <span aria-hidden="true">↘</span></a></div>
     <p class="compat">Apple 芯片 · macOS 13 及以上</p>
   </div>
   <div class="studio">
-    <div class="window feature-window"><div class="bar"><i></i><i></i><i></i><span>Rei 工作台 / 便利贴墙</span></div><button class="zoom" data-image="pinboard" aria-label="放大便利贴墙截图"><img src="./assets/pinboard.webp" alt="便利贴墙上用图钉固定的照片和工作笔记" fetchpriority="high"></button></div>
-    <div class="window doc-window"><div class="bar dark"><i></i><i></i><i></i><span>项目文档</span></div><button class="zoom" data-image="documents" aria-label="放大项目文档截图"><img src="./assets/documents.webp" alt="深色阅读模式下的项目文档和目录树"></button></div>
+    <div class="window feature-window"><div class="bar"><i></i><i></i><i></i><span>订单中心 / 接口调试</span></div><button class="zoom" data-image="api-workspace" aria-label="放大接口调试截图"><img src="./assets/api-workspace.webp" alt="订单接口的目录、查询参数与 JSON 响应" fetchpriority="high"></button></div>
+    <div class="window doc-window"><button class="zoom" data-image="db-review" aria-label="放大数据库审批截图"><img src="./assets/db-review.webp" alt="审批前核对订单状态的原值和新值"></button></div>
   </div>
 </section>
-<section class="tour" id="tour"><div class="shell">
-  <h2>打开工作台，看看里面。</h2>
-  <div class="gallery">
-    <div class="tour-controls"><div class="switches" role="tablist" aria-label="产品截图" aria-orientation="vertical">
-      <button id="tab-workspace" aria-controls="preview" role="tab" aria-selected="true" data-view="workspace">项目空间 <span>↗</span></button>
-      <button id="tab-pinboard" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="pinboard">便利贴墙 <span>↗</span></button>
-      <button id="tab-documents" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="documents">项目文档 <span>↗</span></button>
-      <button id="tab-api" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="api">接口调试 <span>↗</span></button>
-      <button id="tab-tunnel" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="tunnel">SSH 隧道 <span>↗</span></button>
-    </div></div>
-    <figure id="preview" role="tabpanel" aria-labelledby="tab-workspace" tabindex="0"><button class="gallery-image zoom" data-image="workspace" aria-label="放大项目空间截图"><img id="screen" src="./assets/workspace.webp" alt="前后端项目组的概览页面"></button><figcaption><span id="caption">从项目组概览进入前端和后端，共用任务、文档和接口上下文。</span><button class="enlarge" aria-label="查看大图">放大 ↗</button></figcaption></figure>
+<section id="features" class="features"><div class="shell">
+  <h2>接口改了，AI 怎么跟进？</h2>
+  <div class="cards">
+    <article><p class="step">接入项目</p><h3>给 Agent 一个项目入口</h3><p>在工作台统一管理 AI 提供商，给对话、快速决策和图像生成分别选模型。外部 Agent 共用一个 MCP 入口，按项目启用文档、接口和数据库。注入前可以预览项目规则的改动。</p><a href="#tour" data-show="project-mcp">看项目配置 ↗</a></article>
+    <article><p class="step">同步变更</p><h3>让接口带上修改原因</h3><p>比如给订单列表加上分页。Agent 按项目规则更新接口路径、示例和约束，把分页设计和修复记录关联到接口。前端下次查询时，也能看到怎样翻页、为什么改过。</p><a href="#tour" data-show="api-notes">看接口变更记录 ↗</a></article>
+    <article><p class="step">核对数据</p><h3>先查数据，改动由你确认</h3><p>Agent 可在已开放的项目连接上按授权只读查询。确实要改订单状态时，再申请指定表和字段的更新权限。你能看到是哪一行、原值和新值，逐条确认后才执行。</p><a href="#tour" data-show="db-review">看一次更新审批 ↗</a></article>
   </div>
 </div></section>
-<section id="features" class="shell features"><h2>从安排一天，到交付项目。</h2><div class="cards">
-  <article><div class="symbol rose" aria-hidden="true">☑</div><h3>把计划落到今天</h3><p>在日历里安排日程和重复任务。把表格条目转成今日待办，进度和项目一起推进。</p></article>
-  <article><div class="symbol sage" aria-hidden="true">⌘</div><h3>让 Agent 读懂项目</h3><p>通过 MCP 查询项目文档和接口，记录需求与修复。前端可读取后端共享的接口，数据库修改由你审批。</p></article>
-  <article><div class="symbol butter" aria-hidden="true">›_</div><h3>把开发现场留在手边</h3><p>在项目里用 Git、终端和数据库联调。为常用命令或 SSH 隧道开启随软件启动，随时查看运行状态。</p></article>
+<section class="tour" id="tour"><div class="shell">
+  <h2>看看实际工作界面。</h2>
+  <div class="gallery">
+    <div class="tour-controls"><div class="switches" role="tablist" aria-label="产品截图" aria-orientation="vertical">
+      <button id="tab-project-mcp" aria-controls="preview" role="tab" aria-selected="true" data-view="project-mcp">项目 MCP <span aria-hidden="true">↗</span></button>
+      <button id="tab-ai-models" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="ai-models">AI 服务 <span aria-hidden="true">↗</span></button>
+      <button id="tab-api-workspace" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="api-workspace">接口调试 <span aria-hidden="true">↗</span></button>
+      <button id="tab-api-notes" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="api-notes">接口变更记录 <span aria-hidden="true">↗</span></button>
+      <button id="tab-documents" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="documents">项目文档 <span aria-hidden="true">↗</span></button>
+      <button id="tab-db-review" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="db-review">数据库审批 <span aria-hidden="true">↗</span></button>
+      <button id="tab-terminal" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="terminal">终端与日志 <span aria-hidden="true">↗</span></button>
+      <button id="tab-tables" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="tables">多功能表格 <span aria-hidden="true">↗</span></button>
+    </div></div>
+    <figure id="preview" role="tabpanel" aria-labelledby="tab-project-mcp" tabindex="0"><button class="gallery-image zoom" data-image="project-mcp" aria-label="放大项目 MCP 截图"><img id="screen" src="./assets/project-mcp.webp" alt="项目 Agent 注入对话框中的 MCP 服务选择和规则差异"></button><figcaption><span id="caption">分别选择文档、接口与数据库服务，核对将要写入项目的 Agent 规则。</span><button class="enlarge" aria-label="查看大图">放大 ↗</button></figcaption></figure>
+  </div>
+</div></section>
+<section class="shell tools-section"><h2>日常工作也在这里。</h2><div class="tool-pair">
+  <article><button class="tool-image zoom" data-image="terminal" aria-label="放大终端与日志截图"><img src="./assets/terminal.webp" alt="Agent 标出导致请求失败的两行容器日志" loading="lazy"></button><h3>在终端里追到出错的那一行</h3><p>从本机终端或 SSH 进入容器工作区，按 Compose 服务筛选日志。选中一次失败请求问 Agent，它的回答能带你回到对应的日志行。</p></article>
+  <article><button class="tool-image zoom" data-image="tables" aria-label="放大多功能表格截图"><img src="./assets/tables.webp" alt="包含层级条目、评分、进度和公式的表格视图" loading="lazy"></button><h3>同一张表，既能排计划也能写进文档</h3><p>在网格里用层级、公式和进度字段拆任务，切到看板按状态跟进。把选好的视图嵌入项目文档或任务备注，阅读时就能直接翻页。</p></article>
 </div></section>
 <section class="shell" id="download"><div class="download-band"><div><img src="./assets/rei.webp" width="60" height="60" alt=""><h2>把 Rei 带到你的 Mac。</h2><p>适用于 Apple 芯片，macOS 13 或更高版本。</p></div><div class="get"><a class="primary download" href="https://github.com/x956606865/PersonalHelper/releases/latest/download/ReiPanel-macOS-arm64.dmg">↓　下载 Mac 版</a><a href="https://github.com/x956606865/PersonalHelper/releases">版本记录 ↗</a></div></div>
 <details class="install"><summary>安装说明</summary><p>打开下载的 DMG，将「Rei 工作台」拖入「应用程序」。当前版本使用临时签名，尚未经过 Apple 公证，首次打开时 macOS 可能会拦截。Release 附有 SHA-256 校验文件。</p></details></section>

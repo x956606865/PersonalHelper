@@ -1,9 +1,12 @@
 const views = {
-  workspace: ['项目空间', '前后端项目组的概览页面', '从项目组概览进入前端和后端，共用任务、文档和接口上下文。'],
-  pinboard: ['便利贴墙', '深绿色便利贴墙上的照片和笔记', '把文字、照片和待办钉在一面墙上，拖动整理一天的灵感。'],
-  documents: ['项目文档', '深色模式中的文档目录和阅读页面', '按目录阅读 Markdown，双击进入编辑，插入可以直接翻页的表格视图。'],
-  api: ['接口调试', '项目接口的请求编辑器与查询参数', '按目录组织接口，切换环境调试请求，把变更记录留给项目成员和 Agent。'],
-  tunnel: ['SSH 隧道', 'SSH 主机、认证和本地端口转发配置', '填写主机与转发端口，让常用隧道随工作台启动，在服务页查看监听状态。'],
+  'project-mcp': ['项目 MCP', '项目 Agent 注入对话框中的 MCP 服务选择和规则差异', '分别选择文档、接口与数据库服务，核对将要写入项目的 Agent 规则。'],
+  'ai-models': ['AI 服务', '设置中按能力绑定提供商和模型的界面', '集中管理模型和密钥，让对话、快速决策、图像生成等能力使用各自的模型。'],
+  'api-workspace': ['接口调试', '订单接口的目录、查询参数与 JSON 响应', '从订单目录打开请求，调整筛选条件，直接查看状态码和格式化的 JSON 响应。'],
+  'api-notes': ['接口变更记录', '查询订单列表接口关联的分页变更与修复文档', '这次分页变更涉及两份资料。从接口打开设计变更和 Bug 复盘，Agent 也能通过 MCP 查到它们。'],
+  documents: ['项目文档', '深色模式中的文档目录和阅读页面', '按目录阅读 Markdown，也能让 Agent 按项目规则把仓库文档同步到工作台。'],
+  'db-review': ['数据库审批', '更新审批卡展示订单号、状态字段、原值、新值和 SQL', '订单 42 的状态将从 pending 改为 ready。核对字段差异和 SQL，再批准或拒绝这一条更新。'],
+  terminal: ['终端与日志', '终端 Agent 引用 API 与 worker 的日志解释请求失败原因', '围绕一次请求追问容器日志，通过回答里的行引用回到原始输出。'],
+  tables: ['多功能表格', '层级网格中的评分、进度和公式字段', '用不同字段和视图管理同一份项目数据，再把可翻页的视图放进文档。'],
 };
 const tabs = [...document.querySelectorAll('[role=tab]')];
 const panel = document.querySelector('#preview');
@@ -33,6 +36,9 @@ for (const [i, tab] of tabs.entries()) {
     select(next);
     next.focus();
   });
+}
+for (const link of document.querySelectorAll('[data-show]')) {
+  link.addEventListener('click', () => select(document.getElementById('tab-' + link.dataset.show)));
 }
 const box = document.querySelector('#lightbox');
 function openImage(key) {
