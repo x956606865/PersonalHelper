@@ -5,7 +5,7 @@ import { readFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 
 const root = path.resolve('website');
-const types = {'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.webp':'image/webp'};
+const types = {'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.webp':'image/webp','.svg':'image/svg+xml'};
 const server = createServer(async (req,res)=>{
   const url = new URL(req.url,'http://localhost');
   const file = path.resolve(root,'.'+(url.pathname === '/' ? '/index.html' : url.pathname));
@@ -29,9 +29,12 @@ try {
     await page.goto(base,{waitUntil:'networkidle'});
     assert.equal(await page.locator('h1').count(),1);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-    await page.locator('.tool-pair').scrollIntoViewIfNeeded();
     for (const image of await page.locator('main img').all()) {
+      await image.scrollIntoViewIfNeeded();
       await image.evaluate(img => img.decode());
+    }
+    if (name === 'desktop') {
+      await page.locator('#architecture').screenshot({path:path.join(shots,'architecture-desktop.png'),animations:'disabled'});
     }
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     const studio = await page.locator('.studio').boundingBox();
@@ -51,6 +54,12 @@ try {
       await preview.click();
       await page.locator('#light-image').evaluate(img => img.decode());
       assert.equal(await page.locator('#light-image').getAttribute('src'), './assets/' + await preview.getAttribute('data-image') + '.webp');
+      await page.getByRole('button',{name:'关闭大图'}).click();
+    }
+    for (const diagram of await page.locator('.architecture .arch-canvas.zoom').all()) {
+      await diagram.click();
+      await page.locator('#light-image').evaluate(img => img.decode());
+      assert.equal(await page.locator('#light-image').getAttribute('src'), './assets/' + await diagram.getAttribute('data-image') + '.svg');
       await page.getByRole('button',{name:'关闭大图'}).click();
     }
     for (const tab of await tabs.all()) {
