@@ -1,7 +1,9 @@
-import { stat } from 'node:fs/promises';
+import { access, constants, stat } from 'node:fs/promises';
 import { StringDecoder } from 'node:string_decoder';
 import { success } from '../contracts/result';
 import type { Result, TaskError } from '../contracts/result';
+import type { ServiceTunnel } from '../contracts/service-tunnel';
+import { quoteShellArgument } from '../contracts/terminal-shell-argument';
 import type { ServiceBackgroundState, ServiceEnvironment, ServiceLogEntry, ServiceLogSnapshot, ServiceLogTarget, ServiceRunState, ServiceRuntime } from '../contracts/services';
 import type { ServiceDefinition } from '../contracts/services';
 import os from 'node:os';
@@ -84,6 +86,44 @@ const targetOf = (definition: ServiceDefinition): BackgroundTarget =>
   ({ serviceId: definition.id, projectId: definition.projectId, directory: definition.directory, environment: definition.environment });
 const newTrack = (serviceId: string, actionId: string | null): Track =>
   ({ target: { serviceId, actionId }, state: { state: 'idle' }, buffer: null, owned: null });
+
+async function checkReadableFile(
+  filePath: string,
+  label: string,
+  missingReason: Failure,
+  unreadableReason: Failure,
+): Promise<{ reason: Failure; message: string } | null> {
+  const info = await stat(filePath).catch(() => null);
+  if (!info || !info.isFile()) return { reason: missingReason, message: `${label}不存在或不是普通文件：${filePath}` };
+  const readable = await access(filePath, constants.R_OK).then(() => true, () => false);
+  if (!readable) return { reason: unreadableReason, message: `无法读取${label}（权限不足）：${filePath}` };
+  return null;
+}
+
+async function checkTunnelFiles(tunnel: ServiceTunnel): Promise<{ reason: Failure; message: string } | null> {
+  if (tunnel.config) {
+    const configIssue = await checkReadableFile(tunnel.config, 'SSH 配置文件', 'ssh_file_missing', 'ssh_file_missing');
+    if (configIssue) return configIssue;
+  }
+  if (!tunnel.identity) return null;
+  const identityIssue = await checkReadableFile(tunnel.identity, 'SSH 私钥文件', 'ssh_file_missing', 'identity_permission');
+  if (identityIssue) return identityIssue;
+  if (process.platform === 'win32') return null;
+  const info = await stat(tunnel.identity).catch(() => null);
+  if (!info) return { reason: 'ssh_file_missing', message: `SSH 私钥文件不存在：${tunnel.identity}` };
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  if (uid !== null && info.uid !== 0 && info.uid !== uid) {
+    return { reason: 'identity_permission', message: `SSH 私钥文件所有者与当前用户不匹配（${tunnel.identity}），OpenSSH 将拒绝加载。` };
+  }
+  if ((info.mode & 0o077) !== 0) {
+    const mode = '0' + (info.mode & 0o777).toString(8).padStart(3, '0');
+    return {
+      reason: 'identity_permission',
+      message: `私钥权限 ${mode} 过宽，请先执行 chmod 600 ${quoteShellArgument(tunnel.identity)} 后再启动。`,
+    };
+  }
+  return null;
+}
 
 export class ServiceRunner {
   private readonly loginEnvironments = new Map<string, Promise<NodeJS.ProcessEnv>>();
@@ -363,6 +403,13 @@ export class ServiceRunner {
     this.ports.onLog(track.target, runId, [], true,plan.directory);
     const directory = await stat(plan.directory).then(info => info.isDirectory(), () => false);
     if (!directory) return this.fail(track, runId, 'directory_missing', `运行目录不存在：${plan.directory}`);
+    if (plan.tunnel && plan.actionId === null) {
+      const issue = await checkTunnelFiles(plan.tunnel);
+      if (issue) {
+        this.emit(track, runId, [{ stream: 'stderr', text: `ERROR: ${issue.message}`, lineTruncated: false }]);
+        return this.fail(track, runId, issue.reason, issue.message);
+      }
+    }
     const shell = this.ports.shell();
     if (!shell) return this.fail(track, runId, 'shell_unsupported', '只支持 zsh 或 bash 作为登录 shell。');
     const child = spawnShellCommand(shell, plan.command, plan.directory, await this.commandEnvironment(shell, plan.environment, plan.directory));

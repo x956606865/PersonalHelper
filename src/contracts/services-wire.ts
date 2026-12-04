@@ -152,7 +152,7 @@ export const prepareServiceRunSchema = z.strictObject({ serviceId: taskIdSchema,
 export const serviceRunPlanSchema = z.strictObject({
   serviceId: taskIdSchema, projectId: taskIdSchema.nullable(), actionId: taskIdSchema.nullable(), kind: services.serviceKindSchema,
   command: services.serviceCommandSchema, stopCommand: services.serviceCommandSchema.nullable(), directory: services.serviceDirectorySchema,
-  environment: services.serviceEnvironmentSchema,
+  environment: services.serviceEnvironmentSchema, tunnel: serviceTunnelSchema.optional(),
 });
 export type ServiceRunPlan = z.infer<typeof serviceRunPlanSchema>;
 export const serviceRunRecordSchema = z.strictObject({

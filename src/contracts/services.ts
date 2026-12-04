@@ -71,7 +71,7 @@ export const serviceRunStateSchema = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('exited'), ...endedFields,
     exitCode: z.number().int().nullable(), signal: z.string().min(1).nullable() }),
   z.strictObject({ state: z.literal('start_failed'), runId: taskIdSchema, endedAt: instantSchema,
-    reason: z.enum(['directory_missing', 'shell_unsupported', 'spawn_failed']), message: z.string() }),
+    reason: z.enum(['directory_missing', 'shell_unsupported', 'spawn_failed', 'identity_permission', 'ssh_file_missing']), message: z.string() }),
 ]);
 export type ServiceRunState = z.infer<typeof serviceRunStateSchema>;
 export const serviceActionRunSchema = z.strictObject({

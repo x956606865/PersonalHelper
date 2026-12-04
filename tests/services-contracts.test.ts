@@ -36,6 +36,12 @@ test('runtime states carry only the fields their state allows', () => {
   assert.equal(serviceRuntimeSchema.safeParse({ ...runtime, run: { state: 'idle', pid: 42 } }).success, false);
   assert.equal(serviceRuntimeSchema.safeParse({ ...runtime, run: { state: 'exited', runId: id(5), startedAt: at, endedAt: at,
     exitCode: 3, signal: null } }).success, true);
+  assert.equal(serviceRuntimeSchema.safeParse({ ...runtime, run: { state: 'start_failed', runId: id(5), endedAt: at,
+    reason: 'identity_permission', message: '私钥权限 0644 过宽' } }).success, true);
+  assert.equal(serviceRuntimeSchema.safeParse({ ...runtime, run: { state: 'start_failed', runId: id(5), endedAt: at,
+    reason: 'ssh_file_missing', message: '私钥不存在' } }).success, true);
+  assert.equal(serviceRuntimeSchema.safeParse({ ...runtime, run: { state: 'start_failed', runId: id(5), endedAt: at,
+    reason: 'unknown_reason', message: 'bad' } }).success, false);
   assert.equal(serviceRuntimeSchema.safeParse({ ...runtime, actions: [{ actionId: id(4), run: { state: 'idle' } }] }).success, false);
   assert.equal(serviceRuntimeSchema.safeParse({ ...runtime, ports: [{ port: 3000, state: 'open', checkedAt: null }] }).success, false);
   assert.equal(servicesEventSchema.safeParse({ type: 'services.changed', projectId: id(2), serviceId: null, reason: 'reordered' }).success, true);

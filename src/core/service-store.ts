@@ -225,7 +225,7 @@ export class ServiceStore {
       if (this.runs(serviceId).some(run => run.session_id !== sessionId))
         return busy(serviceId, 'orphaned', '上次运行遗留的进程尚未处理，请先停止或不再管理。');
       if (actionId === null) return success({ serviceId, projectId: service.projectId, actionId, kind: service.kind, command: service.startCommand,
-        stopCommand: service.stopCommand, directory: service.directory, environment: service.environment });
+        stopCommand: service.stopCommand, directory: service.directory, environment: service.environment, ...(service.tunnel ? { tunnel: service.tunnel } : {}) });
       const action = service.actions.find(item => item.id === actionId);
       if (!action) return reject({ ...rejected, code: 'SERVICE_ACTION_NOT_FOUND', serviceId, actionId, message: '自定义操作不存在。' });
       return success({ serviceId, projectId: service.projectId, actionId, kind: service.kind, command: action.command, stopCommand: null,

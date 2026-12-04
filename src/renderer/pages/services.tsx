@@ -58,6 +58,8 @@ const startFailure: Record<Extract<ServiceRunState, { state: 'start_failed' }>['
   directory_missing: '运行目录不存在了，请在编辑里重新选择目录。',
   shell_unsupported: '登录 shell 不是 zsh 或 bash，无法启动。',
   spawn_failed: '进程没能启动。',
+  identity_permission: 'SSH 私钥文件权限异常，已停止启动。',
+  ssh_file_missing: 'SSH 私钥或配置文件不可用，已停止启动。',
 };
 
 // Port state and run state are shown side by side and never inferred from each other (SERVICE-R32).
@@ -184,7 +186,7 @@ export function ServiceView({ def, rt, archived, onEdit, onReload }: { def: Serv
   return <>
     <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div className="title-row" style={{ flexWrap: 'wrap', gap: 12 }}>
-        <div className="grow" style={{ minWidth: 0 }}>
+        <div className="grow" style={{ flexBasis: 260, minWidth: 0 }}>
           <h2 className="card-title ellipsis">{def.name}</h2>
           <p className="caption muted" style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
             <span className={`status-dot ${st.tone}`} />{st.text}
@@ -193,8 +195,10 @@ export function ServiceView({ def, rt, archived, onEdit, onReload }: { def: Serv
             {def.autoStart && <span>· 随软件启动</span>}
             {bg && <span>· 后台服务{bg.checkedAt ? ` · ${clock(bg.checkedAt)} 检查` : ''}</span>}
           </p>
-          {rt?.recoveryMessage && <p className="caption" role="status">{rt.recoveryMessage}</p>}
-          {rt?.startupMessage && <p className="caption muted" style={{ marginTop: 6 }}>{rt.startupMessage}</p>}
+          {rt?.recoveryMessage && <p className="caption" role="status" style={{ marginTop: 4, overflowWrap: 'anywhere' }}>{rt.recoveryMessage}</p>}
+          {rt?.startupMessage && <p className="caption muted" style={{ marginTop: 6 }}>
+            {r.state === 'start_failed' && rt.startupMessage === r.message ? '本次随软件启动未通过前置检查，已停止自动重试。' : rt.startupMessage}
+          </p>}
         </div>
         {bg ? <div className="head-actions">
           <button type="button" className="btn btn-sm btn-primary" disabled={blocked || anyPending}
@@ -231,7 +235,7 @@ export function ServiceView({ def, rt, archived, onEdit, onReload }: { def: Serv
         上次运行遗留的{o.actionId ? `操作“${def.actions.find((a) => a.id === o.actionId)?.name ?? '已删除的操作'}”` : '进程'}还在运行
         <span className="mono">（PID {o.pid}，{new Date(o.startedAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} 启动）</span>。处理之前不能再次启动。
       </Notice>)}
-      {r.state === 'start_failed' && <Notice tone="error">{startFailure[r.reason]}{r.message && <span className="mono" style={{ display: 'block', fontSize: 12, marginTop: 2 }}>{r.message}</span>}</Notice>}
+      {r.state === 'start_failed' && <Notice tone="error">{startFailure[r.reason]}{r.message && <span className="mono" style={{ display: 'block', fontSize: 12, marginTop: 2, overflowWrap: 'anywhere' }}>{r.message}</span>}</Notice>}
       {r.state === 'stop_failed' && <Notice tone="error">强制结束后仍有进程没有退出，可以再停止一次。</Notice>}
       {bg?.last && bg.last.command !== 'status' && (bg.last.timedOut || bg.last.exitCode !== 0) && <Notice tone="error">
         {bg.last.timedOut ? (bg.last.command === 'start' ? '启动命令 60 秒内没有结束。如果它是一直在前台运行的命令，请在编辑里把类型改为“前台”。' : '停止命令没有按时结束，已终止。')

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { TaskStore } from '../src/core/task-store';
 import { ServicesHost } from '../src/main/services-host';
@@ -211,4 +211,61 @@ test('startup skips archived projects and indeterminate checks without interrupt
   assert.deepEqual(states.map(rt => rt.startupMessage), [
     '无法确认服务状态，已跳过启动。', '启动检查发现端口已在监听，已跳过启动。', '无法确认服务状态，已跳过启动。',
   ]);
+});
+
+test('SSH key permission errors stop immediately and never enter an auto-restart loop', async t => {
+  if (process.platform === 'win32') return;
+  const { store, client, host, project } = setup(t, {
+    checkPort: async () => 'not_listening',
+    statusIntervalMs: 40,
+  });
+  const api = client(1);
+
+  const keyFile = path.join(project, 'blueprint.pem');
+  writeFileSync(keyFile, '-----BEGIN OPENSSH PRIVATE KEY-----\ntest\n');
+  chmodSync(keyFile, 0o644);
+
+  // 1. Structured tunnel with tunnel.identity (0644) and autoStart: true
+  take(store.services.create({
+    id: id(60), projectId: null, name: '结构化隧道', directory: project, autoStart: true,
+    startCommand: 'ssh -NTv', stopCommand: null, ports: [15432], actions: [],
+    tunnel: { host: '127.0.0.1', user: 'ec2-user', identity: keyFile, localPort: 15432, targetHost: '127.0.0.1', targetPort: 5432 },
+  }));
+
+  // 2. Config/script SSH tunnel without tunnel.identity that prints OpenSSH bad permissions stderr and exits 255
+  const countFile = path.join(project, 'config-tunnel-runs.txt');
+  const scriptCommand = [
+    `echo run >> "${countFile}"`,
+    'echo "@         WARNING: UNPROTECTED PRIVATE KEY FILE!          @" >&2',
+    `echo "Permissions 0644 for '${keyFile}' are too open." >&2`,
+    `echo 'Load key "${keyFile}": bad permissions' >&2`,
+    'exit 255',
+  ].join('; ');
+  take(store.services.create({
+    id: id(61), projectId: null, name: '配置型隧道', directory: project, autoStart: true,
+    startCommand: scriptCommand, stopCommand: null, ports: [15433], actions: [],
+  }));
+
+  await host.initialize();
+  await host.startConfiguredServices();
+
+  // Wait for script tunnel to exit and superviseTick to inspect its stderr
+  await waitFor(() => {
+    return store.services.listRuns({}).ok && take(store.services.listRuns({})).length === 0;
+  }, 'initial runs finished');
+  await new Promise(r => setTimeout(r, 180));
+
+  const runtimes = take(await api.getRuntime({ projectId: null }));
+  const structured = runtimes.find(rt => rt.serviceId === id(60))!;
+  const configBased = runtimes.find(rt => rt.serviceId === id(61))!;
+
+  assert.equal(structured.run.state, 'start_failed');
+  assert.equal(structured.run.state === 'start_failed' && structured.run.reason, 'identity_permission');
+  assert.equal(structured.retryPending, undefined, 'structured tunnel must not schedule auto-restart');
+
+  assert.equal(configBased.run.state, 'exited');
+  assert.equal(configBased.retryPending, undefined, 'config tunnel must disarm auto-restart upon OpenSSH permission error');
+  assert.match(configBased.recoveryMessage ?? '', /0644/);
+  assert.match(configBased.recoveryMessage ?? '', /已停止自动重启/);
+  assert.equal(readFileSync(countFile, 'utf8').trim().split('\n').length, 1, 'config tunnel ran only once');
 });

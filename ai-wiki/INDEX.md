@@ -6,7 +6,7 @@ AI 协作用的项目知识库，补充而不替代 `docs/`（需求在 `docs/mo
 
 [产品官网与 macOS 发布](../docs/engineering/product-site-release.md) · 官网目录、安装包制作与公开发布验收。
 
-[本地服务管理](../docs/modules/services.md) · 项目后台服务、故障通知、自动重启与桌面验收。
+[本地服务管理](../docs/modules/services.md) · 项目后台服务、故障通知、自动重启、SSH 私钥权限预检熔断（[修复说明](../docs/engineering/service-ssh-key-permission-fix.md)）与桌面验收。
 
 [项目 MCP 客户端配置](../docs/modules/projects.md#项目-mcp-与归档) · 支持的编辑器、配置文件位置和仓库隔离验收。
 

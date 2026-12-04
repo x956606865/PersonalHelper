@@ -218,3 +218,46 @@ test('background services hand off to a daemon that is never recorded or signall
   take(await runner.checkStatus(daemon.id));
   assert.equal(runner.backgroundState(daemon.id).check?.running, false, 'the stop command ended the daemon');
 });
+
+test('SSH tunnel precheck blocks missing files and overly open private key permissions before spawning ssh', async (t) => {
+  if (process.platform === 'win32') return;
+  const { store, runner, state, logText, project, bin } = { ...setup(t), bin: '' };
+  void bin;
+  const markerFile = path.join(project, 'ssh-spawned');
+  const fakeBin = path.join(project, 'fake-bin');
+  mkdirSync(fakeBin);
+  writeFileSync(path.join(fakeBin, 'ssh'), `#!/bin/sh\ntouch "${markerFile}"\nexec sleep 60\n`);
+  chmodSync(path.join(fakeBin, 'ssh'), 0o755);
+
+  const keyFile = path.join(project, 'blueprint.pem');
+  const missingKeyId = id(80);
+  take(store.services.create({
+    id: missingKeyId, projectId: null, name: '缺失私钥隧道', directory: project,
+    startCommand: 'ssh -NTv', stopCommand: null, ports: [15432], actions: [],
+    environment: { variables: [], path: [fakeBin] },
+    tunnel: { host: '127.0.0.1', user: 'ec2-user', identity: keyFile, localPort: 15432, targetHost: '127.0.0.1', targetPort: 5432 },
+  }));
+
+  const missingRun = take(await runner.start(missingKeyId)).run;
+  assert.equal(missingRun.state, 'start_failed');
+  assert.equal(missingRun.state === 'start_failed' && missingRun.reason, 'ssh_file_missing');
+  assert.equal(existsSync(markerFile), false, 'ssh must not spawn when identity file is missing');
+  assert.ok(logText(missingKeyId).some(line => line.includes('stderr:ERROR:') && line.includes(keyFile)));
+
+  writeFileSync(keyFile, '-----BEGIN OPENSSH PRIVATE KEY-----\ntest\n');
+  chmodSync(keyFile, 0o644);
+  const openRun = take(await runner.start(missingKeyId)).run;
+  assert.equal(openRun.state, 'start_failed');
+  assert.equal(openRun.state === 'start_failed' && openRun.reason, 'identity_permission');
+  assert.match(openRun.state === 'start_failed' ? openRun.message : '', /0644/);
+  assert.match(openRun.state === 'start_failed' ? openRun.message : '', /chmod 600/);
+  assert.equal(existsSync(markerFile), false, 'ssh must not spawn when identity file has 0644 permissions');
+  assert.ok(logText(missingKeyId).some(line => line.includes('0644') && line.includes('chmod 600')));
+
+  chmodSync(keyFile, 0o600);
+  const validRun = take(await runner.start(missingKeyId)).run;
+  assert.equal(validRun.state, 'running');
+  await waitFor(() => existsSync(markerFile), 'fake ssh spawned after chmod 600');
+  assert.equal(take(await runner.stop(missingKeyId)).run.state, 'stopped');
+  assert.equal(state(missingKeyId).state, 'stopped');
+});

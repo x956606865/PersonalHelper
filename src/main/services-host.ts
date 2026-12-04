@@ -10,6 +10,7 @@ import type { ServiceDefinition, ServiceLogEntry, ServiceLogTarget, ServicePortS
 import { interruptedServices, interruptedServicesCore, parseServicesCoreReply, SERVICES_CHANGED_CHANNEL, SERVICES_LOG_CHANNEL,
   validateServicesInput } from '../contracts/services-wire';
 import type { ServicesCoreOperation, ServicesWireOperation, ServicesWireValue } from '../contracts/services-wire';
+import { quoteShellArgument } from '../contracts/terminal-shell-argument';
 import { ServiceRunner } from './service-runner';
 import type { ServiceTimings } from './service-runner';
 import { checkPort } from './service-ports';
@@ -58,6 +59,27 @@ const noProjectDirectory = <T>(): Result<T> => ({ ok: false, error: { code: 'VAL
   message: '请检查输入内容。', issues: [{ field: 'directorySelectionId', message: '项目目录不存在，请选择运行目录。' }] } });
 const sameStates = (a: readonly ServicePortStatus[], b: readonly ServicePortStatus[]) =>
   a.length === b.length && a.every((item, index) => item.port === b[index]!.port && item.state === b[index]!.state);
+
+function detectSshPermissionFailure(snapshot: services.ServiceLogSnapshot | null, runId: string): string | null {
+  if (!snapshot || snapshot.runId !== runId) return null;
+  for (const entry of snapshot.entries) {
+    const openMatch = /Permissions (0[0-7]{3}) for '([^']+)' are too open/i.exec(entry.text);
+    if (openMatch) {
+      return `私钥权限 ${openMatch[1]} 过宽，已停止自动重启。请先执行 chmod 600 ${quoteShellArgument(openMatch[2]!)} 修复权限后再手动启动。`;
+    }
+  }
+  for (const entry of snapshot.entries) {
+    const badPerm = /Load key (?:"([^"]+)"|'([^']+)'|(\S+)): bad permissions/i.exec(entry.text);
+    if (badPerm) {
+      const keyPath = badPerm[1] ?? badPerm[2] ?? badPerm[3] ?? '';
+      return `SSH 私钥权限异常${keyPath ? `（${keyPath}）` : ''}，已停止自动重启。请先执行 chmod 600 修复权限后再手动启动。`;
+    }
+    if (/UNPROTECTED PRIVATE KEY FILE!/i.test(entry.text)) {
+      return '检测到 SSH 私钥文件权限过宽，已停止自动重启。请先执行 chmod 600 修复权限后再手动启动。';
+    }
+  }
+  return null;
+}
 
 /** IPC boundary for services: window capabilities, definition cache, port checks and log fan-out around one ServiceRunner. */
 export class ServicesHost {
@@ -421,7 +443,8 @@ export class ServicesHost {
     if (result.ok) {
       const definition = this.definitions.get(id);
       if (definition) {
-        this.supervise(definition);
+        if (result.value.run.state === 'start_failed') this.disarm(id);
+        else this.supervise(definition);
         this.announce(id, definition.projectId);
         return success(this.complete(definition));
       }
@@ -458,6 +481,21 @@ export class ServicesHost {
         this.report(def, '服务已恢复运行。');
       }
       return;
+    }
+    if (state.state === 'start_failed' && state.reason !== 'spawn_failed') {
+      this.supervised.delete(def.id);
+      this.schedule();
+      this.report(def, `启动前置检查未通过（${state.message}），已停止自动重启。`, true);
+      return;
+    }
+    if (state.state === 'exited' && state.exitCode !== 0) {
+      const sshPermError = detectSshPermissionFailure(this.runner.logSnapshot({ serviceId: def.id, actionId: null }), state.runId);
+      if (sshPermError) {
+        this.supervised.delete(def.id);
+        this.schedule();
+        this.report(def, sshPermError, true);
+        return;
+      }
     }
     if (runtime.ports.some(p => p.state !== 'not_listening')) {
       if ((state.state === 'exited' || state.state === 'start_failed') && (!watch.incident || watch.retryAt !== null)) {
@@ -498,6 +536,13 @@ export class ServicesHost {
     if (this.supervised.get(def.id) !== watch || this.quitting || this.closing) return;
     if (!result.ok && (result.error.code === 'SERVICE_PROJECT_ARCHIVED' || result.error.code === 'SERVICE_NOT_FOUND')) {
       this.disarm(def.id);
+      return;
+    }
+    if (result.ok && result.value.run.state === 'start_failed' && result.value.run.reason !== 'spawn_failed') {
+      this.supervised.delete(def.id);
+      this.schedule();
+      await this.operate(result);
+      this.report(def, `启动前置检查未通过（${result.value.run.message}），已停止自动重启。`, true);
       return;
     }
     await this.operate(result);
