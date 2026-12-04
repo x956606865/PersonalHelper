@@ -338,13 +338,18 @@ export function DatabasePage({openAccess,workspaceScope}:{openAccess:(profile:st
     }
   }
   const createSeed = () => workspaceScope ? { ...newProfile(), projectId: workspaceScope.primaryProjectId } : newProfile();
+  const hasMultipleProjects = new Set(visibleProfiles.map(p => p.projectId ?? '')).size > 1;
   return <main className="page db-page"><div className="page-inner"><header className="page-head"><h1 className="page-title">{workspaceScope ? `${workspaceScope.name} · 数据库` : '数据库'}</h1>
-    <div className="db-access-actions"><button className="btn btn-secondary" onClick={()=>setSandboxOpen(true)}>本地复现库</button><button className="btn btn-secondary" onClick={()=>setManual('overview')}>临时授权总览</button>{profile&&<button className="btn btn-secondary" onClick={()=>setManual(profile)}>临时只读连接</button>}<button className="btn btn-secondary" onClick={()=>openAccess(profile?.id ?? '')}>AI 访问</button>
+    <div className="db-access-actions"><button className="btn btn-secondary" onClick={()=>setSandboxOpen(true)}>本地 DB 库</button><button className="btn btn-secondary" onClick={()=>setManual('overview')}>临时授权总览</button>{profile&&<button className="btn btn-secondary" onClick={()=>setManual(profile)}>临时只读连接</button>}<button className="btn btn-secondary" onClick={()=>openAccess(profile?.id ?? '')}>AI 访问</button>
     <button className="btn btn-primary" onClick={()=>setEditing(createSeed())}><Icon name="plus" size={16}/>新建连接</button></div></header>
     {error && <Notice tone="error">{error}</Notice>}
-    {visibleProfiles.length>0 && <nav className="db-connections" aria-label="数据库连接">{visibleProfiles.map(p=><button key={p.id} aria-pressed={p.id===profile?.id}
-      onClick={()=>setSelected(p.id)}><Icon name="database" size={16}/>{p.name}{p.managedSandboxId && <span className="db-sandbox-badge">本地复现</span>}{((workspaceScope && workspaceScope.projects.length > 1) || visibleProfiles.some(other=>other.id!==p.id && other.name===p.name)) &&
-        <small>{p.projectId?(projects.data?.find(project=>project.id===p.projectId)?.name??'已关联项目'):'未关联项目'}</small>}</button>)}</nav>}
+    {visibleProfiles.length>0 && <nav className="db-connections" aria-label="数据库连接">{visibleProfiles.map(p=>{
+      const projectLabel = p.projectId ? (projects.data?.find(project=>project.id===p.projectId)?.name ?? '已关联项目') : '未关联项目';
+      const showProject = hasMultipleProjects || visibleProfiles.some(other=>other.id!==p.id && other.name===p.name);
+      return <button key={p.id} aria-pressed={p.id===profile?.id} title={p.projectId ? `${p.name} · ${projectLabel}` : p.name}
+        onClick={()=>setSelected(p.id)}><Icon name="database" size={16}/>{p.name}{p.managedSandboxId && <span className="db-sandbox-badge">本地 DB</span>}{showProject &&
+          <small>{projectLabel}</small>}</button>;
+    })}</nav>}
     {profile ? <ConnectionBrowser key={JSON.stringify({...profile,projectId:undefined,credentialRevision})} profile={profile} profiles={visibleProfiles} project={projects.data?.find(p=>p.id===profile.projectId)} view={view} setView={setView} edit={()=>setEditing(profile)}/> : loaded && <div className="db-empty"><Icon name="database" size={40}/><h2>{workspaceScope ? '当前项目还没有关联数据库连接' : '还没有数据库连接'}</h2><p>{workspaceScope ? '可以为本项目组新建 PostgreSQL 连接，或将已有的未关联连接一键绑定到主项目。' : '添加 PostgreSQL 连接以浏览表和数据。'}</p>
       {workspaceScope && (
         <div className="field-row">

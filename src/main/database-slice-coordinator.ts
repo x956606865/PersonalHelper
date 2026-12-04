@@ -156,10 +156,10 @@ export class DatabaseSliceCoordinator {
       .map(p => ({
         owner: p.owner,
         connection: p.view.sourceName,
-        database: p.view.targetSandboxName ?? p.view.manifest.sandboxOptions?.name ?? '新建本地复现库',
+        database: p.view.targetSandboxName ?? p.view.manifest.sandboxOptions?.name ?? '新建本地 DB 库',
         id: `slice:${p.view.id}`,
         revision: 0,
-        title: '本地复现库数据切片待审批',
+        title: '本地 DB 库数据切片待审批',
       }));
   }
 
@@ -195,7 +195,7 @@ export class DatabaseSliceCoordinator {
     if (manifest.targetSandboxId) {
       const sandboxes = await this.ports.listSandboxes();
       targetSandbox = sandboxes.find(s => s.id === manifest.targetSandboxId);
-      if (!targetSandbox) throw new Error('目标本地复现库不存在。');
+      if (!targetSandbox) throw new Error('目标本地 DB 库不存在。');
     }
 
     // Best-effort schema drift pre-check for augment plans when target container is running.
@@ -340,7 +340,7 @@ export class DatabaseSliceCoordinator {
         state.view.manifest = { ...state.view.manifest, targetSandboxId: sandbox.id };
       }
 
-      state.view.stage = '正在连接源库与本地复现库…';
+      state.view.stage = '正在连接源库与本地 DB 库…';
       this.ports.onChanged(owner, planId);
 
       [src, loc] = await Promise.all([
@@ -355,7 +355,7 @@ export class DatabaseSliceCoordinator {
         state.view.driftIssues = issues;
         if (issues.length && !driftResolution) {
           throw new Error(
-            `检测到本地复现库与源库存在 ${issues.length} 处表结构漂移，请重新审批并选择“交集列同步”或“重建本地结构”。`,
+            `检测到本地 DB 库与源库存在 ${issues.length} 处表结构漂移，请重新审批并选择“交集列同步”或“重建本地结构”。`,
           );
         }
       }

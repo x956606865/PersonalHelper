@@ -69,7 +69,7 @@ export function buildBootstrapPrompt(sourceName?: string): string {
 }
 
 export function buildAugmentPrompt(sandboxName?: string): string {
-  const target = sandboxName ? `「${sandboxName}」` : '我现有的本地复现库';
+  const target = sandboxName ? `「${sandboxName}」` : '我现有的本地 DB 库';
   return [
     '线上客户反馈以下 Bug：<粘贴 Bug 现象、报错信息或订单/用户 ID>。',
     '',
@@ -153,7 +153,7 @@ function SlicePlanCard({
             <strong>{manifest.purpose}</strong>
           </div>
           <span className="db-sandbox-meta">
-            源库：{plan.sourceName} → 目标：{plan.targetSandboxName ?? manifest.sandboxOptions?.name ?? '新建本地复现库'}
+            源库：{plan.sourceName} → 目标：{plan.targetSandboxName ?? manifest.sandboxOptions?.name ?? '新建本地 DB 库'}
             {' · '}冲突策略：{manifest.defaultConflict === 'upsert' ? '覆盖更新' : '保留本地'}
             {manifest.autoResolveParents ? ' · 自动补齐父依赖' : ''}
             {manifest.logicalForeignKeys.length > 0 ? ` · ${manifest.logicalForeignKeys.length} 条逻辑外键` : ''}
@@ -398,7 +398,7 @@ export function DatabaseSandboxDialog({
         setState(res);
         await refreshProfiles();
         const done = res.plans?.find(p => p.id === planId);
-        if (done?.status === 'succeeded') toast('success', '数据切片已写入本地复现库。');
+        if (done?.status === 'succeeded') toast('success', '数据切片已写入本地 DB 库。');
         else if (done?.status === 'failed') toast('error', done.error || '数据切片执行失败。');
       }
     } catch (e) {
@@ -418,7 +418,7 @@ export function DatabaseSandboxDialog({
         setState(res);
         await refreshProfiles();
         const done = res.plans?.find(p => p.id === planId);
-        if (done?.status === 'succeeded') toast('success', '数据切片重试成功并已写入本地复现库。');
+        if (done?.status === 'succeeded') toast('success', '数据切片重试成功并已写入本地 DB 库。');
         else if (done?.status === 'failed') toast('error', done.error || '数据切片重试失败。');
       }
     } catch (e) {
@@ -485,9 +485,9 @@ export function DatabaseSandboxDialog({
         if (res.schemaCloneSummary?.error) {
           toast('info', '本地容器已创建并注册，但结构克隆未完全成功，请在卡片中查看详情。');
         } else if (res.schemaCloneSummary?.warnings.length) {
-          toast('info', `本地复现库已就绪，克隆结构时有 ${res.schemaCloneSummary.warnings.length} 条告警。`);
+          toast('info', `本地 DB 库已就绪，克隆结构时有 ${res.schemaCloneSummary.warnings.length} 条告警。`);
         } else {
-          toast('success', '本地复现库已创建并注册到数据库连接列表。');
+          toast('success', '本地 DB 库已创建并注册到数据库连接列表。');
         }
       }
     } catch (e) {
@@ -509,7 +509,7 @@ export function DatabaseSandboxDialog({
           if (res.schemaCloneSummary?.error) {
             toast('error', res.schemaCloneSummary.error);
           } else {
-            toast('success', '已重新克隆线上结构到本地复现库。');
+            toast('success', '已重新克隆线上结构到本地 DB 库。');
           }
         }
       }
@@ -557,7 +557,7 @@ export function DatabaseSandboxDialog({
         setConfirmRemoveId(undefined);
         setRemoveVolume(false);
         await refreshProfiles();
-        toast('info', '已销毁托管本地复现库并移除对应连接。');
+        toast('info', '已销毁托管本地 DB 库并移除对应连接。');
       }
     } catch (e) {
       setError(message(e));
@@ -596,7 +596,7 @@ export function DatabaseSandboxDialog({
 
   return (
     <Dialog
-      title="本地复现库（Docker PG）"
+      title="本地 DB 库（Docker PG）"
       onClose={() => { if (!busyId) close(); }}
       footer={
         <>
@@ -610,7 +610,7 @@ export function DatabaseSandboxDialog({
               disabled={!!busyId || !dockerReady}
               onClick={() => { setActiveTab('instances'); setShowCreate(v => !v); }}
             >
-              <Icon name="plus" size={14} />{showCreate ? '收起新建表单' : '新建本地复现库'}
+              <Icon name="plus" size={14} />{showCreate ? '收起新建表单' : '新建本地 DB 库'}
             </button>
           )}
           <button type="button" className="btn btn-primary" disabled={!!busyId} onClick={close}>完成</button>
@@ -623,7 +623,7 @@ export function DatabaseSandboxDialog({
         )}
         {error && <Notice tone="error">{error}</Notice>}
 
-        <div className="db-sandbox-tabs" role="tablist" aria-label="本地复现库分区">
+        <div className="db-sandbox-tabs" role="tablist" aria-label="本地 DB 库分区">
           <button
             type="button"
             role="tab"
@@ -682,7 +682,7 @@ export function DatabaseSandboxDialog({
         )}
 
         {activeTab === 'instances' && showCreate && (
-          <section className="db-sandbox-create" aria-label="新建本地复现库">
+          <section className="db-sandbox-create" aria-label="新建本地 DB 库">
             <h3>从已有连接创建本地 Docker PG</h3>
             <fieldset className="db-form" disabled={!!busyId || !dockerReady}>
               <label className="db-wide">
@@ -694,7 +694,7 @@ export function DatabaseSandboxDialog({
                 </select>
               </label>
               <label>
-                本地复现库名称
+                本地 DB 库名称
                 <input className="input" placeholder="留空自动按源连接命名" value={name} onChange={e => setName(e.target.value)} />
               </label>
               <label>
@@ -727,7 +727,7 @@ export function DatabaseSandboxDialog({
           <p role="status" className="db-sandbox-muted">正在检查托管 Docker PG 状态…</p>
         ) : sandboxes.length === 0 ? (
           <div className="db-sandbox-empty">
-            <p>{sourceProfiles.length ? '还没有托管的本地复现库。可以从上面的源连接一键拉起本地 Docker PG，或由外部 Code Agent 通过 MCP 提交数据切片计划。' : '请先在数据库页面至少保存一个 PostgreSQL 源连接。'}</p>
+            <p>{sourceProfiles.length ? '还没有托管的本地 DB 库。可以从上面的源连接一键拉起本地 Docker PG，或由外部 Code Agent 通过 MCP 提交数据切片计划。' : '请先在数据库页面至少保存一个 PostgreSQL 源连接。'}</p>
           </div>
         ) : (
           <div className="db-sandbox-list">

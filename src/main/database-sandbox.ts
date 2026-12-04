@@ -230,7 +230,7 @@ export class DatabaseSandboxManager {
       // Reuse an existing managed sandbox with the same source and name (e.g. after a failed earlier bootstrap)
       // instead of spawning duplicate same-named containers and connections.
       const sourceProfile = await this.source.loadProfile(manifest.sourceConnectionId);
-      const desiredName = manifest.sandboxOptions?.name ?? (sourceProfile ? `${sourceProfile.name} · 本地复现` : undefined);
+      const desiredName = manifest.sandboxOptions?.name ?? (sourceProfile ? `${sourceProfile.name} · 本地 DB` : undefined);
       if (desiredName) {
         const current = await this.list();
         const existingSame = current.sandboxes.find(
@@ -260,17 +260,17 @@ export class DatabaseSandboxManager {
       return reply.created;
     }
 
-    if (!sandboxId) throw new Error('未指定目标本地复现库。');
+    if (!sandboxId) throw new Error('未指定目标本地 DB 库。');
     const current = await this.list();
-    if (current.kind !== 'sandboxes') throw new Error('无法读取本地复现库列表。');
+    if (current.kind !== 'sandboxes') throw new Error('无法读取本地 DB 库列表。');
     const target = current.sandboxes.find(s => s.id === sandboxId);
-    if (!target) throw new Error('目标本地复现库不存在。');
+    if (!target) throw new Error('目标本地 DB 库不存在。');
 
     if (target.runtimeState === 'stopped') {
       onStage?.(`正在启动本地容器 ${target.containerName}…`);
       await this.request(owner, { action: 'start', id: sandboxId }, onStage);
     } else if (target.runtimeState !== 'running') {
-      throw new Error(`本地复现库「${target.name}」当前不可用（${target.runtimeState}），请先检查 Docker 状态。`);
+      throw new Error(`本地 DB 库「${target.name}」当前不可用（${target.runtimeState}），请先检查 Docker 状态。`);
     }
 
     if (driftResolution === 'rebuild' || manifest.mode === 'bootstrap') {
@@ -281,9 +281,9 @@ export class DatabaseSandboxManager {
     }
 
     const refreshed = await this.list();
-    if (refreshed.kind !== 'sandboxes') throw new Error('无法刷新本地复现库状态。');
+    if (refreshed.kind !== 'sandboxes') throw new Error('无法刷新本地 DB 库状态。');
     const ready = refreshed.sandboxes.find(s => s.id === sandboxId);
-    if (!ready) throw new Error('目标本地复现库不存在。');
+    if (!ready) throw new Error('目标本地 DB 库不存在。');
     return ready;
   }
 
@@ -432,7 +432,7 @@ export class DatabaseSandboxManager {
     if (action.action === 'create') {
       const sourceProfile = await this.source.loadProfile(action.sourceProfileId);
       if (!sourceProfile) throw new Error('源数据库连接不存在或已被删除。');
-      if (sourceProfile.managedSandboxId) throw new Error('不能把已托管的本地复现库作为源库再次克隆。');
+      if (sourceProfile.managedSandboxId) throw new Error('不能把已托管的本地 DB 库作为源库再次克隆。');
 
       const docker = await this.inspectDockerContainers();
       if (docker.dockerState !== 'ready') {
@@ -450,7 +450,7 @@ export class DatabaseSandboxManager {
       const containerName = `reipanel-pg-${shortId}`;
       const volumeName = `reipanel-pg-${shortId}`;
       const image = action.image ?? `postgres:${pgMajor}`;
-      const name = action.name ?? `${sourceProfile.name} · 本地复现`;
+      const name = action.name ?? `${sourceProfile.name} · 本地 DB`;
       const user = 'postgres';
       const password = randomBytes(18).toString('base64url');
 
@@ -535,7 +535,7 @@ export class DatabaseSandboxManager {
     }
 
     const record = await this.loadRecord(action.id);
-    if (!record) throw new Error('本地复现库记录不存在。');
+    if (!record) throw new Error('本地 DB 库记录不存在。');
 
     if (action.action === 'start' || action.action === 'stop' || action.action === 'restart') {
       const done = await this.runDocker([action.action, record.containerName], DOCKER_ACTION_TIMEOUT_MS);
@@ -580,7 +580,7 @@ export class DatabaseSandboxManager {
           throw new Error(`快照「${action.name}」已存在，请换一个名称或先删除旧快照。`);
         }
         if (existing.length >= 20) {
-          throw new Error('单个本地复现库最多保留 20 个快照，请先删除不需要的旧快照。');
+          throw new Error('单个本地 DB 库最多保留 20 个快照，请先删除不需要的旧快照。');
         }
         const hash = createHash('sha256').update(`${record.id}:${action.name}`).digest('hex').slice(0, 12);
         const dbName = `reipanel_snap_${hash}`;
@@ -642,7 +642,7 @@ export class DatabaseSandboxManager {
       return this.list();
     }
 
-    throw new Error('未知的本地复现库操作。');
+    throw new Error('未知的本地 DB 库操作。');
   }
 
   private async cloneSchemaInternal(

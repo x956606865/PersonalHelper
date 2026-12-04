@@ -540,7 +540,7 @@ export async function executeSliceManifest(params: {
           });
           continue;
         }
-        throw new Error(`本地复现库缺少表 ${entry.schema}.${entry.name}，请先重建本地结构。`);
+        throw new Error(`本地 DB 库缺少表 ${entry.schema}.${entry.name}，请先重建本地结构。`);
       }
 
       const localColSet = new Set(localCols.filter(c => !c.generated).map(c => c.name));
@@ -554,7 +554,7 @@ export async function executeSliceManifest(params: {
       if (missingCols.length) {
         if (driftResolution !== 'intersection') {
           throw new Error(
-            `本地复现库的表 ${entry.schema}.${entry.name} 缺少列：${missingCols.join(', ')}。请选择“交集列同步”或“重建本地结构”。`,
+            `本地 DB 库的表 ${entry.schema}.${entry.name} 缺少列：${missingCols.join(', ')}。请选择“交集列同步”或“重建本地结构”。`,
           );
         }
         entry.warnings.push(`已跳过本地缺失列：${missingCols.join(', ')}`);

@@ -196,7 +196,7 @@ try {
   // 5. Coordinator plan-level approval + long-poll + history persistence.
   const sandboxView = {
     id: '22222222-2222-4222-8222-222222222222',
-    name: 'Prod · 本地复现',
+    name: 'Prod · 本地 DB',
     sourceProfileId: '11111111-1111-4111-8111-111111111111',
     sourceName: 'Prod',
     registeredProfileId: '33333333-3333-4333-8333-333333333333',

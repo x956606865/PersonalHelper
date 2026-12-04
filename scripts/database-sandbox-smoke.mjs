@@ -34,7 +34,7 @@ await writeFile(
   JSON.stringify({
     id: managedProfileId,
     managedSandboxId: sandboxId,
-    name: 'Prod 线上主库 · 本地复现',
+    name: 'Prod 线上主库 · 本地 DB',
     host: '127.0.0.1',
     port: 54330,
     database: 'commerce',
@@ -46,7 +46,7 @@ await writeFile(
   path.join(profileDir, 'database-sandboxes', `${sandboxId}.json`),
   JSON.stringify({
     id: sandboxId,
-    name: 'Prod 线上主库 · 本地复现',
+    name: 'Prod 线上主库 · 本地 DB',
     sourceProfileId: sourceId,
     sourceName: 'Prod 线上主库',
     registeredProfileId: managedProfileId,
@@ -108,10 +108,11 @@ try {
   const button = name => page.getByRole('button', { name, exact: true });
   await button('数据库').click();
 
-  // Verify managed sandbox badge renders on the connection tab.
-  const managedTab = page.locator('.db-connections button', { hasText: 'Prod 线上主库 · 本地复现' });
+  // Verify managed sandbox badge renders on the connection tab and single-project tabs omit redundant project labels.
+  const managedTab = page.locator('.db-connections button', { hasText: 'Prod 线上主库 · 本地 DB' });
   await managedTab.waitFor();
-  assert.ok(await managedTab.locator('.db-sandbox-badge', { hasText: '本地复现' }).isVisible());
+  assert.ok(await managedTab.locator('.db-sandbox-badge', { hasText: '本地 DB' }).isVisible());
+  assert.equal(await page.locator('.db-connections button small').count(), 0);
 
   await mkdir(shotsDir, { recursive: true });
   await page.locator('.db-page').screenshot({ path: path.join(shotsDir, '01-database-page-badge.png') });
@@ -148,9 +149,9 @@ try {
     });
   }, { sourceId, sandboxId });
 
-  // Open Local Sandbox dialog: since a pending plan exists, it should auto-focus the 切片计划 tab.
-  await button('本地复现库').click();
-  const dialog = page.getByRole('dialog', { name: '本地复现库（Docker PG）' });
+  // Open Local DB dialog: since a pending plan exists, it should auto-focus the 切片计划 tab.
+  await button('本地 DB 库').click();
+  const dialog = page.getByRole('dialog', { name: '本地 DB 库（Docker PG）' });
   await dialog.waitFor();
   await dialog.getByText(/工单 #4821/).waitFor();
   await dialog.getByRole('button', { name: '批准并执行切片', exact: true }).waitFor();
@@ -167,7 +168,7 @@ try {
   await dialog.getByRole('button', { name: '复制 Bug 增量提示词', exact: true }).click();
   await dialog.getByRole('button', { name: '已复制增量复现模板', exact: true }).waitFor();
   const augPrompt = await app.evaluate(({ clipboard }) => clipboard.readText());
-  assert.ok(augPrompt.includes('Prod 线上主库 · 本地复现') && augPrompt.includes('list_local_sandboxes') && augPrompt.includes('mode: "augment"'));
+  assert.ok(augPrompt.includes('Prod 线上主库 · 本地 DB') && augPrompt.includes('list_local_sandboxes') && augPrompt.includes('mode: "augment"'));
 
   await dialog.screenshot({ path: path.join(shotsDir, '02-sandbox-plans-tab.png') });
 
@@ -191,6 +192,16 @@ try {
   await dialog.getByText('bug-4821-clean').waitFor();
   await dialog.getByText('base-dev').waitFor();
   await dialog.screenshot({ path: path.join(shotsDir, '04-sandbox-snapshots.png') });
+
+  // Close Local DB dialog and verify AI Access dialog no longer shows standalone MCP or shared database list.
+  await dialog.getByRole('button', { name: '完成', exact: true }).click();
+  await button('AI 访问').click();
+  const accessDialog = page.getByRole('dialog', { name: 'AI 数据库访问' });
+  await accessDialog.waitFor();
+  assert.equal(await accessDialog.getByText('独立数据库 MCP').count(), 0);
+  assert.equal(await accessDialog.getByRole('region', { name: '允许客户端申请的数据库' }).count(), 0);
+  await accessDialog.getByRole('heading', { name: '访问申请' }).waitFor();
+  await accessDialog.screenshot({ path: path.join(shotsDir, '05-ai-access-cleaned.png') });
 
   console.log('PASS: M1+M2+M3 Database Sandbox, Slice Approval & Snapshots UI smoke verified.');
 } finally {

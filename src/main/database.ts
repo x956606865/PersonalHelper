@@ -179,7 +179,7 @@ export class DatabaseHost {
       },
       openLocalClient:async sandbox=>{
         const pwd=await this.sandbox.getLocalPassword(sandbox.id);
-        if(!pwd)throw new Error('未找到本地复现库的访问凭据。');
+        if(!pwd)throw new Error('未找到本地 DB 库的访问凭据。');
         return createLocalPgClient(sandbox,pwd)();
       },
       onChanged:owner=>accessChanged(owner,undefined),
@@ -208,7 +208,7 @@ export class DatabaseHost {
         const res=await this.sandbox.list();
         const target=res.kind==='sandboxes'?res.sandboxes.find(s=>s.id===sandboxId):undefined;
         if(!target || (!visible.has(target.sourceProfileId) && !visible.has(target.registeredProfileId) && (!scope || target.projectId!==scope)))
-          throw new Error('未找到该本地复现库或无访问权限。');
+          throw new Error('未找到该本地 DB 库或无访问权限。');
         return {sandboxId,slices:await this.slices.listHistory(sandboxId)};
       },
       submitSlicePlan:async(credential,manifest)=>{
@@ -229,7 +229,7 @@ export class DatabaseHost {
         const res=await this.sandbox.list();
         const target=res.kind==='sandboxes'?res.sandboxes.find(s=>s.id===sandboxId):undefined;
         if(!target || (!visible.has(target.sourceProfileId) && !visible.has(target.registeredProfileId) && (!scope || target.projectId!==scope)))
-          throw new Error('未找到该本地复现库或无访问权限。');
+          throw new Error('未找到该本地 DB 库或无访问权限。');
         return {
           sandboxId:target.id,connectionId:target.registeredProfileId,connectionName:target.name,
           host:'127.0.0.1',port:target.port,database:target.database,user:target.user,
@@ -242,7 +242,7 @@ export class DatabaseHost {
         const res=await this.sandbox.list();
         const target=res.kind==='sandboxes'?res.sandboxes.find(s=>s.id===input.sandboxId):undefined;
         if(!target || (!visible.has(target.sourceProfileId) && !visible.has(target.registeredProfileId) && (!scope || target.projectId!==scope)))
-          throw new Error('未找到该本地复现库或无访问权限。');
+          throw new Error('未找到该本地 DB 库或无访问权限。');
         if(input.action==='list')return {sandboxId:target.id,snapshots:target.snapshots};
         if(!input.name)throw new Error('执行 create / restore / delete 快照操作时必须提供快照名称 name。');
         const actionMap={create:'createSnapshot',restore:'restoreSnapshot',delete:'deleteSnapshot'} as const;
