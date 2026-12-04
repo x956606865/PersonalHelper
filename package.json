@@ -1,7 +1,7 @@
 {
   "name": "reipanel",
   "productName": "Rei 工作台",
-  "version": "0.0.19",
+  "version": "0.0.20",
   "private": true,
   "license": "MIT",
   "description": "Local macOS workspace with a typed Electron task core",
