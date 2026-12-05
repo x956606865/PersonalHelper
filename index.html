@@ -5,12 +5,12 @@
   <meta name="theme-color" content="#fbfaf8">
   <title>Rei 工作台 · 把 AI 接进项目的 macOS 工作台</title>
   <meta name="description" content="在 Mac 上统一管理 AI 模型、终端和多功能表格。通过项目 MCP 让 Agent 维护文档与接口、按授权查询并逐条确认数据库更新，还能从线上只读库一键切出本地 Docker PG 本地 DB 库。">
-  <link rel="icon" href="./assets/rei.webp"><link rel="stylesheet" href="./style.css?v=arch-diagrams-1"><script src="./site.js?v=arch-diagrams-1" defer></script>
+  <link rel="icon" href="./assets/rei.webp"><link rel="stylesheet" href="./style.css?v=guide-2"><script src="./site.js?v=guide-2" defer></script>
 </head>
 <body>
 <header class="top"><div class="shell top-inner">
   <a class="brand" href="#home"><img src="./assets/rei.webp" width="38" height="38" alt="">Rei 工作台</a>
-  <nav aria-label="主导航"><a href="#features">特色功能</a><a href="#architecture">设计原理</a><a href="#tour">界面导览</a><a class="github" href="https://github.com/x956606865/PersonalHelper">GitHub ↗</a></nav>
+  <nav aria-label="主导航"><a href="#features">特色功能</a><a href="#architecture">设计原理</a><a href="./guide.html">使用教程</a><a href="#tour">界面导览</a><a class="github" href="https://github.com/x956606865/PersonalHelper">GitHub ↗</a></nav>
 </div></header>
 <main id="home">
 <section class="shell hero">
@@ -18,7 +18,7 @@
     <p class="platform"><span aria-hidden="true"></span> 为 macOS 打造</p>
     <h1>让 AI 加入<br>你的<span>工作台。</span></h1>
     <p class="lead">任务、文档、接口、终端和表格，都在一处。通过统一的 MCP 入口，让 AI 随代码更新项目资料、按授权查询并逐条确认数据库改动，还能从线上只读库按依赖切片，一键拉起本地 Docker PG 作为本地 DB 库。</p>
-    <div class="actions"><a class="primary download" href="https://github.com/x956606865/PersonalHelper/releases/latest/download/ReiPanel-macOS-arm64.dmg"><span aria-hidden="true">↓</span> 下载 Mac 版</a><a class="tour-link" href="#tour">看实际界面 <span aria-hidden="true">↘</span></a></div>
+    <div class="actions"><a class="primary download" href="https://github.com/x956606865/PersonalHelper/releases/latest/download/ReiPanel-macOS-arm64.dmg"><span aria-hidden="true">↓</span> 下载 Mac 版</a><a class="tour-link" href="./guide.html">使用教程 <span aria-hidden="true">↗</span></a><a class="tour-link" href="#tour">看实际界面 <span aria-hidden="true">↘</span></a></div>
     <p class="compat">Apple 芯片 · macOS 13 及以上</p>
   </div>
   <div class="studio">
@@ -90,6 +90,7 @@
       <button id="tab-documents" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="documents">项目文档 <span aria-hidden="true">↗</span></button>
       <button id="tab-db-review" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="db-review">数据库审批 <span aria-hidden="true">↗</span></button>
       <button id="tab-db-sandbox" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="db-sandbox">本地 DB 库 <span aria-hidden="true">↗</span></button>
+      <button id="tab-api-sandbox" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="api-sandbox">API 沙盒 <span aria-hidden="true">↗</span></button>
       <button id="tab-terminal" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="terminal">终端与日志 <span aria-hidden="true">↗</span></button>
       <button id="tab-tables" aria-controls="preview" role="tab" aria-selected="false" tabindex="-1" data-view="tables">多功能表格 <span aria-hidden="true">↗</span></button>
     </div></div>
@@ -103,6 +104,6 @@
 <section class="shell" id="download"><div class="download-band"><div><img src="./assets/rei.webp" width="60" height="60" alt=""><h2>把 Rei 带到你的 Mac。</h2><p>适用于 Apple 芯片，macOS 13 或更高版本。</p></div><div class="get"><a class="primary download" href="https://github.com/x956606865/PersonalHelper/releases/latest/download/ReiPanel-macOS-arm64.dmg">↓　下载 Mac 版</a><a href="https://github.com/x956606865/PersonalHelper/releases">版本记录 ↗</a></div></div>
 <details class="install"><summary>安装说明</summary><p>打开下载的 DMG，将「Rei 工作台」拖入「应用程序」。当前版本使用临时签名，尚未经过 Apple 公证，首次打开时 macOS 可能会拦截。Release 附有 SHA-256 校验文件。</p></details></section>
 </main>
-<footer class="shell"><a class="brand" href="#home">Rei 工作台</a><a href="https://github.com/x956606865/PersonalHelper">GitHub ↗</a></footer>
+<footer class="shell"><a class="brand" href="#home">Rei 工作台</a><div style="display:flex;gap:20px;align-items:center;"><a href="./guide.html">使用教程</a><a href="https://github.com/x956606865/PersonalHelper">GitHub ↗</a></div></footer>
 <dialog id="lightbox" aria-label="产品界面大图"><div class="viewer-tools"><strong id="light-title"></strong><button autofocus class="close" aria-label="关闭大图">关闭 ×</button></div><img id="light-image" alt=""></dialog>
 </body></html>

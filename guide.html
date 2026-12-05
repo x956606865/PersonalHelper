@@ -1,0 +1,738 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fbfaf8">
+  <title>完整使用文档 · Rei 工作台</title>
+  <meta name="description" content="Rei 工作台完整功能文档与分步接入指南：涵盖项目 MCP、接口调试、数据库审批、本地 DB 库、API 沙盒与收件箱、env 与服务编排、终端与全套运维工具箱、多功能表格及日常效率工具。">
+  <link rel="icon" href="./assets/rei.webp"><link rel="stylesheet" href="./style.css?v=guide-2"><script src="./site.js?v=guide-2" defer></script>
+</head>
+<body>
+<header class="top"><div class="shell top-inner">
+  <a class="brand" href="./index.html"><img src="./assets/rei.webp" width="38" height="38" alt="">Rei 工作台</a>
+  <nav aria-label="主导航"><a href="./index.html#features">特色功能</a><a href="./index.html#architecture">设计原理</a><a href="./guide.html" aria-current="page">使用教程</a><a href="./index.html#tour">界面导览</a><a class="github" href="https://github.com/x956606865/PersonalHelper">GitHub ↗</a></nav>
+</div></header>
+
+<main id="guide">
+  <section class="shell guide-hero">
+    <p class="platform"><span aria-hidden="true"></span> 产品文档与接入指南 · 8 大模块 / 31 项细则</p>
+    <h1>每个功能怎么用，<br><span>一步步讲透。</span></h1>
+    <p class="lead">Rei 工作台把项目文档、接口、数据库、API 沙盒、环境编排与全套终端运维工具收拢在一处。左侧支持多级目录折叠与实时搜索，你可以按推荐顺序从零接入，也可以直接跳到某个子工具查步骤。</p>
+    <div class="guide-roadmap" aria-label="核心接入路线">
+      <a class="roadmap-item" href="#project-mcp"><span>Step 1</span><strong>建项目并注入 MCP</strong><small>打通 Claude / Codex / Cursor</small></a>
+      <a class="roadmap-item" href="#db-ai-access"><span>Step 2</span><strong>配库与安全授权</strong><small>只读查询 + 逐条 Diff 审批</small></a>
+      <a class="roadmap-item" href="#db-local"><span>Step 3</span><strong>切出本地 DB 库</strong><small>Docker PG 切片与秒级快照</small></a>
+      <a class="roadmap-item" href="#sandbox-presets"><span>Step 4</span><strong>开 API 沙盒收件箱</strong><small>11 家云模板一键拦截邮件短信</small></a>
+      <a class="roadmap-item" href="#wf-services"><span>Step 5</span><strong>env 与服务联动</strong><small>免改代码，一键开关沙盒环境</small></a>
+    </div>
+  </section>
+
+  <section class="guide-body">
+    <div class="shell guide-layout">
+      <aside class="guide-toc" aria-label="多级文档目录">
+        <button class="toc-mobile-toggle" type="button" aria-expanded="false" aria-controls="toc-panel">
+          <span>目录导航（8 大模块 · 31 项）</span>
+          <span class="toc-toggle-caret" aria-hidden="true">展开 ▾</span>
+        </button>
+        <div class="toc-panel" id="toc-panel">
+          <div class="toc-head">
+            <p class="toc-title">文档目录</p>
+            <button class="toc-fold-all" type="button" data-fold="collapse">全部收起</button>
+          </div>
+          <label class="toc-search-wrap" for="guide-search">
+            <span class="sr-only">搜索文档目录</span>
+            <input id="guide-search" class="toc-search" type="search" placeholder="搜索功能或工具（如 Nginx / 短信）" autocomplete="off">
+          </label>
+          <p class="toc-search-meta" id="toc-search-meta" hidden></p>
+
+          <nav class="toc-tree" aria-label="功能章节列表">
+            <details class="toc-group" open>
+              <summary><span class="toc-num">01</span><span>快速上手与概念</span></summary>
+              <div class="toc-links">
+                <a class="toc-link" href="#start-install" data-keywords="安装 dmg macOS 隔离 权限">安装与首次启动</a>
+                <a class="toc-link" href="#start-views" data-keywords="功能视角 项目视角 项目组 切换">功能视角 vs 项目视角</a>
+                <a class="toc-link" href="#start-ai-models" data-keywords="AI 服务 模型 提供商 密钥 对话 快速决策 图像">AI 服务与能力绑定</a>
+              </div>
+            </details>
+
+            <details class="toc-group" open>
+              <summary><span class="toc-num">02</span><span>项目协作与 MCP</span></summary>
+              <div class="toc-links">
+                <a class="toc-link" href="#project-setup" data-keywords="创建项目 项目组 本地目录 仓库">创建项目与项目组</a>
+                <a class="toc-link" href="#project-mcp" data-keywords="MCP 注入 Agent AGENTS.md Claude Code Codex Cursor Antigravity">注入项目 Agent（MCP）</a>
+                <a class="toc-link" href="#project-docs" data-keywords="项目文档 Markdown 版本历史 导入 图片附件 Mermaid">项目文档与版本历史</a>
+              </div>
+            </details>
+
+            <details class="toc-group" open>
+              <summary><span class="toc-num">03</span><span>接口调试与共享</span></summary>
+              <div class="toc-links">
+                <a class="toc-link" href="#http-requests" data-keywords="HTTP 请求 Query Header Auth Cookie Multipart 环境变量 导入">请求构造与环境变量</a>
+                <a class="toc-link" href="#http-responses" data-keywords="响应 JSON 树 HTML 预览 Timing SSE WebSocket">响应查看与 WebSocket / SSE</a>
+                <a class="toc-link" href="#http-notes-share" data-keywords="变更记录 关联文档 跨项目共享 前后端">变更记录与跨项目共享</a>
+              </div>
+            </details>
+
+            <details class="toc-group" open>
+              <summary><span class="toc-num">04</span><span>数据库与本地 DB 库</span></summary>
+              <div class="toc-links">
+                <a class="toc-link" href="#db-connect" data-keywords="数据库 连接 SSH 跳板机 表浏览 外键 结构对比">连接管理与表浏览</a>
+                <a class="toc-link" href="#db-sql-ops" data-keywords="SQL 编辑器 自动补全 EXPLAIN 执行计划 活动 锁等待 耗时排行 空间占用">SQL 查询与运维诊断</a>
+                <a class="toc-link" href="#db-ai-access" data-keywords="AI 数据库 审批 只读 临时角色 Diff 更新 脚本">AI 安全访问与逐条审批</a>
+                <a class="toc-link" href="#db-local" data-keywords="本地 DB 库 Docker PostgreSQL 切片 外键 增量 快照 回滚 bootstrap augment">本地 DB 库（切片与快照）</a>
+              </div>
+            </details>
+
+            <details class="toc-group" open>
+              <summary><span class="toc-num">05</span><span>API 沙盒与收件箱</span></summary>
+              <div class="toc-links">
+                <a class="toc-link" href="#sandbox-inbox" data-keywords="SMTP 1025 邮件 收件箱 短信箱 HTML 验证码 手机宽度">内置 SMTP 与虚拟邮箱/短信箱</a>
+                <a class="toc-link" href="#sandbox-presets" data-keywords="模板 AWS SES SNS SendGrid Resend Mailgun Postmark Twilio 阿里云 腾讯云">内置 11 家云服务一键模板</a>
+                <a class="toc-link" href="#sandbox-mock" data-keywords="有状态 Mock CRUD Resource Store JS Handler 故障注入 418 Webhook 审批">有状态 Mock 与模拟 Webhook</a>
+                <a class="toc-link" href="#sandbox-attach" data-keywords="接入 项目服务 env 白名单代理 HTTPS_PROXY 上游代理 CA 证书">无侵入接入与代理共存</a>
+              </div>
+            </details>
+
+            <details class="toc-group" open>
+              <summary><span class="toc-num">06</span><span>env、服务与 Git</span></summary>
+              <div class="toc-links">
+                <a class="toc-link" href="#wf-env" data-keywords="env 环境变量 接管 备份 覆写 叠加 预设 删除 恢复">env 接管与组合覆写</a>
+                <a class="toc-link" href="#wf-services" data-keywords="项目服务 守护进程 自动重启 端口 隧道 沙盒联动">项目服务与 SSH 端口隧道</a>
+                <a class="toc-link" href="#wf-git" data-keywords="Git Diff 提交历史 合并冲突 编辑器 Release">项目 Git 与冲突编辑器</a>
+              </div>
+            </details>
+
+            <details class="toc-group" open>
+              <summary><span class="toc-num">07</span><span>终端与运维工具箱</span></summary>
+              <div class="toc-links">
+                <a class="toc-link" href="#term-core" data-keywords="终端 标签 分屏 快捷键 命令块 过滤 补全 历史建议">终端本身：分屏、命令块与补全</a>
+                <a class="toc-link" href="#term-ssh" data-keywords="SSH 主机 跳板机 隧道 SFTP 文件传输 在线编辑 拖拽">SSH 主机、隧道与 SFTP 传输</a>
+                <a class="toc-link" href="#term-docker" data-keywords="Docker Compose 容器工作区 日志 拓扑 挂载 端口 健康检查">容器工作区（Docker / Compose）</a>
+                <a class="toc-link" href="#term-agent" data-keywords="Agent 工具 终端 AI 日志追查 行号引用 报错">Agent 工具与 AI 日志追查</a>
+                <a class="toc-link" href="#term-runtime" data-keywords="PM2 进程 Nginx 管理 SSL 证书 Git 版本">PM2、Nginx 管理与远程 Git</a>
+                <a class="toc-link" href="#term-linux-ops" data-keywords="定时任务 Cron 系统服务 systemd 防火墙 UFW firewalld SSH">定时任务、系统服务与防火墙</a>
+                <a class="toc-link" href="#term-monitor" data-keywords="监听端口 系统性能 CPU 内存 磁盘 后台任务中心 运维按钮">监听端口、性能、后台任务与按钮</a>
+              </div>
+            </details>
+
+            <details class="toc-group" open>
+              <summary><span class="toc-num">08</span><span>表格与日常效率</span></summary>
+              <div class="toc-links">
+                <a class="toc-link" href="#tools-tables" data-keywords="多功能表格 网格 层级 看板 公式 评分 进度 导入 嵌入文档">多功能表格与文档嵌入</a>
+                <a class="toc-link" href="#tools-daily" data-keywords="今日 看板 日历 待办 滴答清单 导入">今日、日历与待办（含滴答导入）</a>
+                <a class="toc-link" href="#tools-pinboard-lan" data-keywords="便利贴墙 共享剪贴板 局域网 网页 RSS">便利贴墙、局域网互传与 RSS</a>
+                <a class="toc-link" href="#tools-devtools" data-keywords="开发工具 UUID Base64 URL Hex MD5 SHA HMAC JWT 时间戳 时区">本地开发小工具箱</a>
+              </div>
+            </details>
+          </nav>
+        </div>
+      </aside>
+
+      <div class="guide-sections">
+
+        <!-- ======================== 01 快速上手与概念 ======================== -->
+        <section id="sec-start" class="doc-chapter">
+          <div class="chapter-head">
+            <p class="guide-kicker">01 · 快速上手与概念</p>
+            <h2>从安装到理解工作台组织方式</h2>
+            <p class="guide-summary">第一次打开 Rei 工作台时，建议先花两分钟了解视角切换和全局 AI 模型配置，后续所有项目能力都会自动复用这里的设置。</p>
+          </div>
+
+          <article id="start-install" class="doc-item">
+            <div class="item-head">
+              <h3>安装与首次启动</h3>
+              <span class="doc-badge">Apple Silicon · macOS 13+</span>
+            </div>
+            <p class="item-desc">下载最新 <code>ReiPanel-macOS-arm64.dmg</code> 并将应用拖入「应用程序」文件夹即可使用。所有配置、项目数据与敏感凭据均保留在本地数据目录，不上传第三方云端。</p>
+            <ol class="guide-steps">
+              <li>前往首页点击「下载 Mac 版」获取最新 DMG 安装包，双击挂载后把 <strong>ReiPanel.app</strong> 拖入 <code>/Applications</code>。</li>
+              <li>由于安装包暂未购买 Apple 开发者签名，首次打开若系统提示「已损坏」或无法验证开发者，在系统终端执行一次解除隔离命令：<code>xattr -dr com.apple.quarantine /Applications/ReiPanel.app</code>。</li>
+              <li>重新打开应用，即可在左下角「设置」里检查主题（浅色/深色）与数据目录位置。</li>
+            </ol>
+          </article>
+
+          <article id="start-views" class="doc-item">
+            <div class="item-head">
+              <h3>功能视角 vs 项目 / 项目组视角</h3>
+              <span class="doc-badge">核心概念</span>
+            </div>
+            <p class="item-desc">Rei 工作台左侧导航支持在<strong>全局功能视角</strong>与<strong>项目 / 项目组视角</strong>间自由切换，避免多个仓库的文档、接口、服务和环境变量混在一起。</p>
+            <div class="guide-dual">
+              <div class="guide-path">
+                <h4>按功能视角（全局）</h4>
+                <p>适合跨项目浏览今日日程、日历、待办、多功能表格、终端与通用小工具，也可集中查看所有 SSH 主机与全局 AI 设置。</p>
+              </div>
+              <div class="guide-path">
+                <h4>按项目 / 项目组视角（推荐日常开发）</h4>
+                <p>选中单个项目后，文档、接口、数据库、API 沙盒、<code>env</code>、项目服务与 Git 全部自动收敛到该项目上下文；项目组则可把前后端多个关联仓库放在同一视图下联调。</p>
+              </div>
+            </div>
+          </article>
+
+          <article id="start-ai-models" class="doc-item">
+            <div class="item-head">
+              <h3>AI 服务与按能力绑定模型</h3>
+              <span class="doc-badge">全局配置</span>
+            </div>
+            <p class="item-desc">无需在每个功能里反复填 API Key。在「设置 → AI 服务」集中配置提供商，再按任务类型分配最合适的模型。</p>
+            <ol class="guide-steps">
+              <li>打开左下角 <strong>设置 → AI 服务</strong>，新增你的模型提供商（支持 OpenAI 兼容、Anthropic、Gemini 及本地模型接口）并填写 API Key / Base URL。</li>
+              <li>在能力绑定区域，为<strong>对话与终端日志追查</strong>、<strong>快速决策与轻任务</strong>、<strong>图像生成</strong>分别指定默认模型。</li>
+              <li>点击连接测试验证通过后，终端 Agent 工具、日志问答与文档辅助功能会自动按此路由调用。</li>
+            </ol>
+            <button class="guide-shot zoom" data-image="ai-models" aria-label="放大 AI 服务按能力绑定模型截图">
+              <img src="./assets/ai-models.webp" alt="设置中按能力绑定提供商和模型的界面" loading="lazy">
+            </button>
+          </article>
+        </section>
+
+        <!-- ======================== 02 项目协作与 MCP ======================== -->
+        <section id="sec-project" class="doc-chapter">
+          <div class="chapter-head">
+            <p class="guide-kicker">02 · 项目协作与共享 MCP</p>
+            <h2>把项目资料、接口与数据库安全开放给外部 AI Agent</h2>
+            <p class="guide-summary">这是 Rei 工作台最核心的协作中枢。只需一次性将共享 MCP <code>rei-project</code> 注入项目，你的 Claude Code、Codex、Cursor 或 Antigravity 就能按权限读写文档、同步接口并安全访问数据库与 API 沙盒。</p>
+          </div>
+
+          <article id="project-setup" class="doc-item">
+            <div class="item-head">
+              <h3>创建项目与项目组</h3>
+              <span class="doc-badge">前置步骤</span>
+            </div>
+            <p class="item-desc">把本地代码仓库绑定为工作台项目后，文档、接口、数据库连接、<code>env</code> 文件、运行服务和 Git 都会自动围绕该目录协同工作。</p>
+            <ol class="guide-steps">
+              <li>在左侧项目栏点击 <strong>新建项目</strong>，填写项目名称并选择本地代码目录（可绑定单个仓库路径）。</li>
+              <li>如果是前后端分离或多微服务协同，可点击 <strong>新建项目组</strong>，把相关项目归入同一分组，后续即可在接口共享与联调视图中跨项目互查。</li>
+              <li>进入项目后，上方或侧栏会展示该项目专属的文档、接口、数据库、API 沙盒、<code>env</code>、服务与 Git 入口。</li>
+            </ol>
+          </article>
+
+          <article id="project-mcp" class="doc-item">
+            <div class="item-head">
+              <h3>注入项目 Agent（共享 MCP：<code>rei-project</code>）</h3>
+              <span class="doc-badge">核心接入</span>
+            </div>
+            <p class="item-desc">无需手写繁琐的 MCP JSON 和规则提示词。Rei 工作台内置可视化注入向导，支持按项目精确控制开放哪些能力，并在写入前展示完整 Diff。</p>
+            <ol class="guide-steps">
+              <li>进入目标项目，点击顶部 <strong>注入项目 Agent</strong> 打开配置弹窗。</li>
+              <li>按需勾选四个能力开关：<span class="step-tags"><code>文档</code><code>接口</code><code>数据库</code><code>API 沙盒（全局）</code></span>（未勾选的能力不会被写入项目规则）。</li>
+              <li>预览弹窗生成的 <code>AGENTS.md</code> 变更差异，确认其中只包含该项目的 ID 与已开放规则，不会覆盖你原有的手写规范。</li>
+              <li>选择你正在使用的 AI 工具（<strong>Claude Code / Codex / Cursor / Antigravity</strong>），点击一键注入；重启或刷新外部 Agent 的 MCP 连接后立即生效。</li>
+            </ol>
+            <div class="guide-tip">
+              <strong>为什么只注册一个共享 MCP？</strong> 无论你在工作台里建了多少个项目，外部 Agent 只需要维护一份共享的 <code>rei-project</code> MCP 服务；每个仓库的 <code>AGENTS.md</code> 只写入自己的 <code>projectId</code>，避免在客户端里堆叠几十个单项目 MCP 连接。
+            </div>
+            <button class="guide-shot zoom" data-image="project-mcp" aria-label="放大项目 Agent 注入对话框截图">
+              <img src="./assets/project-mcp.webp" alt="项目 Agent 注入对话框中的 MCP 服务选择和规则差异" loading="lazy">
+            </button>
+          </article>
+
+          <article id="project-docs" class="doc-item">
+            <div class="item-head">
+              <h3>项目文档、版本历史与历史资料导入</h3>
+              <span class="doc-badge">支持 MCP 读写</span>
+            </div>
+            <p class="item-desc">把设计稿、接口约定、排障复盘沉淀在项目工作台内，而不是散落在聊天记录或过时的本地文件夹里。AI 与人共用同一份最新版本。</p>
+            <ol class="guide-steps">
+              <li>在项目内打开 <strong>文档</strong>，按模块新建目录与 Markdown 文档，支持直接嵌入 Mermaid 架构图、多功能表格视图及截图附件。</li>
+              <li>如果仓库里已有历史 Markdown 文档，点击 <strong>导入文档</strong> 批量扫描并归类导入工作台。</li>
+              <li>每次保存都会自动留存<strong>版本历史</strong>，随时可以打开历史面板逐版对比或恢复；外部 Agent 通过 MCP <code>save_document</code> 更新文档时同样遵守同一版本号演进规则。</li>
+            </ol>
+            <button class="guide-shot zoom" data-image="documents" aria-label="放大项目文档界面截图">
+              <img src="./assets/documents.webp" alt="深色模式中的文档目录和阅读页面" loading="lazy">
+            </button>
+          </article>
+        </section>
+
+        <!-- ======================== 03 接口调试与共享 ======================== -->
+        <section id="sec-http" class="doc-chapter">
+          <div class="chapter-head">
+            <p class="guide-kicker">03 · 接口调试与前后端协同</p>
+            <h2>不只是发请求，更把接口改动原因留给前端和 AI</h2>
+            <p class="guide-summary">Rei 工作台的接口模块直接连接项目文档与 MCP：后端改完代码后，AI 可以同步更新接口定义并附上变更文档，前端调试或让 AI 写联调代码时直接看到最新契约。</p>
+          </div>
+
+          <article id="http-requests" class="doc-item">
+            <div class="item-head">
+              <h3>HTTP 请求构造、环境变量与批量导入</h3>
+              <span class="doc-badge">REST / GraphQL</span>
+            </div>
+            <p class="item-desc">按目录管理项目内所有 HTTP 接口，支持目录级继承认证与变量，减少重复粘贴 Token 和 Base URL。</p>
+            <ol class="guide-steps">
+              <li>在项目 <strong>接口</strong> 页面创建模块目录并新增请求；在右上角维护 <strong>环境变量</strong>（如本地开发、测试服、预发），请求 URL、Header 和 Body 均可用 <code>{{变量名}}</code> 引用。</li>
+              <li>支持 Query 参数表格、目录继承 Header / Auth（Bearer / Basic / API Key）、Cookie、Multipart 表单上传，以及带结构辅助的 JSON Body 编辑器。</li>
+              <li>已有 cURL、Postman 或 OpenAPI/Swagger 定义时，可直接通过 <strong>导入</strong> 或 <strong>批量粘贴</strong> 快速生成接口集合。</li>
+            </ol>
+            <button class="guide-shot zoom" data-image="api-workspace" aria-label="放大接口调试界面截图">
+              <img src="./assets/api-workspace.webp" alt="订单接口的目录、查询参数与 JSON 响应" loading="lazy">
+            </button>
+          </article>
+
+          <article id="http-responses" class="doc-item">
+            <div class="item-head">
+              <h3>响应查看、SSE 事件流与 WebSocket</h3>
+              <span class="doc-badge">实时调试</span>
+            </div>
+            <p class="item-desc">针对不同响应格式提供专用视图，并内置 WebSocket 长连接调试标签，无需切换外部客户端。</p>
+            <ul class="doc-kv-grid">
+              <li><strong>JSON 树与筛选查找</strong><span>大体积 JSON 可折叠展开、按字段名/值即时搜索并一键复制路径。</span></li>
+              <li><strong>HTML / XML / 原始文本</strong><span>HTML 响应提供隔离安全预览，也可切回源码查看真实报文。</span></li>
+              <li><strong>耗时拆分（Timing）</strong><span>查看状态码、响应大小、总耗时与响应头/Cookie 变化，快速定位慢接口。</span></li>
+              <li><strong>SSE &amp; WebSocket</strong><span>支持 Server-Sent Events 逐条流式展示，以及 WebSocket 双向收发、消息历史与自动重连。</span></li>
+            </ul>
+          </article>
+
+          <article id="http-notes-share" class="doc-item">
+            <div class="item-head">
+              <h3>接口变更记录与跨项目只读共享</h3>
+              <span class="doc-badge">前后端协同</span>
+            </div>
+            <p class="item-desc">解决「接口字段改了但没人知道为什么」以及「前端项目里看不到后端接口库」的常见协作断层。</p>
+            <ol class="guide-steps">
+              <li>在任意接口右侧打开 <strong>变更记录 / 关联文档</strong>，可以查看历次定义修改记录，并将对应的设计变更或 Bug 复盘文档挂到该接口下。</li>
+              <li>当后端 Agent 通过 MCP 更新接口时，只要按约定关联变更文档，前端同学或前端 Agent 查询该接口就能同步读到「改了什么、为什么改」。</li>
+              <li>在项目设置或接口共享面板中，可将后端项目的接口集以<strong>只读共享</strong>方式授权给前端项目，前端在自己的项目视角和 MCP 中即可直接检索和调试，无需重复导入。</li>
+            </ol>
+            <button class="guide-shot zoom" data-image="api-notes" aria-label="放大接口变更记录截图">
+              <img src="./assets/api-notes.webp" alt="查询订单列表接口关联的分页变更与修复文档" loading="lazy">
+            </button>
+          </article>
+        </section>
+
+        <!-- ======================== 04 数据库工作台与本地 DB 库 ======================== -->
+        <section id="sec-database" class="doc-chapter">
+          <div class="chapter-head">
+            <p class="guide-kicker">04 · 数据库工作台与本地 DB 库</p>
+            <h2>从日常查表、SQL 诊断，到 AI 审批改数与本地 Docker 切片库</h2>
+            <p class="guide-summary">数据库模块既能替代日常客户端完成查表与慢查询分析，更针对 AI 时代补齐了「最小权限只读代理」「原值→新值逐条审批」以及「线上只读库一键切出本地 Docker PG」三道安全防线。</p>
+          </div>
+
+          <article id="db-connect" class="doc-item">
+            <div class="item-head">
+              <h3>连接管理、表浏览、外键跳转与结构对比</h3>
+              <span class="doc-badge">PostgreSQL / MySQL / SQLite</span>
+            </div>
+            <p class="item-desc">把每个项目用到的本地库、测试库或线上只读库集中收拢，支持直连与 SSH 跳板机，并针对关联数据排查提供快捷导航。</p>
+            <ol class="guide-steps">
+              <li>进入项目 <strong>数据库</strong>，新建连接并选择数据库类型；如需访问内网库，直接启用 <strong>SSH 跳板机</strong>（支持复用终端已保存的 SSH 主机）。</li>
+              <li>在 <strong>表浏览</strong> 标签页可按条件筛选、排序、分页查看数据，点击带外键标识的字段值可直接打开 <strong>关联记录面板</strong> 跳转父/子表记录。</li>
+              <li>需要核对开发库与测试库 Schema 差异时，使用 <strong>表结构对比</strong> 功能并排检查字段类型、索引与约束变更。</li>
+            </ol>
+          </article>
+
+          <article id="db-sql-ops" class="doc-item">
+            <div class="item-head">
+              <h3>SQL 工作区与运维诊断</h3>
+              <span class="doc-badge">查询 + 排障</span>
+            </div>
+            <p class="item-desc">把写 SQL 和查线上性能瓶颈整合在同一个连接顶部标签栏中，排障无需再去翻命令行脚本。</p>
+            <ul class="doc-kv-grid">
+              <li><strong>SQL 查询（多标签）</strong><span>支持表名/字段自动补全、多结果集、常用 SQL 收藏与执行历史回溯。</span></li>
+              <li><strong>EXPLAIN 查询计划</strong><span>一键分析当前 SQL 的执行计划，直观表格展示扫描方式、行数估算与耗时热点。</span></li>
+              <li><strong>活动与锁等待</strong><span>实时查看活跃会话、慢查询与阻塞链，快速识别死锁或长事务。</span></li>
+              <li><strong>SQL 耗时排行 &amp; 空间占用</strong><span>定位 Top 慢 SQL 与体积最大的表/索引，便于索引优化和容量清理。</span></li>
+            </ul>
+          </article>
+
+          <article id="db-ai-access" class="doc-item">
+            <div class="item-head">
+              <h3>AI 安全访问、逐条 Diff 审批与脚本执行</h3>
+              <span class="doc-badge">零长期密钥</span>
+            </div>
+            <p class="item-desc">绝不把数据库账号密码直接塞给 AI。外部 Agent 必须按需申请短期最小权限，任何写入都经过你亲眼核对原值与新值后才会落库。</p>
+            <ol class="guide-steps">
+              <li>在数据库连接设置里开启 <strong>允许项目 AI 申请访问</strong>（可区分只读 / 审批更新 / 脚本运行权限），AI 依然拿不到原始连接串。</li>
+              <li>当外部 Agent 需要查数据时，它通过 MCP 发起只读申请（指明原因、目标表和列）；你在 Rei 工作台审批弹窗中核对并批准，系统自动签发带过期时间的临时最小权限角色或受控代理。</li>
+              <li>当 Agent 需要修数据时，通过 <code>propose_update</code> 提交结构化变更，工作台展示<strong>目标主键、原值 → 新值 Diff 与完整 SQL</strong>；你逐条点击「批准」才执行，或直接「拒绝」。</li>
+              <li>需要执行排查或聚合脚本时，同样走 <strong>脚本运行审批</strong>，可在审批前预览完整脚本内容与结果。</li>
+            </ol>
+            <div class="guide-dual">
+              <button class="guide-shot zoom" data-image="db-review" aria-label="放大数据库逐条审批更新截图">
+                <img src="./assets/db-review.webp" alt="更新审批卡展示订单号、状态字段、原值、新值和 SQL" loading="lazy">
+              </button>
+              <button class="guide-shot zoom" data-image="arch-db-access" aria-label="放大 AI 数据库访问架构图">
+                <img src="./assets/arch-db-access.svg" alt="AI 申请数据库访问的权限审批、临时角色签发与逐条确认流程图" loading="lazy">
+              </button>
+            </div>
+          </article>
+
+          <article id="db-local" class="doc-item">
+            <div class="item-head">
+              <h3>本地 DB 库（Docker PG + 声明式切片 + 秒级快照）</h3>
+              <span class="doc-badge">PostgreSQL · 需本地 Docker</span>
+            </div>
+            <p class="item-desc">线上 Bug 在本地复现缺数据、全量导库又太大或含敏感数据时，让外部 Agent 根据代码与工单生成声明式切片计划，一键拉起干净隔离的本地 Docker PostgreSQL 库。</p>
+            <ol class="guide-steps">
+              <li>确保本机已启动 Docker（OrbStack / Docker Desktop 均可），进入项目数据库页点击 <strong>本地 DB 库</strong> 入口。</li>
+              <li>选择线上<strong>只读源库</strong>，点击 <strong>复制 AI 提示词</strong> 并粘贴给外部 Agent（可勾选「最小开发环境冷启动」或输入具体 Bug 线索）。</li>
+              <li>Agent 分析代码关联模型与外键关系后，通过 MCP 提交<strong>声明式切片计划</strong>（仅包含 <code>bootstrap</code> / <code>augment</code> 锚点条件与行数上限，绝不执行任意 SQL）。</li>
+              <li>你在审批卡片中确认要拉取的表与条数后，点击 <strong>批准并执行</strong>：Rei 工作台自动克隆表结构、拉取种子数据，并沿物理/逻辑外键<strong>自动向上补齐父记录</strong>，必要时对邮箱/手机号脱敏。</li>
+              <li>后续排查新 Bug 时可随时对同一个本地 DB 库增量补充数据（<code>augment</code>），或在破坏性调试前创建<strong>模板快照</strong>，一键秒级回滚；最后点击 <strong>同步到 env</strong> 即可写入项目 <code>DATABASE_URL</code>。</li>
+            </ol>
+            <div class="guide-dual">
+              <button class="guide-shot zoom" data-image="db-sandbox" aria-label="放大本地 DB 库切片审批截图">
+                <img src="./assets/db-sandbox.webp" alt="本地 DB 库弹窗中的外部 AI 提示词模板与数据切片计划审批卡片" loading="lazy">
+              </button>
+              <button class="guide-shot zoom" data-image="arch-local-db" aria-label="放大本地 DB 库架构流程图">
+                <img src="./assets/arch-local-db.svg" alt="本地 DB 库的声明式切片、只读结构克隆、向上外键补齐与模板快照流程图" loading="lazy">
+              </button>
+            </div>
+          </article>
+        </section>
+
+        <!-- ======================== 05 API 沙盒与收件箱 ======================== -->
+        <section id="sec-sandbox" class="doc-chapter">
+          <div class="chapter-head">
+            <p class="guide-kicker">05 · 本地 API 沙盒与虚拟收件箱</p>
+            <h2>本地拦截第三方接口、真实收邮件和短信，零改业务代码</h2>
+            <p class="guide-summary">开发注册验证码、通知邮件、支付回调或高费用第三方接口时，无需再改业务代码或消耗真实额度。本地 API 沙盒同时提供<strong>内置 SMTP 服务器</strong>、<strong>11 家云服务一键拦截模板</strong>与<strong>有状态 Mock 引擎</strong>。</p>
+          </div>
+
+          <article id="sandbox-inbox" class="doc-item">
+            <div class="item-head">
+              <h3>内置 SMTP 服务器、虚拟邮件收件箱与短信箱</h3>
+              <span class="doc-badge">零 AI 依赖 · 开箱即用</span>
+            </div>
+            <p class="item-desc">只要开启 API 沙盒，工作台就会在本机同时启动虚拟收件箱与轻量 SMTP 服务（默认 <code>127.0.0.1:1025</code>），发往本地的邮件和被拦截的云 API 邮件/短信都会实时落箱。</p>
+            <ol class="guide-steps">
+              <li>进入项目的 <strong>API 沙盒</strong> 页面，点击右上角 <strong>开启沙盒</strong>。</li>
+              <li>如果你的项目直接走 SMTP 发信，只需把 <code>SMTP_HOST=127.0.0.1</code>、<code>SMTP_PORT=1025</code> 写入环境（点击「同步到 env」可一键生成），即可零配置把所有发出的邮件收到沙盒中。</li>
+              <li>打开 <strong>邮件收件箱</strong>：左侧按时间展示发件人、收件人和主题，右侧支持安全沙箱 iframe 渲染 HTML 模板、一键切换<strong>桌面 / 390px 手机宽度</strong>核对排版，并自动高亮提取验证码与激活链接。</li>
+              <li>打开 <strong>短信箱</strong>：按目标手机号分组，以聊天气泡呈现短信正文，自动识别数字验证码并支持一键复制。</li>
+            </ol>
+            <button class="guide-shot zoom" data-image="api-sandbox" aria-label="放大 API 沙盒与虚拟邮件收件箱截图">
+              <img src="./assets/api-sandbox.webp" alt="API 沙盒页面中的待审批 Mock 计划、虚拟邮件收件箱与 HTML 验证码渲染预览" loading="lazy">
+            </button>
+          </article>
+
+          <article id="sandbox-presets" class="doc-item">
+            <div class="item-head">
+              <h3>内置 11 家云服务商一键模板（零 AI 直接拦截）</h3>
+              <span class="doc-badge">协议级兼容官方 SDK</span>
+            </div>
+            <p class="item-desc">通过官方 SDK 或 HTTPS API 发邮件/短信时，<strong>不需要写任何提示词或手写 Mock 规则</strong>。在「内置邮件/短信模板」区域勾选用到的厂商，一键应用即可自动写入拦截白名单域名并解析请求入箱。</p>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead>
+                  <tr><th>类别</th><th>支持的服务商</th><th>拦截域名规则</th><th>SDK 返回协议</th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>国际邮件</td>
+                    <td>AWS SES v1 / v2、SendGrid、Resend、Mailgun、Postmark</td>
+                    <td><code>email.*.amazonaws.com</code>、<code>api.sendgrid.com</code>、<code>api.resend.com</code> 等</td>
+                    <td>兼容官方 XML / JSON（含 MessageId、RequestId）</td>
+                  </tr>
+                  <tr>
+                    <td>国际短信</td>
+                    <td>AWS SNS、Twilio</td>
+                    <td><code>sns.*.amazonaws.com</code>、<code>api.twilio.com</code></td>
+                    <td>兼容 AWS Query XML 与 Twilio JSON</td>
+                  </tr>
+                  <tr>
+                    <td>国内云服务</td>
+                    <td>阿里云邮件推送、阿里云短信、腾讯云 SES、腾讯云短信</td>
+                    <td><code>dm.aliyuncs.com</code>、<code>dysmsapi.aliyuncs.com</code>、<code>ses.tencentcloudapi.com</code>、<code>sms.tencentcloudapi.com</code></td>
+                    <td>自动识别阿里云 <code>Action</code> 与腾讯云 <code>X-TC-Action</code> 返回官方结构</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="guide-tip">
+              <strong>适用场景：</strong> 当你的后端直接调用 <code>@aws-sdk/client-ses</code>、<code>@alicloud/dysmsapi20170525</code>、<code>resend</code> 等官方 SDK 时，一键启用对应模板后，业务代码完全感知不到被拦截，照常拿到成功的 <code>MessageId</code>，而真实的 HTML 邮件和短信验证码已躺在你的收件箱里。
+            </div>
+          </article>
+
+          <article id="sandbox-mock" class="doc-item">
+            <div class="item-head">
+              <h3>有状态 CRUD Mock、故障注入与本机模拟 Webhook</h3>
+              <span class="doc-badge">支持 AI 编排</span>
+            </div>
+            <p class="item-desc">对于支付网关（Stripe 等）、实名认证、物流查询等需要「创建 → 查询 → 退款 → 异步回调」联动的复杂第三方接口，可以让外部 Agent 读完你的业务代码后自动生成完整 Mock 规则。</p>
+            <ol class="guide-steps">
+              <li>在 API 沙盒页点击 <strong>复制 AI 提示词</strong> 发送给外部 Agent，告知你要模拟的第三方服务或业务流程。</li>
+              <li>Agent 扫描你的 SDK 调用与字段期望后，通过 MCP <code>submit_api_mock_manifest</code> 提交一份声明式 Mock 清单（支持路由匹配、有状态 <code>Resource Store</code> CRUD 存储、受限 JS 处理器和场景故障预设）。</li>
+              <li>你在工作台的<strong>待审批清单</strong>中核对拦截域名和响应行为，点击 <strong>批准应用</strong> 即刻生效。</li>
+              <li>已列入白名单的域名启用 <strong>Fail-Closed（418 护栏）</strong>：只要命中拦截域名但未匹配到规则，立即返回清晰错误而不是偷偷穿透到真实线上扣费。</li>
+              <li>需要测试异步回调时，在沙盒的 <strong>模拟 Webhook</strong> 面板填入本地回调路径（如 <code>/webhooks/stripe</code>）与载荷，点击触发即可直接回调你本机运行的后端服务。</li>
+            </ol>
+          </article>
+
+          <article id="sandbox-attach" class="doc-item">
+            <div class="item-head">
+              <h3>无侵入接入项目与代理共存机制</h3>
+              <span class="doc-badge">不冲突代理</span>
+            </div>
+            <p class="item-desc">接入沙盒完全不需要去改写业务代码里的第三方 URL，也不会破坏你原本用于访问翻墙接口或内网资源的代理设置。</p>
+            <div class="guide-dual">
+              <div class="guide-path">
+                <h4>方式 A：项目服务一键开启（推荐）</h4>
+                <ol class="guide-steps compact">
+                  <li>在 <strong>项目服务</strong> 里添加你的后端启动命令。</li>
+                  <li>打开该服务卡片上的 <strong>API 沙盒自动注入</strong> 开关。</li>
+                  <li>启动服务即可自动生效，关闭开关重启即恢复真实环境。</li>
+                </ol>
+              </div>
+              <div class="guide-path">
+                <h4>方式 B：同步到 <code>env</code> 模块或外部终端启动</h4>
+                <ol class="guide-steps compact">
+                  <li>在 API 沙盒页点击 <strong>同步到 env</strong>，自动把沙盒变量写入 <code>env</code> 独立配置层。</li>
+                  <li>如果需要在外部终端手动跑命令，也可以直接复制页面提供的注入参数。</li>
+                </ol>
+              </div>
+            </div>
+            <div class="guide-tip">
+              <strong>已有系统代理 / Clash 怎么办？</strong> 默认的 <strong>Node 白名单模式</strong>只通过 preload 精准接管白名单域名的请求，<strong>完全不覆写 <code>HTTP_PROXY</code> / <code>HTTPS_PROXY</code></strong>；如果运行的是 Python / Go / Java 等非 Node 进程而需要切到「通用代理模式」，只需在沙盒设置里填写<strong>非白名单上游代理</strong>（例如 <code>http://127.0.0.1:7890</code>），未命中的真实流量会自动转发给你的原代理。同时所有 TLS 解密仅使用应用私有自签名 CA，不触碰 macOS 系统钥匙串。
+            </div>
+          </article>
+        </section>
+
+        <!-- ======================== 06 env、服务与 Git ======================== -->
+        <section id="sec-workflow" class="doc-chapter">
+          <div class="chapter-head">
+            <p class="guide-kicker">06 · 工程环境、服务编排与 Git</p>
+            <h2>把环境变量切换、本地多服务启停和代码合并收在一处</h2>
+            <p class="guide-summary">这三个模块专门承接本地 DB 库、API 沙盒和日常多环境切换：你可以零手工改 <code>.env</code>、一键拉起整套前后端服务和 SSH 隧道，并在同一个窗口里解决 Git 冲突。</p>
+          </div>
+
+          <article id="wf-env" class="doc-item">
+            <div class="item-head">
+              <h3><code>env</code> 接管、多套配置叠加与安全还原</h3>
+              <span class="doc-badge">零破坏原文件</span>
+            </div>
+            <p class="item-desc">在本地开发、本地 DB 库、API 沙盒、测试环境之间来回切配置时，不再需要手动注释或反复备份 <code>.env</code> 文件。</p>
+            <ol class="guide-steps">
+              <li>进入项目 <strong>env</strong> 页面，添加要接管的目标文件（如 <code>.env</code>、<code>.env.local</code>）。首次接管时工作台会<strong>自动备份原始文件内容</strong>。</li>
+              <li>为不同场景新建独立配置层（例如「基础开发」「本地 DB 库」「API 沙盒」），按需勾选启用并拖动调整<strong>叠加顺序</strong>；下方优先覆盖上方同名变量，并清晰标出冲突项。</li>
+              <li>常用组合可<strong>存为预设</strong>一键切换；建错的配置支持在列表中<strong>行内删除</strong>；移除接管目标时只会恢复原始内容，<strong>绝不删除你磁盘上的 <code>.env</code> 文件</strong>。</li>
+            </ol>
+          </article>
+
+          <article id="wf-services" class="doc-item">
+            <div class="item-head">
+              <h3>项目服务与 SSH 端口转发隧道</h3>
+              <span class="doc-badge">进程 + 隧道编排</span>
+            </div>
+            <p class="item-desc">统一管理项目相关的前端 Dev Server、后端 API、Worker 队列以及访问内网资源所需的 SSH 隧道，告别开五六个终端窗口找日志。</p>
+            <ol class="guide-steps">
+              <li>进入项目 <strong>服务</strong> 页面，新建服务并填写启动命令、工作目录、可选的<strong>端口监听检测</strong>与<strong>异常自动重启</strong>策略。</li>
+              <li>如果后端需要连接本次调试的 API 沙盒，直接开启服务卡片上的 <strong>API 沙盒注入</strong> 开关，无需手抄任何环境变量。</li>
+              <li>需要把远端数据库、Redis 或内网接口映射到本地端口时，可直接在服务模块添加 <strong>SSH 端口隧道</strong>，复用终端里的 SSH 主机配置一键启停。</li>
+            </ol>
+          </article>
+
+          <article id="wf-git" class="doc-item">
+            <div class="item-head">
+              <h3>项目 Git 面板、可视化冲突编辑器与 Release</h3>
+              <span class="doc-badge">版本管理</span>
+            </div>
+            <p class="item-desc">不用切出工作台就能核对 AI 或自己改动的 Diff、浏览提交历史，并在遇到合并冲突时用三栏式可视化编辑器快速解决。</p>
+            <ul class="doc-kv-grid">
+              <li><strong>变更与 Diff 审查</strong><span>按文件查看暂存区/工作区变更、逐行 Diff，支持单文件暂存与回退。</span></li>
+              <li><strong>提交历史与分支</strong><span>清晰浏览提交树、修改文件清单与作者记录。</span></li>
+              <li><strong>可视化合并冲突编辑器</strong><span>冲突块直观高亮当前/传入变更，支持一键保留某侧或手工融合保存。</span></li>
+              <li><strong>Release 版本面板</strong><span>结合标签与改动摘要整理项目发布记录。</span></li>
+            </ul>
+          </article>
+        </section>
+
+        <!-- ======================== 07 终端工作区与运维工具箱 ======================== -->
+        <section id="sec-terminal" class="doc-chapter">
+          <div class="chapter-head">
+            <p class="guide-kicker">07 · 终端工作区与运维工具箱</p>
+            <h2>从现代化本机/SSH 终端，到 14 项内置运维面板</h2>
+            <p class="guide-summary">Rei 工作台的终端不只是一个黑框：它把分屏命令块、SSH 文件传输、Docker/Compose、PM2、Nginx、systemd、防火墙、性能监控和 AI 日志追查全部做成了和当前终端窗格联动的原生工具面板。</p>
+          </div>
+
+          <article id="term-core" class="doc-item">
+            <div class="item-head">
+              <h3>终端本身：多标签、分屏、命令块与智能补全</h3>
+              <span class="doc-badge">本机 + 远端通用</span>
+            </div>
+            <p class="item-desc">支持按项目隔离终端标签，也可以把多个本地或 SSH 窗格拖拽合并分屏。每条执行过的命令都会形成独立的<strong>命令块</strong>，方便过滤输出、复制结果或直接向 AI 追问。</p>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead>
+                  <tr><th>常用快捷键 / 能力</th><th>操作说明</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><code>Cmd + T</code> / <code>Cmd + W</code></td><td>新建终端标签 / 关闭当前聚焦窗格</td></tr>
+                  <tr><td><code>Cmd + D</code> / <code>Cmd + Shift + D</code></td><td>左右分屏 / 上下分屏（也支持拖拽标签直接合成分屏）</td></tr>
+                  <tr><td><code>Cmd + Opt + 方向键</code></td><td>在多个分屏窗格之间快速切换焦点</td></tr>
+                  <tr><td><code>Cmd + Shift + Enter</code></td><td>临时最大化当前分屏窗格，再次按下恢复原布局</td></tr>
+                  <tr><td><code>Cmd + Shift + [ / ]</code></td><td>在当前范围的终端标签间循环切换</td></tr>
+                  <tr><td><code>Cmd + F</code> &amp; 输出过滤</td><td>搜索终端缓冲内容，或对单个命令块的大段输出按关键词筛选</td></tr>
+                  <tr><td>智能补全 &amp; 历史建议</td><td>输入命令时自动提示历史命令与常用子命令补全，支持常用命令收藏</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+
+          <article id="term-ssh" class="doc-item">
+            <div class="item-head">
+              <h3>SSH 主机管理、SSH 隧道与 SFTP 文件传输</h3>
+              <span class="doc-badge">远端核心</span>
+            </div>
+            <p class="item-desc">把服务器列表、私钥、跳板机与文件管理集中在终端顶部工具栏，连接后会自动追踪远端当前目录，免去反复 <code>scp</code> 和手敲端口转发命令。</p>
+            <ul class="doc-kv-grid">
+              <li><strong>SSH 主机</strong><span>集中保存主机地址、认证方式（密钥/密码）、跳板机与环境标签（生产/预发/开发，标签栏会带环境色标防误操作）。</span></li>
+              <li><strong>SSH 隧道（SSH 窗格）</strong><span>基于当前已连接的 SSH 会话，可视化建立本地转发或远端转发端口，实时查看连通状态。</span></li>
+              <li><strong>SSH 文件传输（SFTP）</strong><span>自动定位到远端当前工作目录，支持目录浏览、拖拽上传下载、实时传输进度条，以及<strong>直接在线编辑远端配置文件</strong>并保存回服务器。</span></li>
+            </ul>
+          </article>
+
+          <article id="term-docker" class="doc-item">
+            <div class="item-head">
+              <h3>容器工作区（Docker / Compose 管理与日志）</h3>
+              <span class="doc-badge">本机 Mac + SSH 远端</span>
+            </div>
+            <p class="item-desc">点击工具栏 <strong>容器工作区</strong>，即可基于当前终端所在的宿主机（本机 Mac 或 SSH 服务器）打开图形化 Docker 与 Compose 管理面板。</p>
+            <ol class="guide-steps">
+              <li>自动列出当前宿主机的所有 <strong>Compose 项目与独立容器</strong>，清晰展示运行状态、健康检查与重启次数。</li>
+              <li>支持按 <strong>Compose 服务聚合查看实时日志</strong>，按服务勾选筛选、关键词搜索，避免多容器日志混杂。</li>
+              <li>点进单个容器或 Compose 编排，可查看<strong>服务依赖拓扑、端口映射、卷挂载、环境变量</strong>，并直接执行启动、停止、重启或进入容器 Shell。</li>
+            </ol>
+          </article>
+
+          <article id="term-agent" class="doc-item">
+            <div class="item-head">
+              <h3>Agent 工具与终端 AI 日志追查</h3>
+              <span class="doc-badge">行号精准回跳</span>
+            </div>
+            <p class="item-desc">命令报错或容器刷出几千行堆栈时，不用手动复制粘贴去问聊天窗口。直接在终端内呼出 <strong>Agent 工具</strong> 或对着报错命令块提问。</p>
+            <ol class="guide-steps">
+              <li>在报错的命令块上点击追问，或点击顶部工具栏 <strong>Agent 工具</strong> 打开侧边排障面板。</li>
+              <li>用自然语言提问（例如「为什么刚才这笔订单请求返回 500？」），终端 Agent 会自动关联当前目录、命令输出或对应容器日志进行定位。</li>
+              <li>AI 给出的根因解释会附带<strong>可点击的行号引用</strong>，点一下即可自动定位并高亮跳回原始终端或容器日志的那一行，结论可随时核验。</li>
+            </ol>
+            <button class="guide-shot zoom" data-image="terminal" aria-label="放大终端 AI 日志追查截图">
+              <img src="./assets/terminal.webp" alt="终端 Agent 引用 API 与 worker 的日志解释请求失败原因" loading="lazy">
+            </button>
+          </article>
+
+          <article id="term-runtime" class="doc-item">
+            <div class="item-head">
+              <h3>运行时与配置管理：PM2 进程、Nginx 管理与 Git 版本</h3>
+              <span class="doc-badge">本机 + SSH 远端</span>
+            </div>
+            <p class="item-desc">针对 Web 服务部署中最常碰到的三类现场排查需求，提供免记复杂命令行参数的专用面板。</p>
+            <ul class="doc-kv-grid">
+              <li><strong>PM2 进程</strong><span>列出当前主机所有 PM2 托管进程的状态、CPU/内存占用与重启次数，支持一键重载、重启、停止与日志跟踪。</span></li>
+              <li><strong>Nginx 管理</strong><span>解析站点配置文件与反代上游，内置 <strong>SSL 证书查看</strong>（快速核对域名匹配与过期倒计时），辅助定位 502/404 与配置语法问题。</span></li>
+              <li><strong>Git 版本</strong><span>在终端里随时拉起当前目录（含 SSH 远端代码目录）的 Git 状态与提交历史，部署前快速确认线上究竟跑在哪个 Commit。</span></li>
+            </ul>
+          </article>
+
+          <article id="term-linux-ops" class="doc-item">
+            <div class="item-head">
+              <h3>远端 Linux 服务器运维：定时任务、系统服务与防火墙</h3>
+              <span class="doc-badge">仅 SSH 窗格可用</span>
+            </div>
+            <p class="item-desc">连接 Linux 服务器后，顶部工具栏会自动解锁这三项远端系统级运维工具（在本机窗格中呈置灰防误触），全部可视化展示且操作前清晰确认。</p>
+            <ul class="doc-kv-grid">
+              <li><strong>定时任务（Cron）</strong><span>直观查看当前用户与系统 Cron 表达式、执行命令与触发频率，避免手改 <code>crontab -e</code> 写错语法。</span></li>
+              <li><strong>系统服务（systemd）</strong><span>检索服务器上的守护服务，查看活跃状态、开机自启设置，支持启停、重启与拉取 <code>journalctl</code> 日志。</span></li>
+              <li><strong>防火墙</strong><span>读取并展示服务器 UFW / firewalld 放行端口与规则列表，部署新服务不通时一秒确认是不是被防火墙拦了。</span></li>
+            </ul>
+          </article>
+
+          <article id="term-monitor" class="doc-item">
+            <div class="item-head">
+              <h3>实时诊断与提效：监听端口、系统性能、后台任务与运维按钮</h3>
+              <span class="doc-badge">高频排障</span>
+            </div>
+            <p class="item-desc">解决「端口被谁占了」「服务器为什么卡了」「常用命令总要重敲」三类日常高频动作。</p>
+            <ul class="doc-kv-grid">
+              <li><strong>监听端口</strong><span>实时列出本机或远端所有 TCP/UDP 监听端口、绑定地址、进程 PID 与命令行，解决端口冲突一步到位。</span></li>
+              <li><strong>系统性能</strong><span>实时展示 CPU、内存、负载曲线与磁盘分区占用，快速排查磁盘打满或内存泄漏。</span></li>
+              <li><strong>后台任务中心</strong><span>集中查看终端派生的长耗时后台命令运行状态与输出日志，关闭弹窗也不中断。</span></li>
+              <li><strong>新增运维按钮</strong><span>把高频命令（如拉日志、清缓存、跑巡检脚本）保存为工具栏按钮，可绑定到<strong>当前窗格</strong>或<strong>指定 SSH 主机</strong>（未连接时点击会自动连上再执行），右键按钮随时编辑。</span></li>
+            </ul>
+          </article>
+        </section>
+
+        <!-- ======================== 08 表格与日常效率 ======================== -->
+        <section id="sec-tools" class="doc-chapter">
+          <div class="chapter-head">
+            <p class="guide-kicker">08 · 多功能表格与日常效率工具</p>
+            <h2>排期、知识收集与常用开发小工具，全都在手边</h2>
+            <p class="guide-summary">写代码之外，需求排期、个人待办、跨设备传文本和临时编解码也无需频繁在六七个 App 之间切换。</p>
+          </div>
+
+          <article id="tools-tables" class="doc-item">
+            <div class="item-head">
+              <h3>多功能表格与文档嵌入</h3>
+              <span class="doc-badge">结构化数据</span>
+            </div>
+            <p class="item-desc">把版本排期、需求池、Bug 清单或测试用例用结构化表格管理起来，并能直接嵌进项目文档里联动阅读。</p>
+            <ol class="guide-steps">
+              <li>在 <strong>多功能表格</strong> 新建数据表，自由组合文本、单选/多选、日期、<strong>评分、进度条与公式</strong>字段，也支持从 CSV/JSON 批量导入。</li>
+              <li>同一份数据可随时在 <strong>网格视图、层级树视图、看板视图</strong> 间切换，按状态分组拖拽推进任务。</li>
+              <li>在项目文档编辑器里直接插入已创建的表格视图，即可在 Markdown 文档中获得可翻页、同步更新的实时数据表。</li>
+            </ol>
+            <button class="guide-shot zoom" data-image="tables" aria-label="放大多功能表格截图">
+              <img src="./assets/tables.webp" alt="层级网格中的评分、进度和公式字段" loading="lazy">
+            </button>
+          </article>
+
+          <article id="tools-daily" class="doc-item">
+            <div class="item-head">
+              <h3>今日、工作看板、日历与待办（支持滴答清单导入）</h3>
+              <span class="doc-badge">个人排期</span>
+            </div>
+            <p class="item-desc">把当天要做的事、周期日程和跨项目待办收敛在一个轻量节奏里。</p>
+            <ul class="doc-kv-grid">
+              <li><strong>今日 &amp; 仪表盘</strong><span>聚焦今天要完成的任务排序与各项目近期动态，打开电脑一眼进入工作状态。</span></li>
+              <li><strong>日历与待办</strong><span>支持按日/周/月排期、优先级与截止时间管理；已在使用滴答清单的用户，可直接通过 <strong>滴答清单导入</strong> 迁移现有任务。</span></li>
+            </ul>
+          </article>
+
+          <article id="tools-pinboard-lan" class="doc-item">
+            <div class="item-head">
+              <h3>便利贴墙、共享剪贴板 / 局域网网页与 RSS 阅读</h3>
+              <span class="doc-badge">轻量协同</span>
+            </div>
+            <p class="item-desc">随手记灵感、手机电脑局域网互传文本图片、订阅技术博客更新，全部本地离线运行。</p>
+            <ul class="doc-kv-grid">
+              <li><strong>便利贴墙</strong><span>在自由画布上贴放临时片段、待查链接和配色灵感，随时整理归档。</span></li>
+              <li><strong>共享剪贴板 &amp; 局域网网页</strong><span>在设置里开启局域网服务后，同一 Wi-Fi 下的手机或另一台电脑扫码/打开浏览器即可与 Mac 双向传文字与文件。</span></li>
+              <li><strong>RSS 阅读</strong><span>订阅自己关注的博客、Release Notes 或资讯源，保持干净无干扰的阅读流。</span></li>
+            </ul>
+          </article>
+
+          <article id="tools-devtools" class="doc-item">
+            <div class="item-head">
+              <h3>本地开发小工具箱</h3>
+              <span class="doc-badge">纯离线 · 零数据外泄</span>
+            </div>
+            <p class="item-desc">再也不用把线上 Token、JWT 或业务 JSON 粘贴到陌生在线网站。内置工具全部在本地即时计算：</p>
+            <ul class="doc-chip-list">
+              <li><strong>UUID 生成</strong>（支持 v4 随机 / v7 时间有序，批量生成）</li>
+              <li><strong>编解码</strong>（Base64、URL 编码、Hex 十六进制互转）</li>
+              <li><strong>哈希与签名</strong>（MD5、SHA-1/256/512、HMAC）</li>
+              <li><strong>JWT 解码</strong>（本地解析 Header / Payload 与过期时间检查）</li>
+              <li><strong>时间戳换算</strong>（秒/毫秒与 ISO/本地时间互转）</li>
+              <li><strong>世界时区</strong>（多城市时区并排换算，排查跨区定时任务）</li>
+            </ul>
+          </article>
+        </section>
+
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="shell foot">
+  <div class="foot-box">
+    <div><h2>准备好把 AI 接进工作台了吗？</h2><p>下载 Mac 版 Rei 工作台，或回到首页查看界面导览与安全架构图。</p></div>
+    <div class="foot-actions"><a class="primary download" href="https://github.com/x956606865/PersonalHelper/releases/latest/download/ReiPanel-macOS-arm64.dmg"><span aria-hidden="true">↓</span> 下载 Mac 版</a><a class="tour-link" href="./index.html">返回首页</a></div>
+  </div>
+  <p class="meta">Rei 工作台 · macOS · Apple Silicon · <a href="https://github.com/x956606865/PersonalHelper">GitHub</a></p>
+</footer>
+
+<dialog id="lightbox" aria-labelledby="light-title">
+  <div class="viewer-tools"><p id="light-title"></p><button class="close" aria-label="关闭大图">关闭 ✕</button></div>
+  <img id="light-image" alt="">
+</dialog>
+</body>
+</html>

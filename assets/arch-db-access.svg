@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 520" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="520" viewBox="0 0 1120 520" role="img" aria-labelledby="title desc">
   <title id="title">AI 申请数据库访问：权限审批与代理审计流</title>
   <desc id="desc">展示外部 Code Agent 通过 ReiPanel 项目 MCP 发起数据库访问申请、经人工审批签发受限临时角色、通过本地受控代理执行只读查询与逐条确认更新、并自动记录审计日志与撤销清理的完整数据流。</desc>
   <defs>

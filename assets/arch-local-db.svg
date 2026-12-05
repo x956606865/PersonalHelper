@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 540" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="540" viewBox="0 0 1120 540" role="img" aria-labelledby="title desc">
   <title id="title">自动构建本地 DB 库：AI 声明式数据切片与快照流</title>
   <desc id="desc">展示外部 Code Agent 分析代码与源库表结构后提交 Slice Manifest v1，经人工审批后通过本机只读代理克隆结构、自动向上补齐物理与逻辑外键父记录、写入本地托管 Docker PostgreSQL，并支持增量补充与秒级模板库快照回滚的完整流程。</desc>
   <defs>
